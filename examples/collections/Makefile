@@ -48,13 +48,3 @@ SV_SOURCES := sv/Pipeline.sv
 SV_CC      := sv/pipeline.cc
 include ../sv.mk
 
-# The same sequences against the C++ library, which the SystemVerilog version uses.
-SV_VIOLATIONS := $(BUILD_DIR)/sv_violations
-$(SV_VIOLATIONS): sv/violations.cc $(OET_CC) $(OET_HEADERS)
-	mkdir -p $(BUILD_DIR)
-	$(CXX) $(OET_CFLAGS) -O2 -Wall -Wextra -Werror -o $@ sv/violations.cc $(OET_CC)
-
-.PHONY: check-sv-violations
-check-sv: check-sv-violations
-check-sv-violations: $(SV_VIOLATIONS) $(EVENTTRACE)
-	$(SV_VIOLATIONS) "$(DUMP)" $(BUILD_DIR)

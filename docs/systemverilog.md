@@ -9,8 +9,8 @@ model as the Chisel library: events, objects, collections, and queries, with the
 [Writing annotations](annotations.md)). The library writes the trace and its manifest, which the reader and viewers
 read as they read a Chisel design's.
 
-The examples have SystemVerilog versions in their `sv/` directories. `examples/stage0/sv` is the smallest,
-`examples/collections/sv` covers queries on a set, and `examples/structures/sv` covers queues, ROBs, and maps.
+Two examples have SystemVerilog versions in their `sv/` directories: `examples/collections/sv` covers queries on a
+set, and `examples/structures/sv` covers queues, ROBs, and maps.
 
 ## The SystemVerilog half
 
@@ -23,7 +23,7 @@ The examples have SystemVerilog versions in their `sv/` directories. `examples/s
   once; only the first open counts. Without `OET_ENABLE`, it is nothing.
 
 The design's own DPI imports go inside `` `ifdef OET_ENABLE ``, so that a build without it compiles nothing of the
-trace and has no DPI symbols. Here is stage0's counter, which records a tick every eighth cycle:
+trace and has no DPI symbols. Here is a counter that records a tick every eighth cycle:
 
 ```sv
 `include "oet.svh"
