@@ -34,81 +34,18 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #endif
 
-// OET_DETAIL_FOR_EACH(m, d, a, b, ...) expands to m(d, a), m(d, b), ...: up to 64 arguments, the most fields an
-// object type or event may have.
-// OET_DETAIL_EXPAND(x) is x, rescanned, so that a __VA_ARGS__ passed through it splits into separate arguments.
-#define OET_DETAIL_EXPAND(x) x
-// OET_DETAIL_FE_n(m, d, x, ...) applies m to its n arguments: m(d, x), then OET_DETAIL_FE_(n-1) on the rest.
-#define OET_DETAIL_FE_1(m, d, x) m(d, x)
-#define OET_DETAIL_FE_2(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_1(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_3(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_2(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_4(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_3(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_5(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_4(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_6(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_5(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_7(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_6(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_8(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_7(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_9(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_8(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_10(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_9(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_11(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_10(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_12(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_11(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_13(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_12(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_14(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_13(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_15(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_14(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_16(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_15(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_17(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_16(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_18(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_17(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_19(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_18(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_20(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_19(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_21(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_20(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_22(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_21(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_23(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_22(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_24(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_23(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_25(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_24(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_26(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_25(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_27(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_26(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_28(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_27(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_29(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_28(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_30(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_29(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_31(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_30(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_32(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_31(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_33(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_32(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_34(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_33(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_35(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_34(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_36(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_35(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_37(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_36(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_38(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_37(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_39(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_38(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_40(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_39(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_41(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_40(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_42(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_41(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_43(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_42(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_44(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_43(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_45(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_44(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_46(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_45(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_47(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_46(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_48(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_47(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_49(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_48(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_50(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_49(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_51(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_50(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_52(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_51(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_53(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_52(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_54(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_53(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_55(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_54(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_56(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_55(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_57(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_56(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_58(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_57(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_59(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_58(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_60(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_59(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_61(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_60(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_62(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_61(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_63(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_62(m, d, __VA_ARGS__))
-#define OET_DETAIL_FE_64(m, d, x, ...) m(d, x), OET_DETAIL_EXPAND(OET_DETAIL_FE_63(m, d, __VA_ARGS__))
-// OET_DETAIL_FE_PICK names its 65th argument: given the arguments and then FE_64 down to FE_1, it names FE_n for n
-// arguments.
-#define OET_DETAIL_FE_PICK(_1, _2, _3, _4, _5, _6, _7, _8, _9, _10, _11, _12, _13, _14, _15, _16, _17, _18, _19, _20, _21, _22, _23, _24, _25, _26, _27, _28, _29, _30, _31, _32, _33, _34, _35, _36, _37, _38, _39, _40, _41, _42, _43, _44, _45, _46, _47, _48, _49, _50, _51, _52, _53, _54, _55, _56, _57, _58, _59, _60, _61, _62, _63, _64, NAME, ...) NAME
-// OET_DETAIL_FOR_EACH picks the OET_DETAIL_FE_n for its n arguments after m and d, and applies it.
-#define OET_DETAIL_FOR_EACH(m, d, ...) \
-  OET_DETAIL_EXPAND(OET_DETAIL_FE_PICK(__VA_ARGS__, OET_DETAIL_FE_64, OET_DETAIL_FE_63, OET_DETAIL_FE_62, OET_DETAIL_FE_61, OET_DETAIL_FE_60, OET_DETAIL_FE_59, OET_DETAIL_FE_58, OET_DETAIL_FE_57, OET_DETAIL_FE_56, OET_DETAIL_FE_55, OET_DETAIL_FE_54, OET_DETAIL_FE_53, OET_DETAIL_FE_52, OET_DETAIL_FE_51, OET_DETAIL_FE_50, OET_DETAIL_FE_49, OET_DETAIL_FE_48, OET_DETAIL_FE_47, OET_DETAIL_FE_46, OET_DETAIL_FE_45, OET_DETAIL_FE_44, OET_DETAIL_FE_43, OET_DETAIL_FE_42, OET_DETAIL_FE_41, OET_DETAIL_FE_40, OET_DETAIL_FE_39, OET_DETAIL_FE_38, OET_DETAIL_FE_37, OET_DETAIL_FE_36, OET_DETAIL_FE_35, OET_DETAIL_FE_34, OET_DETAIL_FE_33, OET_DETAIL_FE_32, OET_DETAIL_FE_31, OET_DETAIL_FE_30, OET_DETAIL_FE_29, OET_DETAIL_FE_28, OET_DETAIL_FE_27, OET_DETAIL_FE_26, OET_DETAIL_FE_25, OET_DETAIL_FE_24, OET_DETAIL_FE_23, OET_DETAIL_FE_22, OET_DETAIL_FE_21, OET_DETAIL_FE_20, OET_DETAIL_FE_19, OET_DETAIL_FE_18, OET_DETAIL_FE_17, OET_DETAIL_FE_16, OET_DETAIL_FE_15, OET_DETAIL_FE_14, OET_DETAIL_FE_13, OET_DETAIL_FE_12, OET_DETAIL_FE_11, OET_DETAIL_FE_10, OET_DETAIL_FE_9, OET_DETAIL_FE_8, OET_DETAIL_FE_7, OET_DETAIL_FE_6, OET_DETAIL_FE_5, OET_DETAIL_FE_4, OET_DETAIL_FE_3, OET_DETAIL_FE_2, OET_DETAIL_FE_1)(m, d, __VA_ARGS__))
+// OET_DETAIL_FOR_EACH(m, d, a, b, ...) expands to m(d, a), m(d, b), ...: for up to 256 arguments, more than the 64
+// fields an object type or event may have. OET_DETAIL_EXPAND rescans its argument 256 times, and each rescan applies m
+// to one more argument, as OET_DETAIL_FE_AGAIN names OET_DETAIL_FE only once the next rescan reaches it.
+#define OET_DETAIL_EXPAND(...) OET_DETAIL_EXPAND4(OET_DETAIL_EXPAND4(OET_DETAIL_EXPAND4(OET_DETAIL_EXPAND4(__VA_ARGS__))))
+#define OET_DETAIL_EXPAND4(...) OET_DETAIL_EXPAND3(OET_DETAIL_EXPAND3(OET_DETAIL_EXPAND3(OET_DETAIL_EXPAND3(__VA_ARGS__))))
+#define OET_DETAIL_EXPAND3(...) OET_DETAIL_EXPAND2(OET_DETAIL_EXPAND2(OET_DETAIL_EXPAND2(OET_DETAIL_EXPAND2(__VA_ARGS__))))
+#define OET_DETAIL_EXPAND2(...) OET_DETAIL_EXPAND1(OET_DETAIL_EXPAND1(OET_DETAIL_EXPAND1(OET_DETAIL_EXPAND1(__VA_ARGS__))))
+#define OET_DETAIL_EXPAND1(...) __VA_ARGS__
+#define OET_DETAIL_FOR_EACH(m, d, ...) __VA_OPT__(OET_DETAIL_EXPAND(OET_DETAIL_FE(m, d, __VA_ARGS__)))
+#define OET_DETAIL_FE(m, d, x, ...) m(d, x) __VA_OPT__(, OET_DETAIL_FE_AGAIN OET_DETAIL_PARENS(m, d, __VA_ARGS__))
+#define OET_DETAIL_FE_AGAIN() OET_DETAIL_FE
+#define OET_DETAIL_PARENS ()
 
 namespace oet {
 
@@ -174,137 +111,98 @@ struct FieldAccess;
 // Values. Each knows whether it was set. One that was not compares false with everything, as an unset field does in
 // Chisel's queries, and != is true.
 
-// A 1-bit value, as Chisel's Bool. A field declared as Const<bool>, SetOnce<bool>, or Mutable<bool> holds one.
-class Bool {
+namespace detail {
+
+// What every value type shares: whether it was set, its value (Rep{} when unset), and comparisons that hold only
+// when both sides are set, so that == is false, != true, and <, <=, >, and >= are unordered when either is unset.
+template <class Self, class Rep>
+class ValueBase {
  public:
-  // Unset.
-  constexpr Bool() = default;
-  // Set to `v`.
-  constexpr Bool(bool v) : v_(v), set_(true) {}
-  // Whether a value was given; a default-constructed one has none.
   constexpr bool is_set() const { return set_; }
-  // The value; false when unset.
-  constexpr bool value() const { return v_; }
-  // True only when both are set and equal, so != is true whenever either is unset.
-  friend constexpr bool operator==(const Bool& a, const Bool& b) { return a.set_ && b.set_ && a.v_ == b.v_; }
-  // Unordered when either is unset, so <, <=, >, and >= are false.
-  friend constexpr std::partial_ordering operator<=>(const Bool& a, const Bool& b) {
-    if (!a.set_ || !b.set_) return std::partial_ordering::unordered;
-    return a.v_ <=> b.v_;
+  constexpr Rep value() const { return v_; }
+  friend constexpr bool operator==(const Self& a, const Self& b) {
+    return a.is_set() && b.is_set() && a.value() == b.value();
   }
-  // The manifest's type of a Bool.
-  static detail::Type type() { return {detail::Kind::Bool, 1, nullptr, nullptr}; }
-  // The value as a record holds it; a Bool always fits.
-  detail::Encoded encoded() const { return {set_, v_, true}; }
+  friend constexpr std::partial_ordering operator<=>(const Self& a, const Self& b) {
+    if (!a.is_set() || !b.is_set()) return std::partial_ordering::unordered;
+    return a.value() <=> b.value();
+  }
+
+ protected:
+  constexpr ValueBase() = default;
+  constexpr ValueBase(Rep v) : v_(v), set_(true) {}
 
  private:
-  bool v_ = false, set_ = false;
+  Rep v_{};
+  bool set_ = false;
 };
 
-// An N-bit unsigned value, 1 to 64 bits wide, as Chisel's UInt.
+}  // namespace detail
+
+// A 1-bit value, as Chisel's Bool. A field declared as Const<bool>, SetOnce<bool>, or Mutable<bool> holds one.
+class Bool : public detail::ValueBase<Bool, bool> {
+ public:
+  constexpr Bool() = default;
+  constexpr Bool(bool v) : ValueBase(v) {}
+  static detail::Type type() { return {detail::Kind::Bool, 1, nullptr, nullptr}; }
+  detail::Encoded encoded() const { return {is_set(), value(), true}; }
+};
+
+// An N-bit unsigned value, 1 to 64 bits wide, as Chisel's UInt. It is set from any integer type, and a record
+// carrying it checks that it fits: neither negative nor wider than N bits.
 template <unsigned N>
-class UInt {
+class UInt : public detail::ValueBase<UInt<N>, uint64_t> {
   static_assert(N >= 1 && N <= 64, "a value is 1 to 64 bits wide");
 
  public:
-  // Unset.
   constexpr UInt() = default;
-  // Set to `v`, from any integer type. A record carrying it checks that it fits: neither negative nor wider than N
-  // bits.
   template <std::integral I>
-  constexpr UInt(I v) : v_(static_cast<uint64_t>(v)), set_(true), negative_(detail::negative(v)) {}
-  // Whether a value was given; a default-constructed one has none.
-  constexpr bool is_set() const { return set_; }
-  // The value's bits; 0 when unset.
-  constexpr uint64_t value() const { return v_; }
-  // True only when both are set and equal, so != is true whenever either is unset.
-  friend constexpr bool operator==(const UInt& a, const UInt& b) { return a.set_ && b.set_ && a.v_ == b.v_; }
-  // Unordered when either is unset, so <, <=, >, and >= are false.
-  friend constexpr std::partial_ordering operator<=>(const UInt& a, const UInt& b) {
-    if (!a.set_ || !b.set_) return std::partial_ordering::unordered;
-    return a.v_ <=> b.v_;
-  }
-  // The manifest's type: UInt of width N.
+  constexpr UInt(I v) : detail::ValueBase<UInt, uint64_t>(static_cast<uint64_t>(v)), negative_(detail::negative(v)) {}
   static detail::Type type() { return {detail::Kind::UInt, N, nullptr, nullptr}; }
-  // The value as a record holds it, which fits when it is not negative and has no bits above N.
   detail::Encoded encoded() const {
     bool fits = !negative_;
-    if constexpr (N < 64) fits = fits && v_ >> N == 0;  // a 64-bit value always fits, and shifting by 64 is undefined
-    return {set_, v_, fits};
+    if constexpr (N < 64) fits = fits && this->value() >> N == 0;  // shifting by 64 is undefined
+    return {this->is_set(), this->value(), fits};
   }
 
  private:
-  uint64_t v_ = 0;
-  bool set_ = false, negative_ = false;
+  bool negative_ = false;
 };
 
-// An N-bit signed value, 1 to 64 bits wide, as Chisel's SInt.
+// An N-bit signed value, 1 to 64 bits wide, as Chisel's SInt. It is set from any integer type, and a record carrying
+// it checks that it fits N signed bits, which an unsigned value above INT64_MAX never does.
 template <unsigned N>
-class SInt {
+class SInt : public detail::ValueBase<SInt<N>, int64_t> {
   static_assert(N >= 1 && N <= 64, "a value is 1 to 64 bits wide");
 
  public:
-  // Unset.
   constexpr SInt() = default;
-  // Set to `v`, from any integer type. A record carrying it checks that it fits N signed bits, which an unsigned `v`
-  // above INT64_MAX never does.
   template <std::integral I>
   constexpr SInt(I v)
-      : v_(static_cast<int64_t>(v)), set_(true),
+      : detail::ValueBase<SInt, int64_t>(static_cast<int64_t>(v)),
         huge_(!std::is_signed_v<I> && static_cast<uint64_t>(v) > static_cast<uint64_t>(INT64_MAX)) {}
-  // Whether a value was given; a default-constructed one has none.
-  constexpr bool is_set() const { return set_; }
-  // The value; 0 when unset.
-  constexpr int64_t value() const { return v_; }
-  // True only when both are set and equal, so != is true whenever either is unset.
-  friend constexpr bool operator==(const SInt& a, const SInt& b) { return a.set_ && b.set_ && a.v_ == b.v_; }
-  // Unordered when either is unset, so <, <=, >, and >= are false.
-  friend constexpr std::partial_ordering operator<=>(const SInt& a, const SInt& b) {
-    if (!a.set_ || !b.set_) return std::partial_ordering::unordered;
-    return a.v_ <=> b.v_;
-  }
-  // The manifest's type: SInt of width N.
   static detail::Type type() { return {detail::Kind::SInt, N, nullptr, nullptr}; }
-  // The value as a record holds it, in two's complement, which fits when it lies within N signed bits.
+  // In two's complement.
   detail::Encoded encoded() const {
-    const bool fits = !huge_ && (N == 64 || (v_ >= -(int64_t{1} << (N - 1)) && v_ < (int64_t{1} << (N - 1))));
-    return {set_, static_cast<uint64_t>(v_), fits};
+    const int64_t v = this->value();
+    const bool fits = !huge_ && (N == 64 || (v >= -(int64_t{1} << (N - 1)) && v < (int64_t{1} << (N - 1))));
+    return {this->is_set(), static_cast<uint64_t>(v), fits};
   }
 
  private:
-  int64_t v_ = 0;
-  bool set_ = false, huge_ = false;
+  bool huge_ = false;
 };
 
-// The ID of an object of type T: a field or value naming another object.
+// The ID of an object of type T: a field or value naming another object, set from the object or from an ID the
+// hardware holds.
 template <class T>
-class Id {
+class Id : public detail::ValueBase<Id<T>, unsigned long long> {
  public:
-  // Unset.
   constexpr Id() = default;
-  // The ID of object `o`.
-  Id(const T& o) : v_(o.id), set_(true) {}
-  // The ID `id`, such as one the hardware holds.
-  constexpr Id(unsigned long long id) : v_(id), set_(true) {}
-  // Whether an ID was given; a default-constructed one has none.
-  constexpr bool is_set() const { return set_; }
-  // The ID; 0 when unset.
-  constexpr unsigned long long value() const { return v_; }
-  // True only when both are set and equal, so != is true whenever either is unset.
-  friend constexpr bool operator==(const Id& a, const Id& b) { return a.set_ && b.set_ && a.v_ == b.v_; }
-  // Unordered when either is unset, so <, <=, >, and >= are false.
-  friend constexpr std::partial_ordering operator<=>(const Id& a, const Id& b) {
-    if (!a.set_ || !b.set_) return std::partial_ordering::unordered;
-    return a.v_ <=> b.v_;
-  }
-  // The manifest's type: an ID of T's object type.
+  Id(const T& o) : detail::ValueBase<Id, unsigned long long>(o.id) {}
+  constexpr Id(unsigned long long id) : detail::ValueBase<Id, unsigned long long>(id) {}
   static detail::Type type() { return {detail::Kind::Id, 0, nullptr, &detail::object_type<T>}; }
-  // The ID as a record holds it; an ID always fits.
-  detail::Encoded encoded() const { return {set_, v_, true}; }
-
- private:
-  unsigned long long v_ = 0;
-  bool set_ = false;
+  detail::Encoded encoded() const { return {this->is_set(), this->value(), true}; }
 };
 
 namespace detail {
@@ -741,41 +639,24 @@ class Event : public detail::EventBase {
   }
 
   // Emits a record on `subject` with the fields the event lists, as the handler assigned them, and stages the
-  // object's waiting writes and collection changes; a complete or abort event also ends the subject.
-  void emit(T& subject)
-    requires kSubject
-  {
-    emit_on(subject, nullptr, {});
-  }
-  // As emit(subject), blocked or naming what aborted the subject, as `mode` gives.
-  void emit(T& subject, const detail::Mode& mode)
+  // object's waiting writes and collection changes; a complete or abort event also ends the subject. `mode` makes
+  // the record blocked or names what aborted the subject.
+  void emit(T& subject, const detail::Mode& mode = {})
     requires kSubject
   {
     emit_on(subject, nullptr, mode);
   }
-  // As emit(subject), with the event's own values `v`.
-  void emit(T& subject, const Values& v)
-    requires(kSubject && kValues)
-  {
-    emit_on(subject, &v, {});
-  }
   // As emit(subject, mode), with the event's own values `v`.
-  void emit(T& subject, const Values& v, const detail::Mode& mode)
+  void emit(T& subject, const Values& v, const detail::Mode& mode = {})
     requires(kSubject && kValues)
   {
     emit_on(subject, &v, mode);
   }
-  // Emits a record of an event without a subject, with none of its values set.
-  void emit()
+  // Emits a record of an event without a subject, carrying `v`, or none of its values.
+  void emit(const Values& v = kNoValues)
     requires(!kSubject)
   {
-    emit_record(nullptr, kValues ? &kNoValues : nullptr, {}, nullptr);
-  }
-  // Emits a record of an event without a subject, carrying `v`.
-  void emit(const Values& v)
-    requires(!kSubject && kValues)
-  {
-    emit_record(nullptr, &v, {}, nullptr);
+    emit_record(nullptr, kValues ? &v : nullptr, {}, nullptr);
   }
 
  private:
@@ -899,102 +780,110 @@ void at(long long cycle, const Call& call, F&& handler) {
 // the design's own checks, such as comparing the trace's state with the hardware's.
 [[noreturn]] void fail(const std::string& message);
 
-// Members of a collection, as a query has narrowed or ordered them, in order.
 template <class T>
-class View {
- public:
-  // The members `members`, in order, named `what` in messages.
-  View(std::vector<T*> members, std::string what) : members_(std::move(members)), what_(std::move(what)) {}
+class View;
 
+namespace detail {
+
+// The queries that a view and every collection take, over Self's members() in order, which messages name as Self's
+// name().
+template <class T, class Self>
+class Members {
+ public:
   // The members for which `pred` holds, in order.
   template <class P>
-  View where(P&& pred) const {
+  View<T> where(P&& pred) const {
     std::vector<T*> out;
-    for (T* m : members_)
+    for (T* m : list())
       if (pred(*m)) out.push_back(m);
-    return View(std::move(out), what_ + ".where(...)");
+    return View<T>(std::move(out), label() + ".where(...)");
   }
   // Ranks the members by `key`, ascending; ties keep their order. A member whose key is unset stops the run.
   template <class K>
-  View order_by(K&& key) const {
-    std::vector<T*> out = members_;
+  View<T> order_by(K&& key) const {
+    std::vector<T*> out = list();
     for (T* m : out)
-      if (!detail::is_set(key(*m))) detail::fail(detail::describe(*m) + " has no key to rank by in " + what_);
+      if (!is_set(key(*m))) fail(describe(*m) + " has no key to rank by in " + label());
     std::stable_sort(out.begin(), out.end(), [&](T* a, T* b) { return key(*a) < key(*b); });
-    return View(std::move(out), what_ + ".order_by(...)");
+    return View<T>(std::move(out), label() + ".order_by(...)");
   }
 
   // The one member; the run stops if there are none or several.
   T& only() const {
-    if (members_.size() != 1)
-      detail::fail("only found " + std::to_string(members_.size()) + " members of " + what_ + names());
-    return *members_.front();
+    if (list().size() != 1) fail("only found " + std::to_string(list().size()) + " members of " + label() + names());
+    return *list().front();
   }
   // The first member; the run stops if there is none.
   T& head() const {
-    if (members_.empty()) detail::fail("head found no members of " + what_);
-    return *members_.front();
+    if (list().empty()) fail("head found no members of " + label());
+    return *list().front();
   }
   // The last member; the run stops if there is none.
   T& last() const {
-    if (members_.empty()) detail::fail("last found no members of " + what_);
-    return *members_.back();
+    if (list().empty()) fail("last found no members of " + label());
+    return *list().back();
   }
   // Member `k`, counting from 0; the run stops if there are not that many.
   T& at(std::size_t k) const {
-    if (k >= members_.size())
-      detail::fail("at(" + std::to_string(k) + ") found only " + std::to_string(members_.size()) + " members of " +
-                   what_ + names());
-    return *members_[k];
+    if (k >= list().size())
+      fail("at(" + std::to_string(k) + ") found only " + std::to_string(list().size()) + " members of " + label() +
+           names());
+    return *list()[k];
   }
-  // The number of members.
-  std::size_t size() const { return members_.size(); }
-  // Whether the view has no members.
-  bool empty() const { return members_.empty(); }
+  std::size_t size() const { return list().size(); }
+  bool empty() const { return list().empty(); }
 
   // Iterates over the members as references, so that a range-for loop sees T&.
   class iterator {
    public:
     using value_type = T;
     using difference_type = std::ptrdiff_t;
-    // Singular, as the standard iterator concepts require.
     iterator() = default;
-    // At `i` among the view's member pointers.
     explicit iterator(typename std::vector<T*>::const_iterator i) : i_(i) {}
-    // The member.
     T& operator*() const { return **i_; }
-    // The member's address, for ->.
     T* operator->() const { return *i_; }
-    // Moves to the next member.
     iterator& operator++() {
       ++i_;
       return *this;
     }
-    // Moves to the next member, returning the iterator from before.
     iterator operator++(int) {
       iterator old = *this;
       ++i_;
       return old;
     }
-    // Equal at the same member.
     bool operator==(const iterator&) const = default;
 
    private:
     typename std::vector<T*>::const_iterator i_;
   };
-  // At the first member.
-  iterator begin() const { return iterator(members_.begin()); }
-  // Past the last member.
-  iterator end() const { return iterator(members_.end()); }
+  iterator begin() const { return iterator(list().begin()); }
+  iterator end() const { return iterator(list().end()); }
 
  private:
+  const std::vector<T*>& list() const { return static_cast<const Self&>(*this).members(); }
+  std::string label() const { return static_cast<const Self&>(*this).name(); }
   // The members' names, such as ": instruction#7, instruction#9", for messages.
   std::string names() const {
     std::string s;
-    for (std::size_t i = 0; i < members_.size() && i < 8; ++i) s += (i ? ", " : ": ") + detail::describe(*members_[i]);
-    if (members_.size() > 8) s += ", ...";
+    for (std::size_t i = 0; i < list().size() && i < 8; ++i) s += (i ? ", " : ": ") + describe(*list()[i]);
+    if (list().size() > 8) s += ", ...";
     return s;
   }
+};
+
+}  // namespace detail
+
+// Members of a collection, as a query has narrowed or ordered them, in order.
+template <class T>
+class View : public detail::Members<T, View<T>> {
+ public:
+  // The members `members`, in order, named `what` in messages.
+  View(std::vector<T*> members, std::string what) : members_(std::move(members)), what_(std::move(what)) {}
+
+ private:
+  friend class detail::Members<T, View>;
+  const std::vector<T*>& members() const { return members_; }
+  const std::string& name() const { return what_; }
 
   std::vector<T*> members_;
   std::string what_;
@@ -1002,40 +891,14 @@ class View {
 
 namespace detail {
 
-// The queries every kind of collection takes: those of a view of its members from before the clock edge, in the
+// What every kind of collection shares: the queries of Members, over its members from before the clock edge, in the
 // kind's order. Self holds the tracker's collection as impl_, which no effect changes before the cycle's handlers
 // have all run.
 template <class T, class Self>
-class Queries {
+class Queries : public Members<T, Queries<T, Self>> {
  public:
-  // The members from before the clock edge, in the kind's order, as a view named after the collection.
+  // The members from before the clock edge, as a view named after the collection.
   View<T> view() const { return View<T>(members(), name()); }
-  // The members for which `pred` holds, as View::where.
-  template <class P>
-  View<T> where(P&& pred) const {
-    return view().where(std::forward<P>(pred));
-  }
-  // The members ranked by `key`, as View::order_by.
-  template <class K>
-  View<T> order_by(K&& key) const {
-    return view().order_by(std::forward<K>(key));
-  }
-  // The one member, as View::only.
-  T& only() const { return view().only(); }
-  // The first member, as View::head.
-  T& head() const { return view().head(); }
-  // The last member, as View::last.
-  T& last() const { return view().last(); }
-  // Member `k`, as View::at.
-  T& at(std::size_t k) const { return view().at(k); }
-  // The number of members.
-  std::size_t size() const { return members().size(); }
-  // Whether there are no members.
-  bool empty() const { return members().empty(); }
-  // At the first member, for range-for.
-  typename View<T>::iterator begin() const { return typename View<T>::iterator(members().begin()); }
-  // Past the last member.
-  typename View<T>::iterator end() const { return typename View<T>::iterator(members().end()); }
 
  protected:
   // Only a collection constructs one, as its base.
@@ -1044,10 +907,11 @@ class Queries {
   Queries(const Queries&) = delete;
   Queries& operator=(const Queries&) = delete;
 
-  // The tracker collection's members, which no effect changes until the cycle's handlers have all run.
   const std::vector<T*>& members() const { return static_cast<const Self&>(*this).impl_.members(); }
-  // The collection's name, for messages.
   std::string name() const { return static_cast<const Self&>(*this).impl_.name(); }
+
+ private:
+  friend class Members<T, Queries>;
 };
 
 // What a queue and a ROB share besides their queries: members leave from the head, through pop, or all at once,
@@ -1235,51 +1099,12 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   void stage_assign(unsigned site, unsigned long long event, Object& o, const Object::PendingAssign& a) {
     assign(*runtime_, site, event, o, a.index, o.oet_type->fields[a.index].name.c_str(), a.set_once_taken, a.write);
   }
-  // Stages `o` joining set `c`.
-  template <class T>
-  void stage_add(unsigned site, unsigned long long event, eventtrace::Collection<T>& c, T& o) {
-    add(*runtime_, site, event, c, o);
-  }
-  // Stages `o` leaving set `c`.
-  template <class T>
-  void stage_remove(unsigned site, unsigned long long event, eventtrace::Collection<T>& c, T& o) {
-    remove(*runtime_, site, event, c, o);
-  }
-  // Stages `o` joining queue `q` at its tail.
-  template <class T>
-  void stage_add(unsigned site, unsigned long long event, eventtrace::Queue<T>& q, T& o) {
-    add(*runtime_, site, event, q, o);
-  }
-  // Stages `o` joining ROB `r` at its tail with `key`.
-  template <class T>
-  void stage_add(unsigned site, unsigned long long event, eventtrace::Rob<T>& r, T& o, uint64_t key) {
-    add(*runtime_, site, event, r, o, key);
-  }
-  // Stages `o` joining map `m` under `key`.
-  template <class T>
-  void stage_add(unsigned site, unsigned long long event, eventtrace::Map<T>& m, T& o, uint64_t key) {
-    add(*runtime_, site, event, m, o, key);
-  }
-  // Stages `o` leaving map `m`.
-  template <class T>
-  void stage_remove(unsigned site, unsigned long long event, eventtrace::Map<T>& m, T& o) {
-    remove(*runtime_, site, event, m, o);
-  }
-  // Stages `o` leaving queue or ROB `q` from its head, by pop.
-  template <class T>
-  void stage_pop(unsigned site, unsigned long long event, eventtrace::Queue<T>& q, T& o) {
-    pop(*runtime_, site, event, q, o);
-  }
-  // Stages `o` leaving queue or ROB `q` by clear, drop_youngest, or rollback.
-  template <class T>
-  void stage_drop(unsigned site, unsigned long long event, eventtrace::Queue<T>& q, T& o) {
-    drop(*runtime_, site, event, q, o);
-  }
-  // Stages the end of `o`, which leaves its store at the end of the cycle.
-  template <class T>
-  void stage_destroy(unsigned site, unsigned long long event, T& o) {
-    destroy(*runtime_, site, event, store<T>(), o);
-  }
+  // The tracker's effects, which the collections stage through detail::stage.
+  using eventtrace::Effects::add;
+  using eventtrace::Effects::destroy;
+  using eventtrace::Effects::drop;
+  using eventtrace::Effects::pop;
+  using eventtrace::Effects::remove;
 
   // eventtrace::Sites
   // One site per call index and event, and a blocking site after each one whose event has a subject.
@@ -1362,66 +1187,68 @@ Field<V, P, IsParent>& Field<V, P, IsParent>::operator=(const V& v) {
   return *this;
 }
 
+namespace detail {
+
+// Stops the run unless a handler is running; `what` names the call, such as "rob.add".
+inline void require_handler(const std::string& what) {
+  if (!library().running) fail(what + " is called outside a handler");
+}
+
+// Stages `effect`, one of the tracker's, for the next event emitted on `o`, which applies it with its site and ID.
+template <class T, class F>
+void stage(T& o, F effect) {
+  o.oet_moves.push_back([effect](unsigned site, unsigned long long event) {
+    Library& lib = library();
+    effect(lib, lib.runtime(), site, event);
+  });
+  touch(o);
+}
+
+}  // namespace detail
+
 template <class T>
 void Collection<T>::add(T& o) {
-  if (!detail::library().running) detail::fail(std::string("an object is added to ") + impl_.name() + " outside a handler");
-  o.oet_moves.push_back([this, &o](unsigned site, unsigned long long event) {
-    detail::library().stage_add(site, event, impl_, o);
-  });
-  detail::touch(o);
+  detail::require_handler(std::string(impl_.name()) + ".add");
+  detail::stage(o, [this, &o](auto& lib, auto& rt, unsigned site, auto event) { lib.add(rt, site, event, impl_, o); });
 }
 
 template <class T>
 void Collection<T>::remove(T& o) {
-  if (!detail::library().running)
-    detail::fail(std::string("an object is removed from ") + impl_.name() + " outside a handler");
-  o.oet_moves.push_back([this, &o](unsigned site, unsigned long long event) {
-    detail::library().stage_remove(site, event, impl_, o);
-  });
-  detail::touch(o);
+  detail::require_handler(std::string(impl_.name()) + ".remove");
+  detail::stage(o, [this, &o](auto& lib, auto& rt, unsigned site, auto event) { lib.remove(rt, site, event, impl_, o); });
 }
 
 template <class T, class Self>
 T& detail::QueueOps<T, Self>::pop(std::size_t k) {
-  if (!detail::library().running) detail::fail("an object is popped from " + this->name() + " outside a handler");
+  require_handler(this->name() + ".pop");
   T& o = k == 0 ? this->head() : this->at(k);
-  o.oet_moves.push_back([this, &o](unsigned site, unsigned long long event) {
-    detail::library().stage_pop(site, event, impl(), o);
-  });
-  detail::touch(o);
+  stage(o, [this, &o](auto& lib, auto& rt, unsigned site, auto event) { lib.pop(rt, site, event, impl(), o); });
   return o;
 }
 
 template <class T, class Self>
 View<T> detail::QueueOps<T, Self>::clear() {
-  if (!detail::library().running) detail::fail(this->name() + " is cleared outside a handler");
+  require_handler(this->name() + ".clear");
   return leaving(this->members(), this->name() + ".clear()");
 }
 
 template <class T, class Self>
 View<T> detail::QueueOps<T, Self>::leaving(std::vector<T*> members, const std::string& what) {
-  for (T* m : members) {
-    m->oet_moves.push_back([this, m](unsigned site, unsigned long long event) {
-      detail::library().stage_drop(site, event, impl(), *m);
-    });
-    detail::touch(*m);
-  }
+  for (T* m : members)
+    stage(*m, [this, m](auto& lib, auto& rt, unsigned site, auto event) { lib.drop(rt, site, event, impl(), *m); });
   return View<T>(std::move(members), what);
 }
 
 template <class T>
 void Queue<T>::add(T& o) {
-  if (!detail::library().running) detail::fail(std::string("an object is added to ") + impl_.name() + " outside a handler");
-  o.oet_moves.push_back([this, &o](unsigned site, unsigned long long event) {
-    detail::library().stage_add(site, event, impl_, o);
-  });
-  detail::touch(o);
+  detail::require_handler(std::string(impl_.name()) + ".add");
+  detail::stage(o, [this, &o](auto& lib, auto& rt, unsigned site, auto event) { lib.add(rt, site, event, impl_, o); });
 }
 
 template <class T>
 View<T> Queue<T>::drop_youngest(std::size_t k) {
   const std::string what = std::string(impl_.name()) + ".drop_youngest(" + std::to_string(k) + ")";
-  if (!detail::library().running) detail::fail(what + " is called outside a handler");
+  detail::require_handler(what);
   const std::vector<T*>& members = impl_.members();
   if (k > members.size())
     detail::fail("drop_youngest(" + std::to_string(k) + ") found only " + std::to_string(members.size()) +
@@ -1431,11 +1258,10 @@ View<T> Queue<T>::drop_youngest(std::size_t k) {
 
 template <class T>
 void Rob<T>::add(uint64_t key, T& o) {
-  if (!detail::library().running) detail::fail(std::string("an object is added to ") + impl_.name() + " outside a handler");
-  o.oet_moves.push_back([this, &o, key](unsigned site, unsigned long long event) {
-    detail::library().stage_add(site, event, impl_, o, key);
+  detail::require_handler(std::string(impl_.name()) + ".add");
+  detail::stage(o, [this, &o, key](auto& lib, auto& rt, unsigned site, auto event) {
+    lib.add(rt, site, event, impl_, o, key);
   });
-  detail::touch(o);
 }
 
 template <class T>
@@ -1447,31 +1273,27 @@ T& Rob<T>::operator()(uint64_t key) const {
 
 template <class T>
 View<T> Rob<T>::rollback(uint64_t new_tail) {
-  if (!detail::library().running) detail::fail(std::string(impl_.name()) + " is rolled back outside a handler");
+  const std::string what = std::string(impl_.name()) + ".rollback(" + std::to_string(new_tail) + ")";
+  detail::require_handler(what);
   std::optional<std::vector<T*>> members = impl_.following(new_tail);
   if (!members)
     detail::fail("rolls " + std::string(impl_.name()) + " back to key " + std::to_string(new_tail) +
                  ", which is neither a live key nor its tail, " + std::to_string(*impl_.next()));
-  return this->leaving(std::move(*members), std::string(impl_.name()) + ".rollback(" + std::to_string(new_tail) + ")");
+  return this->leaving(std::move(*members), what);
 }
 
 template <class T>
 void Map<T>::add(uint64_t key, T& o) {
-  if (!detail::library().running) detail::fail(std::string("an object is added to ") + impl_.name() + " outside a handler");
-  o.oet_moves.push_back([this, &o, key](unsigned site, unsigned long long event) {
-    detail::library().stage_add(site, event, impl_, o, key);
+  detail::require_handler(std::string(impl_.name()) + ".add");
+  detail::stage(o, [this, &o, key](auto& lib, auto& rt, unsigned site, auto event) {
+    lib.add(rt, site, event, impl_, o, key);
   });
-  detail::touch(o);
 }
 
 template <class T>
 void Map<T>::remove(T& o) {
-  if (!detail::library().running)
-    detail::fail(std::string("an object is removed from ") + impl_.name() + " outside a handler");
-  o.oet_moves.push_back([this, &o](unsigned site, unsigned long long event) {
-    detail::library().stage_remove(site, event, impl_, o);
-  });
-  detail::touch(o);
+  detail::require_handler(std::string(impl_.name()) + ".remove");
+  detail::stage(o, [this, &o](auto& lib, auto& rt, unsigned site, auto event) { lib.remove(rt, site, event, impl_, o); });
 }
 
 template <class T>
@@ -1483,7 +1305,10 @@ T& Map<T>::operator()(uint64_t key) const {
 
 template <class T, class Values>
 void Event<T, Values>::destroy_subject(unsigned site, unsigned long long event, T& subject) {
-  if constexpr (kSubject) detail::library().stage_destroy(site, event, subject);
+  if constexpr (kSubject) {
+    detail::Library& lib = detail::library();
+    lib.destroy(lib.runtime(), site, event, detail::store<T>(), subject);
+  }
 }
 
 }  // namespace oet
@@ -1495,30 +1320,21 @@ void Event<T, Values>::destroy_subject(unsigned site, unsigned long long event, 
 #define OET_DETAIL_ENUM_VALUE(Name, x) static_cast<uint64_t>(((::oet::detail::IgnoreAssign<Variant>)Variant::x).value)
 // OET_ENUM defines Name as a value type, as UInt is, whose width is that of its largest variant.
 #define OET_ENUM(Name, ...)                                                                                      \
-  struct Name {                                                                                                  \
+  struct Name : ::oet::detail::ValueBase<Name, uint64_t> {                                                      \
     enum Variant : uint64_t { __VA_ARGS__ };                                                                     \
     constexpr Name() = default;                                                                                  \
-    constexpr Name(Variant v) : v_(v), set_(true) {}                                                             \
+    constexpr Name(Variant v) : ValueBase(v) {}                                                                  \
     template <std::integral I>                                                                                   \
-    explicit constexpr Name(I raw) : v_(static_cast<uint64_t>(raw)), set_(true) {}                               \
-    constexpr bool is_set() const { return set_; }                                                               \
-    constexpr uint64_t value() const { return v_; }                                                              \
-    friend constexpr bool operator==(const Name& a, const Name& b) { return a.set_ && b.set_ && a.v_ == b.v_; }  \
-    friend constexpr std::partial_ordering operator<=>(const Name& a, const Name& b) {                           \
-      if (!a.set_ || !b.set_) return std::partial_ordering::unordered;                                           \
-      return a.v_ <=> b.v_;                                                                                      \
-    }                                                                                                            \
+    explicit constexpr Name(I raw) : ValueBase(static_cast<uint64_t>(raw)) {}                                    \
     static const ::oet::detail::EnumDecl* decl() {                                                               \
       static const ::oet::detail::EnumDecl d = ::oet::detail::make_enum(                                         \
           #Name, #__VA_ARGS__, {OET_DETAIL_FOR_EACH(OET_DETAIL_ENUM_VALUE, Name, __VA_ARGS__)});                 \
       return &d;                                                                                                 \
     }                                                                                                            \
     static ::oet::detail::Type type() { return {::oet::detail::Kind::Enum, decl()->width, &decl, nullptr}; }    \
-    ::oet::detail::Encoded encoded() const { return {set_, v_, decl()->width == 64 || v_ >> decl()->width == 0}; } \
-                                                                                                                 \
-   private:                                                                                                      \
-    uint64_t v_ = 0;                                                                                             \
-    bool set_ = false;                                                                                           \
+    ::oet::detail::Encoded encoded() const {                                                                     \
+      return {is_set(), value(), decl()->width == 64 || value() >> decl()->width == 0};                         \
+    }                                                                                                            \
   }
 
 namespace oet::detail {
