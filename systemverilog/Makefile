@@ -3,8 +3,9 @@
 BUILD_DIR   := build
 RUNTIME_SRC := ../runtime/src
 CXXFLAGS    := -std=c++20 -O2 -Wall -Wextra -Werror -I. -I$(RUNTIME_SRC)
-LIB_CC      := oet.cc $(RUNTIME_SRC)/eventtrace_runtime.cc
-LIB_DEPS    := $(LIB_CC) oet.h $(RUNTIME_SRC)/eventtrace_runtime.h $(RUNTIME_SRC)/eventtrace_tracker.h
+LIB_CC      := $(wildcard src/*.cc) $(RUNTIME_SRC)/eventtrace_runtime.cc
+LIB_DEPS    := $(LIB_CC) oet.h $(wildcard oet/*.h src/*.h) $(RUNTIME_SRC)/eventtrace_runtime.h \
+	$(RUNTIME_SRC)/eventtrace_tracker.h
 
 # The reader, which the library's test reads its trace back with.
 READER_DIR := ../reader

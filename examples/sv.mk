@@ -9,8 +9,9 @@ SV_OFF_DIR   := $(BUILD_DIR)/sv_off
 SV_OFF_SIM   := $(SV_OFF_DIR)/obj_dir/VTestTop
 OET_DIR      := $(EVENTTRACE_DIR)/systemverilog
 RUNTIME_SRC  := $(EVENTTRACE_DIR)/runtime/src
-OET_CC       := $(OET_DIR)/oet.cc $(RUNTIME_SRC)/eventtrace_runtime.cc
-OET_HEADERS  := $(OET_DIR)/oet.h $(OET_DIR)/oet.svh $(wildcard $(RUNTIME_SRC)/*.h)
+OET_CC       := $(wildcard $(OET_DIR)/src/*.cc) $(RUNTIME_SRC)/eventtrace_runtime.cc
+OET_HEADERS  := $(OET_DIR)/oet.h $(OET_DIR)/oet.svh $(wildcard $(OET_DIR)/oet/*.h $(OET_DIR)/src/*.h \
+	$(RUNTIME_SRC)/*.h)
 OET_CFLAGS   := -std=c++20 -I$(OET_DIR) -I$(RUNTIME_SRC)
 
 VERILATE := verilator --main --timing --cc --exe --build --build-jobs 0 --verilate-jobs 1 -Wno-fatal \

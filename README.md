@@ -49,7 +49,7 @@ Chipyard, reading traces, and the trace and manifest formats.
 |---|---|
 | `chisel/` | The Chisel library. It also ships the runtime's C++, which elaboration writes next to the RTL. Its tests, in `test/`, check the designs it must reject and the runtime's violations. |
 | `runtime/` | The runtime's C++, in `src/`, which the Chisel and SystemVerilog flows share, and its tests, which need no simulator. |
-| `systemverilog/` | `oet`, the C++ library for SystemVerilog designs; `oet.svh`, the macros a design calls it through; and the library's tests, which need no simulator. |
+| `systemverilog/` | `oet`, the C++ library for SystemVerilog designs: `oet.h`, which includes its parts in `oet/`, and its implementation in `src/`; `oet.svh`, the macros a design calls it through; and the library's tests, which need no simulator. |
 | `proto/` | The trace format, `eventtrace.proto`, and copies of the formats the reader writes: Perfetto's and illilouette's waterfall. |
 | `python/` | The standalone Python producer package and its interoperability tests. |
 | `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. |

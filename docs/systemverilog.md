@@ -365,8 +365,9 @@ A traced build adds to its Verilator command, where `$EVENTTRACE` is this reposi
 - `+define+OET_ENABLE -I$EVENTTRACE/systemverilog`, for the macros;
 - `-CFLAGS "-std=c++20 -I$EVENTTRACE/systemverilog -I$EVENTTRACE/runtime/src"`, for the library and the runtime
   it builds on;
-- the design's C++ file, `$EVENTTRACE/systemverilog/oet.cc`, and `$EVENTTRACE/runtime/src/eventtrace_runtime.cc`, as
-  absolute paths, since the makefile Verilator generates runs in its own directory.
+- the design's C++ file, the library's `$EVENTTRACE/systemverilog/src/*.cc`, and
+  `$EVENTTRACE/runtime/src/eventtrace_runtime.cc`, as absolute paths, since the makefile Verilator generates runs in
+  its own directory.
 
 A run then records with `+eventtrace=<path>`, and the manifest is beside the trace:
 
