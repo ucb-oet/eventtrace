@@ -1,6 +1,6 @@
 /* Sites for the runtime checks of collections, queries, and fields, which violations.cc drives with synthetic
  * records. */
-package eventtrace.examples.collections
+package eventtrace.tests.collections
 
 import chisel3._
 import circt.stage.ChiselStage

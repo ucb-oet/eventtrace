@@ -1,5 +1,5 @@
 /* Designs breaking a rule of queues, ROBs, or maps, each of which must fail to elaborate with its own error. */
-package eventtrace.examples.structures
+package eventtrace.tests.structures
 
 import chisel3._
 import circt.stage.ChiselStage

@@ -1,5 +1,5 @@
 /* Sites for the runtime checks of queues, ROBs, and maps, which violations.cc drives with synthetic records. */
-package eventtrace.examples.structures
+package eventtrace.tests.structures
 
 import chisel3._
 import circt.stage.ChiselStage

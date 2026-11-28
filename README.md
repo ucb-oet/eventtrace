@@ -47,13 +47,13 @@ Chipyard, reading traces, and the trace and manifest formats.
 
 | Directory | Contents |
 |---|---|
-| `chisel/` | The Chisel library. It also ships the runtime's C++, which elaboration writes next to the RTL. |
+| `chisel/` | The Chisel library. It also ships the runtime's C++, which elaboration writes next to the RTL. Its tests, in `test/`, check the designs it must reject and the runtime's violations. |
 | `runtime/` | The runtime's C++, in `src/`, which the Chisel and SystemVerilog flows share, and its tests, which need no simulator. |
 | `systemverilog/` | `oet`, the C++ library for SystemVerilog designs; `oet.svh`, the macros a design calls it through; and the library's tests, which need no simulator. |
 | `proto/` | The trace format, `eventtrace.proto`, and copies of the formats the reader writes: Perfetto's and illilouette's waterfall. |
 | `python/` | The standalone Python producer package and its interoperability tests. |
 | `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. |
-| `examples/` | Small designs that elaborate, simulate, and check their traces, and check the library's elaboration errors. Each has a SystemVerilog version in `sv/`. |
+| `examples/` | Small designs that elaborate, simulate, and check their traces. `collections` and `structures` also have SystemVerilog versions in `sv/`. |
 | `docs/` | The documentation. |
 
 ## Use in Chipyard
@@ -91,11 +91,13 @@ Verilator). Cargo must also be installed, for the reader.
 ```sh
 make -C runtime test
 make -C systemverilog test
+make -C chisel/test check
 make -C examples/collections check    # likewise stage0, stage1, objects, and structures
 ```
 
-This directory's `build.sbt` builds the Chisel library and the examples on their own. It uses Chipyard's sbt launcher and
-caches, and the same Chisel version as Chipyard: Chisel 6 by default, or Chisel 7 with `USE_CHISEL7` set.
+This directory's `build.sbt` builds the Chisel library, its tests, and the examples on their own. It uses Chipyard's
+sbt launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by default, or Chisel 7 with
+`USE_CHISEL7` set.
 
 ## Native Python producers
 

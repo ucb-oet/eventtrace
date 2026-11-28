@@ -1,6 +1,6 @@
 /* Designs breaking a rule of events, their fields, or edges, each of which must fail to elaborate with its own
  * error. */
-package eventtrace.examples.stage1
+package eventtrace.tests.events
 
 import chisel3._
 import chisel3.util.Cat
@@ -44,6 +44,11 @@ class CaptureInChild extends Module {
   }
 }
 
+/** A three-variant enum, which [[MismatchedEnums]] and [[SameEnumName]] capture. */
+object Mode extends ChiselEnum {
+  val Off, Slow, Fast = Value
+}
+
 /** Same width as [[Mode]], but a different enum. */
 object Gear extends ChiselEnum {
   val Low, Mid, High = Value
@@ -51,7 +56,7 @@ object Gear extends ChiselEnum {
 
 /** A different enum that is also named `Mode`. */
 object Shadow {
-  /** Variants A and B; [[SameEnumName]] captures one beside the fixture's own `Mode`. */
+  /** Variants A and B; [[SameEnumName]] captures one beside [[Mode]]. */
   object Mode extends ChiselEnum {
     val A, B = Value
   }

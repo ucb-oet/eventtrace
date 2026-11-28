@@ -1,6 +1,6 @@
 /* Designs breaking a rule of objects and their fields, each of which must fail with its own error, during
  * elaboration or when the generated files are built. */
-package eventtrace.examples.objects
+package eventtrace.tests.objects
 
 import chisel3._
 import circt.stage.ChiselStage

@@ -16,6 +16,12 @@ lazy val eventtrace = (project in file("chisel"))
   .settings(chiselSettings)
   .settings(libraryDependencies += "com.lihaoyi" %% "sourcecode" % "0.3.1")
 
+// The library's tests, in chisel/test/: designs it must reject, and fixtures for the runtime's violation checks.
+lazy val tests = (project in file("chisel/test"))
+  .dependsOn(eventtrace)
+  .settings(chiselSettings)
+  .settings(Compile / scalaSource := baseDirectory.value)
+
 lazy val stage0 = (project in file("examples/stage0"))
   .dependsOn(eventtrace)
   .settings(chiselSettings)

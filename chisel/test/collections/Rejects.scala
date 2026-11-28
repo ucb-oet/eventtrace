@@ -1,11 +1,31 @@
 /* Designs breaking a rule of collections, queries, tests, events, or fields, each of which must fail to elaborate with
  * its own error. */
-package eventtrace.examples.collections
+package eventtrace.tests.collections
 
 import chisel3._
 import circt.stage.ChiselStage
 import eventtrace.EventTrace
 import eventtrace.EventTrace.syntax._
+
+/** The stage an instruction is in, which its `stage` field holds. */
+object Stage extends ChiselEnum {
+  val Decode, Execute, Writeback = Value
+}
+
+/** An instruction, with a field of each property: its PC and whether it is odd, const; its stage, mutable; and its
+  * result, setOnce.
+  */
+class Instruction extends EventTrace.ObjectType("instruction") {
+  val pc     = const(UInt(8.W))
+  val odd    = const(Bool())
+  val stage  = mutable(Stage())
+  val result = setOnce(UInt(8.W))
+}
+
+/** A request, which keeps the ID of the instruction that issued it as its parent. */
+class Request extends EventTrace.ObjectType("request") {
+  val insn = parent(new Instruction)
+}
 
 /** A second object type, so that a query can compare IDs of two types. */
 class Token extends EventTrace.ObjectType("token") {
