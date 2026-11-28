@@ -1,3 +1,5 @@
+<!-- EventTrace's front page: what it is, how the repository is laid out, and how to build and check it. -->
+
 # EventTrace
 
 EventTrace records hardware events from annotations in Chisel generators, such as each instruction's pass through a
@@ -86,7 +88,7 @@ Verilator). Cargo must also be installed, for the reader.
 ```sh
 make -C runtime test
 make -C systemverilog test
-make -C examples/collections check    # likewise stage0, stage1, and objects
+make -C examples/collections check    # likewise stage0, stage1, objects, and structures
 ```
 
 This directory's `build.sbt` builds the frontend and the examples on their own. It uses Chipyard's sbt launcher and

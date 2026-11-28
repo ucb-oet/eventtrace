@@ -1,3 +1,5 @@
+// oet's implementation: the library's bookkeeping, emit's checks, the declarations' checks when the trace opens, the
+// manifest, and the entry points that `OET_SETUP imports.
 #include "oet.h"
 
 #include <array>
@@ -15,12 +17,14 @@ namespace detail {
 
 namespace {
 
+// `s` without leading or trailing whitespace.
 std::string trim(const std::string& s) {
   const std::size_t from = s.find_first_not_of(" \t\n\r");
   if (from == std::string::npos) return "";
   return s.substr(from, s.find_last_not_of(" \t\n\r") - from + 1);
 }
 
+// Whether `s` is an identifier: a letter or underscore, then letters, digits, and underscores.
 bool is_identifier(const std::string& s) {
   if (s.empty() || !(std::isalpha(static_cast<unsigned char>(s[0])) || s[0] == '_')) return false;
   return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
@@ -29,6 +33,7 @@ bool is_identifier(const std::string& s) {
 // Every record already has these, so no field may take their names.
 const std::set<std::string> kReservedFieldNames = {"cycle", "event_id", "site_id", "subject"};
 
+// A kind as the manifest's "type" names it.
 const char* kind_name(Kind k) {
   switch (k) {
     case Kind::Bool: return "Bool";
@@ -40,6 +45,7 @@ const char* kind_name(Kind k) {
   return "?";
 }
 
+// A type as messages write it, such as Bool, UInt<8>, Id<instruction>, or an enum's name.
 std::string type_text(const Type& t) {
   switch (t.kind) {
     case Kind::Bool: return "Bool";
@@ -49,6 +55,7 @@ std::string type_text(const Type& t) {
   }
 }
 
+// A value's bits in decimal, signed for an SInt, for messages.
 std::string value_text(const Encoded& e, const Type& t) {
   return t.kind == Kind::SInt ? std::to_string(static_cast<int64_t>(e.bits)) : std::to_string(e.bits);
 }
@@ -461,12 +468,14 @@ void Library::finalize() {
 }
 
 void Library::check_declarations() const {
+  // Stops the run unless `name`, which `what` describes, is an identifier and not a reserved name.
   const auto field_name = [&](const std::string& what, const std::string& name) {
     if (!is_identifier(name)) fail(what + ": " + quote(name) + " is not an identifier");
     if (kReservedFieldNames.count(name))
       fail(what + " uses a reserved name; every record already has cycle, event_id, site_id, subject");
   };
   std::map<std::string, const EnumDecl*> enums;
+  // Checks the enum that `t` names, if any: its name is an identifier, and no other enum has it.
   const auto enum_of = [&](const Type& t) {
     if (t.kind != Kind::Enum) return;
     const EnumDecl* d = t.enum_decl();
@@ -516,10 +525,29 @@ void Library::check_declarations() const {
     if (!is_identifier(call->name)) fail("call " + quote(call->name) + ": the name is not an identifier");
     if (call->count == 0) fail("call " + call->name + " has no indices");
   }
+  for (const CollectionDecl& c : collections) {
+    const std::string entries = std::to_string(c.entries.value_or(0));
+    switch (c.kind) {
+      case CollectionDecl::Kind::Set: break;
+      case CollectionDecl::Kind::Queue:
+        if (c.entries && *c.entries == 0) fail("queue " + c.name + " has 0 entries; a queue has at least 1");
+        break;
+      case CollectionDecl::Kind::Rob:
+        if (*c.entries == 0) fail("ROB " + c.name + " has 0 entries; a ROB has at least 1");
+        if (c.keys < *c.entries)
+          fail("ROB " + c.name + " has " + std::to_string(c.keys) + " keys for " + entries +
+               " entries; it needs a key for each entry");
+        break;
+      case CollectionDecl::Kind::Map:
+        if (*c.entries == 0) fail("map " + c.name + " has 0 entries; a map has at least 1");
+        break;
+    }
+  }
 }
 
 std::string Library::build_manifest() const {
   // As ManifestGen writes it: the same layout, so that the two flows' manifests compare line by line.
+  // One field's entry: its name, its type, the type's object or its enum and width, and then `more`.
   const auto field = [](const std::string& name, const Type& t, const std::string& more) {
     std::string detail;
     if (t.kind == Kind::Id) detail = ", \"object\": " + quote(t.object().name);
@@ -529,12 +557,14 @@ std::string Library::build_manifest() const {
     }
     return "        {\"name\": " + quote(name) + ", \"type\": \"" + kind_name(t.kind) + "\"" + detail + more + "}";
   };
+  // `items` as a JSON list, one per line, indented as ManifestGen's are.
   const auto list = [](const std::vector<std::string>& items) {
     if (items.empty()) return std::string("[]");
     std::string s = "[\n";
     for (std::size_t i = 0; i < items.size(); ++i) s += items[i] + (i + 1 < items.size() ? ",\n" : "\n");
     return s + "      ]";
   };
+  // `items`, one per line, separated by commas.
   const auto join = [](const std::vector<std::string>& items) {
     std::string s;
     for (std::size_t i = 0; i < items.size(); ++i) s += items[i] + (i + 1 < items.size() ? ",\n" : "");
@@ -592,6 +622,8 @@ std::string Library::build_manifest() const {
 
 }  // namespace detail
 
+void fail(const std::string& message) { detail::fail(message); }
+
 Call::Call(const char* n, Events list) : Call(n, 1, list) {}
 
 Call::Call(const char* n, unsigned c, Events list) : name(n), count(c) {
@@ -607,4 +639,5 @@ extern "C" void oet_open(const char* path, const char* start, const char* stop) 
   oet::detail::library().open(path, start, stop);
 }
 
+// Finishes the trace, from `OET_SETUP's final block.
 extern "C" void oet_finish() { oet::detail::library().finish(); }

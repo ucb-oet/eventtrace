@@ -47,7 +47,8 @@
       oet_open(oet_path, oet_start, oet_stop); \
     end \
   end \
-  longint oet_cycle = 0; \
+  longint oet_cycle; \
+  initial oet_cycle = 0; \
   always @(posedge clk) oet_cycle <= oet_cycle + 1; \
   final oet_finish();
 
@@ -55,6 +56,7 @@
 
 // A null statement, so that `if (c) `OET(...)` stays a statement.
 `define OET(call) ;
+// Nothing, so that a module without OET_ENABLE declares no oet_cycle and imports nothing.
 `define OET_SETUP(clk)
 
 `endif
