@@ -47,18 +47,18 @@ Chipyard, reading traces, and the trace and manifest formats.
 
 | Directory | Contents |
 |---|---|
-| `frontend/` | The Chisel library. It also ships the runtime's C++, which elaboration writes next to the RTL. |
+| `chisel/` | The Chisel library. It also ships the runtime's C++, which elaboration writes next to the RTL. |
 | `runtime/` | The runtime's C++, in `src/`, which the Chisel and SystemVerilog flows share, and its tests, which need no simulator. |
 | `systemverilog/` | `oet`, the C++ library for SystemVerilog designs; `oet.svh`, the macros a design calls it through; and the library's tests, which need no simulator. |
-| `proto/eventtrace.proto` | The trace format. |
+| `proto/` | The trace format, `eventtrace.proto`, and copies of the formats the reader writes: Perfetto's and illilouette's waterfall. |
 | `python/` | The standalone Python producer package and its interoperability tests. |
-| `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. Also the view files for Rocket, Saturn, Sodor, and native NPU models. |
+| `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. |
 | `examples/` | Small designs that elaborate, simulate, and check their traces, and check the library's elaboration errors. Each has a SystemVerilog version in `sv/`. |
 | `docs/` | The documentation. |
 
 ## Use in Chipyard
 
-EventTrace is a submodule of Chipyard at `tools/eventtrace`, and Chipyard builds the frontend as its `eventtrace`
+EventTrace is a submodule of Chipyard at `tools/eventtrace`, and Chipyard builds `chisel/` as its `eventtrace`
 project. To trace a design, add `chipyard.config.WithEventTrace` to its config. Elaboration then also writes
 `<long name>.eventtrace.json`, the manifest that describes the traced events, next to the `.dts`. A simulation run
 with `+eventtrace=<path>` writes the trace to that path:
@@ -76,9 +76,12 @@ To read a trace, build the reader and pass it the manifest:
 ```sh
 cargo build --release --manifest-path reader/Cargo.toml
 reader/target/release/eventtrace dump <manifest> <trace>
-reader/target/release/eventtrace waterfall reader/rocket/view.json <manifest> <trace> run.waterfall
-reader/target/release/eventtrace perfetto reader/rocket/view.json <manifest> <trace> run.perfetto-trace
+reader/target/release/eventtrace waterfall <view> <manifest> <trace> run.waterfall
+reader/target/release/eventtrace perfetto <view> <manifest> <trace> run.perfetto-trace
 ```
+
+A [view file](docs/reader.md#view-files) tells the converters how to draw each object type. Chipyard keeps the
+traced designs' views in `generators/chipyard/src/main/resources/eventtrace/views/`.
 
 ## Building and testing
 
@@ -91,7 +94,7 @@ make -C systemverilog test
 make -C examples/collections check    # likewise stage0, stage1, objects, and structures
 ```
 
-This directory's `build.sbt` builds the frontend and the examples on their own. It uses Chipyard's sbt launcher and
+This directory's `build.sbt` builds the Chisel library and the examples on their own. It uses Chipyard's sbt launcher and
 caches, and the same Chisel version as Chipyard: Chisel 6 by default, or Chisel 7 with `USE_CHISEL7` set.
 
 ## Native Python producers
@@ -187,13 +190,12 @@ Register all source classes/scopes before opening the writer. The trace header
 hashes the exact generated manifest bytes, so schema discovery during execution
 is not supported.
 
-`reader/npu/view.json` is a view for native models whose `instruction` objects
-have a `location` stage field, a `pc` label, and a `fetch` create event. Convert
-recordings with a matching manifest using:
+Convert a recording with the model's own [view file](docs/reader.md#view-files),
+which the model keeps with its declarations:
 
 ```sh
-reader/target/release/eventtrace perfetto reader/npu/view.json run.eventtrace.json run.eventtrace run.perfetto-trace
-reader/target/release/eventtrace waterfall reader/npu/view.json run.eventtrace.json run.eventtrace run.waterfall
+reader/target/release/eventtrace perfetto <view> run.eventtrace.json run.eventtrace run.perfetto-trace
+reader/target/release/eventtrace waterfall <view> run.eventtrace.json run.eventtrace run.waterfall
 ```
 
 Run the SDK tests from the EventTrace checkout. Build the Rust reader and install

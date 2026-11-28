@@ -3,8 +3,8 @@
 
 # Using EventTrace in Chipyard
 
-EventTrace is a submodule of Chipyard at `tools/eventtrace`, and Chipyard's `build.sbt` builds its frontend as the
-`eventtrace` project. A generator that carries annotations depends on that project.
+EventTrace is a submodule of Chipyard at `tools/eventtrace`, and Chipyard's `build.sbt` builds its Chisel library,
+`chisel/`, as the `eventtrace` project. A generator that carries annotations depends on that project.
 
 ## Enabling tracing
 

@@ -228,12 +228,12 @@ class SDKTests(unittest.TestCase):
             ],
             check=True,
         )
-        reader = Path(__file__).resolve().parents[2] / "reader"
+        protos = Path(__file__).resolve().parents[2] / "proto"
         decoded = subprocess.check_output(
             [
                 "protoc",
                 "--decode=illilouette.Waterfall",
-                f"--proto_path={reader / 'proto'}",
+                f"--proto_path={protos}",
                 "waterfall.proto",
             ],
             input=output.read_bytes(),
@@ -306,12 +306,12 @@ class SDKTests(unittest.TestCase):
                 )
                 self.assertGreater(out.stat().st_size, 0)
                 if shutil.which("protoc"):
-                    reader = Path(__file__).resolve().parents[2] / "reader"
+                    protos = Path(__file__).resolve().parents[2] / "proto"
                     text = subprocess.check_output(
                         [
                             "protoc",
                             f"--decode={message}",
-                            f"--proto_path={reader / 'proto'}",
+                            f"--proto_path={protos}",
                             f"{proto}.proto",
                         ],
                         input=out.read_bytes(),

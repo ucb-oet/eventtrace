@@ -12,26 +12,26 @@ lazy val chiselSettings = Seq(
   scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-language:reflectiveCalls")
 )
 
-lazy val frontend = (project in file("frontend"))
+lazy val eventtrace = (project in file("chisel"))
   .settings(chiselSettings)
   .settings(libraryDependencies += "com.lihaoyi" %% "sourcecode" % "0.3.1")
 
 lazy val stage0 = (project in file("examples/stage0"))
-  .dependsOn(frontend)
+  .dependsOn(eventtrace)
   .settings(chiselSettings)
 
 lazy val stage1 = (project in file("examples/stage1"))
-  .dependsOn(frontend)
+  .dependsOn(eventtrace)
   .settings(chiselSettings)
 
 lazy val objects = (project in file("examples/objects"))
-  .dependsOn(frontend)
+  .dependsOn(eventtrace)
   .settings(chiselSettings)
 
 lazy val collections = (project in file("examples/collections"))
-  .dependsOn(frontend)
+  .dependsOn(eventtrace)
   .settings(chiselSettings)
 
 lazy val structures = (project in file("examples/structures"))
-  .dependsOn(frontend)
+  .dependsOn(eventtrace)
   .settings(chiselSettings)

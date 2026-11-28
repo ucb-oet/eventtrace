@@ -39,8 +39,7 @@ A field that a site leaves `Absent` is left out of the line.
 ## View files
 
 The two converters need to know how to draw each object type, beyond what the manifest says. A view file gives this as
-JSON: either one view, or a list of views, one per object type, in the order the viewer offers them. Rocket's,
-`reader/rocket/view.json`, is:
+JSON: either one view, or a list of views, one per object type, in the order the viewer offers them. Rocket's is:
 
 ```json
 [
@@ -73,7 +72,8 @@ JSON: either one view, or a list of views, one per object type, in the order the
 | `created_in` | Optional. For each create event of the object, the stage it is in during the cycle the event fires, as in `{"decode": "Decode"}`. A stage set at cycle c holds from c+1, so without this, an object's first cycle is drawn in no stage. |
 | `focus` | Optional. `true` for the object type in focus when a waterfall file opens, drawn in full; at most one view may set it. Without it, the first type is in focus. |
 
-`reader/rocket/`, `reader/saturn/`, and `reader/sodor/` hold the views of the traced designs.
+A view names a design's object types, fields, events, and stages, so it lives with the design's annotations. Chipyard
+keeps the views of Rocket, Saturn, and Sodor in `generators/chipyard/src/main/resources/eventtrace/views/`.
 
 What an object's end means, which field names its parent, and which events find it blocked are not in the view: they
 come from the manifest, as the annotations declared them with `complete` or `abort`, `parent`, and `blocked`.
@@ -96,7 +96,7 @@ same time get separate lanes.
 
 `waterfall` writes one row per object, with its stages, label, how it ended, and its events. The rows are in parent
 order: each object is followed by its children, the objects that name it as their parent. The file is illilouette's
-`waterfall.proto`, of which `reader/proto/waterfall.proto` is a copy. Open it in illilouette.
+`waterfall.proto`, of which `proto/waterfall.proto` is a copy. Open it in illilouette.
 
 A row's fields are the object's `const` fields, as its create event set them.
 

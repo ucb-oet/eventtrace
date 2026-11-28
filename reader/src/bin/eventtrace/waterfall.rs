@@ -68,7 +68,7 @@ impl Texts {
 /// The arguments of `eventtrace waterfall`: the view, the manifest, the trace, and the file to write.
 #[derive(clap::Args)]
 pub struct Args {
-    /// The design's view, such as reader/sodor/view.json
+    /// The design's view, a JSON file described in docs/reader.md
     view: PathBuf,
     /// The design's manifest
     manifest: PathBuf,

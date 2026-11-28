@@ -8,7 +8,7 @@ to every change.
 
 ## The model and its frontends
 
-- The Chisel frontend (`frontend/`) defines the model: events, objects, fields, collections, queries, and the rules
+- The Chisel frontend (`chisel/`) defines the model: events, objects, fields, collections, queries, and the rules
   elaboration and the runtime check. Add a new structure there first, such as a kind of collection, a query, a field
   property, or an event role, with its checks, documentation, and tests. Port it to `oet` (`systemverilog/`) and any
   other place only after that.
@@ -18,7 +18,7 @@ to every change.
   `oet` is C++20. A runtime change must leave the Chisel flow's behavior unchanged unless the change is meant to alter
   it.
 - [docs/formats.md](docs/formats.md) is the contract for the trace and the manifest. Change it in the same commit as
-  the format. `reader/proto/waterfall.proto` is a copy of illilouette's, which illilouette owns: change it there
+  the format. `proto/waterfall.proto` is a copy of illilouette's, which illilouette owns: change it there
   first, then copy it.
 - Dependencies run one way. `runtime/src` depends on nothing else in the repository. The Chisel frontend ships the
   runtime, and `oet` builds on it. The reader and the Python package depend only on the formats, `proto/` and the
@@ -60,7 +60,7 @@ These apply to trace code in the designs EventTrace annotates, such as Rocket, S
   |---|---|
   | `runtime/` | `make -C runtime test` |
   | `systemverilog/` | `make -C systemverilog test`, and `make -C examples/<example> check-sv check-sv-off` |
-  | `frontend/` | `make -C examples/<example> check` for `stage0`, `stage1`, `objects`, `collections`, and `structures` |
+  | `chisel/` | `make -C examples/<example> check` for `stage0`, `stage1`, `objects`, `collections`, and `structures` |
   | `reader/` | the examples' `check`, `make -C systemverilog test`, and the Python tests, which all read traces back with it |
   | `python/` | `PYTHONPATH=python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover -s python/tests` |
 
