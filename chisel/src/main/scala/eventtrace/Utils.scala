@@ -30,15 +30,15 @@ object Utils {
     * any `when`, and that no event is evaluating it again as part of its enable; otherwise stops elaboration.
     */
   private def edge(name: String, build: => Bool)(implicit sourceInfo: SourceInfo): Bool = {
-    if (EventTrace.computingEnable.value)
-      EventTrace.elaborationError(
+    if (Sites.computingEnable.value)
+      Sites.elaborationError(
         s"Utils.$name creates a register, and an event inside a `when` evaluates the `when`'s condition again, " +
           "which would build a second register; compute the edge into a `val` before the `when`",
         sourceInfo
       )
-    if (Module.currentModule.isEmpty) EventTrace.elaborationError(s"Utils.$name is outside a module", sourceInfo)
+    if (Module.currentModule.isEmpty) Sites.elaborationError(s"Utils.$name is outside a module", sourceInfo)
     if (WhenDepth() > 0)
-      EventTrace.elaborationError(
+      Sites.elaborationError(
         s"Utils.$name creates a register, so call it outside any `when`: inside one, the register would update " +
           "only while the enclosing condition holds",
         sourceInfo

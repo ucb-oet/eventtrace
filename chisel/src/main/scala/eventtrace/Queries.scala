@@ -1,152 +1,9 @@
-/* Collections, views, choosers, predicates, and tests: the queries an annotation runs against the tracked state, and
- * their representation for generation. */
+/* Views, choosers, predicates, and tests: the queries an annotation runs against a collection's members, and their
+ * representation for generation. */
 package eventtrace
 
 import chisel3._
 import chisel3.experimental.{BaseModule, SourceInfo}
-
-/** A collection declared in a module: a set of objects that records the order in which its members joined.
-  *
-  * {{{
-  * val active = EventTrace.collection(new Instruction)
-  * when (retire) {
-  *   val i = active.head
-  *   i.event("retire") { active.remove(i); i.complete() }
-  * }
-  * }}}
-  *
-  * A collection is itself a view in join order. `add` and `remove` are effects, legal only inside an event block on
-  * the object they name.
-  */
-final class Collection[T <: ObjectType] private[eventtrace] (info: CollectionInfo, gen: () => T)
-    extends View[T](ViewExpr.Source(info), gen) {
-
-  /** The subject joins this collection, last in join order, when the open event fires. */
-  def add(handle: T)(implicit sourceInfo: SourceInfo): Unit =
-    EventTrace.effect(Effect.Add(info, None), handle, s"${info.valName}.add", sourceInfo)
-
-  /** The subject leaves this collection when the open event fires. */
-  def remove(handle: T)(implicit sourceInfo: SourceInfo): Unit =
-    EventTrace.effect(Effect.Remove(info), handle, s"${info.valName}.remove", sourceInfo)
-}
-
-/** What a queue and a ROB share: members leave from the head, through [[pop]], or all at once, through [[clear]]. A
-  * queue is itself a view, oldest member first.
-  */
-sealed abstract class QueueBase[T <: ObjectType] private[eventtrace] (
-  private[eventtrace] val info: CollectionInfo,
-  gen: () => T) extends View[T](ViewExpr.Source(info), gen) {
-
-  /** The head, which leaves when the one event declared on it fires; or, for the `k`-th of a cycle's pops counting
-    * from 0, member `k`. The pops of one cycle must take the first members, as many as there are pops; anything else
-    * is a runtime violation. The handle is a chooser's, valid anywhere, and takes exactly one event; `pop` itself is
-    * called outside any event block.
-    */
-  def pop(k: Int = 0)(implicit sourceInfo: SourceInfo): T = {
-    val what = if (k == 0) s"${info.valName}.pop()" else s"${info.valName}.pop($k)"
-    if (k < 0) EventTrace.elaborationError(s"$what needs a position of at least 0", sourceInfo)
-    val handle = if (k == 0) head else at(k)
-    EventTrace.popping(handle, info, what, sourceInfo)
-    handle
-  }
-
-  /** Every member leaves. `body` runs once at elaboration with a handle standing for every member, as an `iter` block
-    * does, and must hold exactly one event on it, which carries the member's removal.
-    */
-  def clear(body: T => Unit)(implicit sourceInfo: SourceInfo): Unit =
-    EventTrace.leaving(ViewExpr.Source(info), gen(), s"${info.valName}.clear", sourceInfo)(body)
-}
-
-/** A FIFO declared with [[EventTrace.queue]]: members join at the tail and leave from the head, all at once, or from
-  * the tail as its youngest members.
-  *
-  * {{{
-  * val fetchBuf = EventTrace.queue(new Insn, entries = 16)
-  * EventTrace.create(new Insn, event = "fetch") { i => i.pc := pc; fetchBuf.add(i) }
-  * val h = fetchBuf.pop()
-  * h.event("decode") {}
-  * fetchBuf.clear { i => i.event("squash") { i.abort() } }
-  * fetchBuf.dropYoungest(nkill) { i => i.event("squash") { i.abort() } }
-  * }}}
-  */
-final class Queue[T <: ObjectType] private[eventtrace] (info: CollectionInfo, gen: () => T) extends QueueBase[T](info, gen) {
-
-  /** The subject joins the tail when the open event fires. */
-  def add(handle: T)(implicit sourceInfo: SourceInfo): Unit =
-    EventTrace.effect(Effect.Add(info, None), handle, s"${info.valName}.add", sourceInfo)
-
-  /** The `k` youngest members leave, `k` being the hardware's count of them, as when a squash keeps a queue's older
-    * members. `body` runs as [[clear]]'s does. A `k` above the number of members is a runtime violation.
-    */
-  def dropYoungest(k: UInt)(body: T => Unit)(implicit sourceInfo: SourceInfo): Unit = {
-    val what = s"${info.valName}.dropYoungest"
-    EventTrace.leaving(ViewExpr.Youngest(info, Queries.count(k, what, sourceInfo)), gen(), what, sourceInfo)(body)
-  }
-}
-
-/** A queue whose tail allocates keys, as a reorder buffer's tail allocates tags, declared with [[EventTrace.rob]].
-  * Members are found by key, leave from the head, and leave from the tail on a rollback.
-  *
-  * {{{
-  * val rob = EventTrace.rob(new Insn, entries = 16, keys = 32)
-  * i.event("issue") { rob.add(stag, i) }
-  * rob(cmplStag).event("complete") { ... }
-  * val h = rob.pop()
-  * h.event("commit") { h.complete() }
-  * rob.rollback(stagFirst) { i => i.event("squash") { i.abort() } }
-  * }}}
-  */
-final class Rob[T <: ObjectType] private[eventtrace] (info: CollectionInfo, gen: () => T) extends QueueBase[T](info, gen) {
-
-  /** The subject joins the tail with `key`, the hardware's tag, when the open event fires. The key must be the one
-    * the tail allocates next, counting modulo the ROB's keys; the first addition sets where allocation starts.
-    */
-  def add(key: UInt, handle: T)(implicit sourceInfo: SourceInfo): Unit = {
-    val what = s"${info.valName}.add"
-    EventTrace.effect(Effect.Add(info, Some(Queries.key(info, key, what, sourceInfo))), handle, what, sourceInfo)
-  }
-
-  /** The live member with `key`; a runtime violation if there is none. */
-  def apply(key: UInt)(implicit sourceInfo: SourceInfo): T = Queries.byKey(info, key, gen, sourceInfo)
-
-  /** Moves the tail back to `newTail`, the value the hardware writes into its tail pointer: the members from the one
-    * with key `newTail` through the youngest leave, and allocation continues from `newTail`. `newTail` may also be
-    * the key the tail allocates next, which removes nothing; any other key is a runtime violation. `body` runs as
-    * [[clear]]'s does.
-    */
-  def rollback(newTail: UInt)(body: T => Unit)(implicit sourceInfo: SourceInfo): Unit = {
-    val what = s"${info.valName}.rollback"
-    EventTrace.leaving(ViewExpr.From(info, Queries.key(info, newTail, what, sourceInfo)), gen(), what, sourceInfo)(body)
-  }
-}
-
-/** Members under keys the hardware chooses, as from a free list, declared with [[EventTrace.map]]. Its views follow
-  * join order.
-  *
-  * {{{
-  * val rs = EventTrace.map(new Uop, entries = 24)
-  * u.event("insert") { rs.add(slot, u) }
-  * rs(pickSlot).event("issue") { ... }
-  * }}}
-  */
-final class MapCollection[T <: ObjectType] private[eventtrace] (info: CollectionInfo, gen: () => T)
-    extends View[T](ViewExpr.Source(info), gen) {
-
-  /** The subject joins under `key` when the open event fires. The key must be below the map's entries and free once
-    * the cycle's removals apply.
-    */
-  def add(key: UInt, handle: T)(implicit sourceInfo: SourceInfo): Unit = {
-    val what = s"${info.valName}.add"
-    EventTrace.effect(Effect.Add(info, Some(Queries.key(info, key, what, sourceInfo))), handle, what, sourceInfo)
-  }
-
-  /** The subject leaves when the open event fires. */
-  def remove(handle: T)(implicit sourceInfo: SourceInfo): Unit =
-    EventTrace.effect(Effect.Remove(info), handle, s"${info.valName}.remove", sourceInfo)
-
-  /** The member under `key`; a runtime violation if there is none. */
-  def apply(key: UInt)(implicit sourceInfo: SourceInfo): T = Queries.byKey(info, key, gen, sourceInfo)
-}
 
 /** A pure query over a collection's members, evaluated by the runtime against the state before the clock edge.
   * Views filter and rank; choosers pick the objects an event concerns.
@@ -172,7 +29,7 @@ class View[T <: ObjectType] private[eventtrace] (private[eventtrace] val expr: V
     k match {
       case Operand.Field(h, _) if h eq member =>
       case Operand.Id(h) if h eq member       =>
-      case _ => EventTrace.elaborationError("orderBy ranks by a field or the id of the member it receives", sourceInfo)
+      case _ => Sites.elaborationError("orderBy ranks by a field or the id of the member it receives", sourceInfo)
     }
     new View(ViewExpr.OrderBy(expr, member, k), gen)
   }
@@ -185,7 +42,7 @@ class View[T <: ObjectType] private[eventtrace] (private[eventtrace] val expr: V
 
   /** Member `k`, counting from 0; a runtime violation if there are not that many. */
   def at(k: Int)(implicit sourceInfo: SourceInfo): T = {
-    if (k < 0) EventTrace.elaborationError(s"at($k) needs a position of at least 0", sourceInfo)
+    if (k < 0) Sites.elaborationError(s"at($k) needs a position of at least 0", sourceInfo)
     choose(Chooser.At(k), sourceInfo)
   }
 
@@ -199,12 +56,12 @@ class View[T <: ObjectType] private[eventtrace] (private[eventtrace] val expr: V
   def iter(body: T => Unit)(implicit sourceInfo: SourceInfo): Unit = EventTrace.iter(expr, gen(), sourceInfo)(body)
 
   /** The number of members, for a test in [[EventTrace.test]]: compare it with a constant, as in `view.size === 1`. */
-  def size(implicit sourceInfo: SourceInfo): Size = new Size(expr, EventTrace.location(sourceInfo))
+  def size(implicit sourceInfo: SourceInfo): Size = new Size(expr, Sites.location(sourceInfo))
 
   /** A fresh handle for the member `chooser` picks from this view, valid anywhere. */
   private def choose(chooser: Chooser, sourceInfo: SourceInfo): T = {
     val handle = gen()
-    handle.binding = Binding.Chosen(expr, chooser, EventTrace.location(sourceInfo))
+    handle.binding = Binding.Chosen(expr, chooser, Sites.location(sourceInfo))
     handle
   }
 }
@@ -235,7 +92,7 @@ final class Size private[eventtrace] (private[eventtrace] val view: ViewExpr, lo
 
   /** The test comparing the view's size with `k` by `op`; `k` must be at least 0. */
   private def test(op: CompareOp, k: Int, sourceInfo: SourceInfo): Test = {
-    if (k < 0) EventTrace.elaborationError(s"compares a view's size with $k; a size is at least 0", sourceInfo)
+    if (k < 0) Sites.elaborationError(s"compares a view's size with $k; a size is at least 0", sourceInfo)
     new Test(view, op, k)
   }
 
@@ -293,7 +150,7 @@ final class IdRef private[eventtrace] (private[eventtrace] val handle: ObjectTyp
   /** This ID compared with `that` by `op`; both must be IDs of one object type, since IDs are counted per type. */
   private def compare(op: CompareOp, that: IdRef)(implicit sourceInfo: SourceInfo): Pred = {
     if (that.handle.typeName != handle.typeName)
-      EventTrace.elaborationError(
+      Sites.elaborationError(
         s"compares an ID of type ${handle.typeName} with an ID of type ${that.handle.typeName}; IDs are counted per type",
         sourceInfo
       )
@@ -460,61 +317,6 @@ private[eventtrace] object Chooser {
   final case class Key(key: Operand) extends Chooser
 }
 
-/** What kind of collection a declaration made, with the sizes its checks use. */
-private[eventtrace] sealed trait CollectionKind
-
-/** The four kinds of collection. */
-private[eventtrace] object CollectionKind {
-
-  /** Members that join and leave in any order, with no capacity; declared with [[EventTrace.collection]]. */
-  case object Set extends CollectionKind
-
-  /** A FIFO; `entries` of 0 sets no capacity. */
-  final case class Queue(entries: Int) extends CollectionKind
-
-  /** A queue whose tail allocates keys, which count modulo `keys`. */
-  final case class Rob(entries: Int, keys: Int) extends CollectionKind
-
-  /** Members under keys below `entries`. */
-  final case class Map(entries: Int) extends CollectionKind
-}
-
-/** A collection's declaration: its kind, its object type and, for diagnostics, its module instance and `val` name. */
-private[eventtrace] final class CollectionInfo(
-  val index:    Int,
-  val typeName: String,
-  val module:   BaseModule,
-  val valName:  String,
-  val kind:     CollectionKind) {
-
-  /** The declaring module's instance path and the `val` name, such as `Core.active`; valid once elaboration has
-    * finished.
-    */
-  def name: String = s"${module.pathName}.$valName"
-}
-
-/** A state change made by an event, applied when the cycle's records have all been handled. */
-private[eventtrace] sealed trait Effect
-
-/** The effects an event can have on its subject. */
-private[eventtrace] object Effect {
-
-  /** The subject joins `collection`, under `key` for a ROB or a map. */
-  final case class Add(collection: CollectionInfo, key: Option[Operand]) extends Effect
-
-  /** The subject leaves a set or a map. */
-  final case class Remove(collection: CollectionInfo) extends Effect
-
-  /** The subject, which `pop` returned, leaves the head of a queue or a ROB. */
-  final case class Pop(collection: CollectionInfo) extends Effect
-
-  /** The subject leaves a queue or a ROB through the rollback, clear, or dropYoungest whose block holds the event. */
-  final case class Drop(collection: CollectionInfo) extends Effect
-
-  /** The subject's life ends, by `complete` or `abort`. */
-  case object Destroy extends Effect
-}
-
 /** What produced a handle, which decides where it may be used. */
 private[eventtrace] sealed trait Binding
 
@@ -563,16 +365,16 @@ private[eventtrace] object Queries {
     def checkHandle(h: ObjectType): Unit = if (!(h eq member)) h.binding match {
       case _: Binding.Chosen | Binding.IterMember(_, true) =>
       case Binding.Member(_) =>
-        EventTrace.elaborationError("a where refers to the member of another query; queries cannot be nested", sourceInfo)
+        Sites.elaborationError("a where refers to the member of another query; queries cannot be nested", sourceInfo)
       case Binding.Created(_) =>
-        EventTrace.elaborationError(
+        Sites.elaborationError(
           "a where refers to a create block's subject, which does not exist before the clock edge",
           sourceInfo
         )
       case Binding.IterMember(_, false) =>
-        EventTrace.elaborationError("a where refers to an iter member after its iter block closed", sourceInfo)
+        Sites.elaborationError("a where refers to an iter member after its iter block closed", sourceInfo)
       case Binding.Unbound =>
-        EventTrace.elaborationError("a where refers to an object that no create block or query produced", sourceInfo)
+        Sites.elaborationError("a where refers to an object that no create block or query produced", sourceInfo)
     }
     /** Checks every operand of `p`. */
     def walk(p: Pred): Unit = p match {
@@ -588,17 +390,17 @@ private[eventtrace] object Queries {
     * `UInt` or `Bool` field, and an `SInt` with an `SInt`.
     */
   def value(field: FieldType, v: Data, what: String, sourceInfo: SourceInfo): Operand = {
-    val t = EventTrace.valueType(what, v, field.enumDef.map(_ => field), sourceInfo)
+    val t = Sites.valueType(what, v, field.enumDef.map(_ => field), sourceInfo)
     if (field.enumDef.isEmpty && t.signed != field.signed)
-      EventTrace.elaborationError(
+      Sites.elaborationError(
         s"$what compares a${if (t.signed) "n SInt" else " UInt"} value with a ${field.typeName} field",
         sourceInfo
       )
     v.litOption match {
       case Some(lit) => Operand.Literal(lit, t)
       case None =>
-        val module = Module.currentModule.getOrElse(EventTrace.elaborationError(s"$what is outside a module", sourceInfo))
-        new Operand.Hardware(v, t, module, EventTrace.location(sourceInfo))
+        val module = Module.currentModule.getOrElse(Sites.elaborationError(s"$what is outside a module", sourceInfo))
+        new Operand.Hardware(v, t, module, Sites.location(sourceInfo))
     }
   }
 
@@ -614,7 +416,7 @@ private[eventtrace] object Queries {
     val operand = value(FieldType(EventTrace.MaxFieldBits, signed = false, isBool = false, None), key, what, sourceInfo)
     operand match {
       case Operand.Literal(v, _) if v >= bound =>
-        EventTrace.elaborationError(s"$what gives key $v, but ${info.valName}'s keys are below $bound", sourceInfo)
+        Sites.elaborationError(s"$what gives key $v, but ${info.valName}'s keys are below $bound", sourceInfo)
       case _ =>
     }
     operand
@@ -628,7 +430,7 @@ private[eventtrace] object Queries {
   def byKey[T <: ObjectType](info: CollectionInfo, key: UInt, gen: () => T, sourceInfo: SourceInfo): T = {
     val handle = gen()
     val operand = Queries.key(info, key, s"${info.valName}(key)", sourceInfo)
-    handle.binding = Binding.Chosen(ViewExpr.Source(info), Chooser.Key(operand), EventTrace.location(sourceInfo))
+    handle.binding = Binding.Chosen(ViewExpr.Source(info), Chooser.Key(operand), Sites.location(sourceInfo))
     handle
   }
 
