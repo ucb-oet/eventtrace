@@ -46,20 +46,24 @@ Chipyard, reading traces, and the trace and manifest formats.
 
 ## Layout
 
+`rtl/` holds the implementations for RTL designs, Chisel OET and SystemVerilog OET, with the runtime they share and
+their examples. `software/` holds the producers for software models, which own their time and object identity and
+write the trace format directly.
+
 | Directory | Contents |
 |---|---|
-| `chisel/` | Chisel OET. It also ships the runtime's C++, which elaboration writes next to the RTL. Its tests, in `test/`, check the designs it must reject and the runtime's violations. |
-| `runtime/` | The runtime's C++, in `src/`, which Chisel OET and SystemVerilog OET share, and its tests, which need no simulator. |
-| `systemverilog/` | SystemVerilog OET, the C++ library `oet`: `oet.h`, which includes its parts in `oet/`, and its implementation in `src/`; `oet.svh`, the macros a design calls it through; and the library's tests, which need no simulator. |
+| `rtl/chisel/` | Chisel OET. It also ships the runtime's C++, which elaboration writes next to the RTL. Its tests, in `test/`, check the designs it must reject and the runtime's violations. |
+| `rtl/systemverilog/` | SystemVerilog OET, the C++ library `oet`: `oet.h`, which includes its parts in `oet/`, and its implementation in `src/`; `oet.svh`, the macros a design calls it through; and the library's tests, which need no simulator. |
+| `rtl/runtime/` | The runtime's C++, in `src/`, which Chisel OET and SystemVerilog OET share, and its tests, which need no simulator. |
+| `rtl/examples/` | Small RTL designs that elaborate, simulate, and check their traces. `collections` and `structures` also have SystemVerilog versions in `sv/`. |
+| `software/python/` | The standalone Python producer package and its interoperability tests. |
 | `proto/` | The trace format, `eventtrace.proto`, and copies of the formats the reader writes: Perfetto's and illilouette's waterfall. |
-| `python/` | The standalone Python producer package and its interoperability tests. |
 | `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. |
-| `examples/` | Small designs that elaborate, simulate, and check their traces. `collections` and `structures` also have SystemVerilog versions in `sv/`. |
 | `docs/` | The documentation. |
 
 ## Use in Chipyard
 
-EventTrace is a submodule of Chipyard at `tools/eventtrace`, and Chipyard builds `chisel/` as its `eventtrace`
+EventTrace is a submodule of Chipyard at `tools/eventtrace`, and Chipyard builds `rtl/chisel/` as its `eventtrace`
 project. To trace a design, add `chipyard.config.WithEventTrace` to its config. Elaboration then also writes
 `<long name>.eventtrace.json`, the manifest that describes the traced events, next to the `.dts`. A simulation run
 with `+eventtrace=<path>` writes the trace to that path:
@@ -90,10 +94,10 @@ Run these from this directory inside a Chipyard checkout, after sourcing Chipyar
 Verilator). Cargo must also be installed, for the reader.
 
 ```sh
-make -C runtime test
-make -C systemverilog test
-make -C chisel/test check
-make -C examples/collections check    # likewise stage0, stage1, objects, and structures
+make -C rtl/runtime test
+make -C rtl/systemverilog test
+make -C rtl/chisel/test check
+make -C rtl/examples/collections check    # likewise stage0, stage1, objects, and structures
 ```
 
 This directory's `build.sbt` builds Chisel OET, its tests, and the examples on their own. It uses Chipyard's sbt
@@ -102,15 +106,15 @@ launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by defaul
 
 ## Native Python producers
 
-`python/` is a dependency-free SDK for models that already own simulation time
+`software/python/` is a dependency-free SDK for models that already own simulation time
 and object identity. Python 3.11 or newer is supported. From an EventTrace
 checkout, install it with:
 
 ```sh
-python3 -m pip install ./python
+python3 -m pip install ./software/python
 ```
 
-For SDK development, use `python3 -m pip install -e ./python` instead. Installing
+For SDK development, use `python3 -m pip install -e ./software/python` instead. Installing
 and using the package requires neither Chipyard nor the Chisel or Rust toolchains.
 The Rust reader is used separately to convert recordings into views.
 
@@ -206,7 +210,8 @@ Run the SDK tests from the EventTrace checkout. Build the Rust reader and instal
 when their prerequisites are absent:
 
 ```sh
-python3 -m unittest discover -s python/tests -v  # after installing the package
+python3 -m unittest discover -s software/python/tests -v  # after installing the package
 cargo build --release --manifest-path reader/Cargo.toml
-PYTHONPATH=python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover -s python/tests -v
+PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover \
+  -s software/python/tests -v
 ```

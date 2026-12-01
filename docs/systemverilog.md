@@ -9,12 +9,12 @@ same model as Chisel OET: events, objects, collections, and queries, with the sa
 annotations](annotations.md)). The library writes the trace and its manifest, which the reader and viewers read as they
 read a Chisel design's.
 
-Two examples have SystemVerilog versions in their `sv/` directories: `examples/collections/sv` covers queries on a
-set, and `examples/structures/sv` covers queues, ROBs, and maps.
+Two examples have SystemVerilog versions in their `sv/` directories: `rtl/examples/collections/sv` covers queries on
+a set, and `rtl/examples/structures/sv` covers queues, ROBs, and maps.
 
 ## The SystemVerilog half
 
-`systemverilog/oet.svh` gives two macros, which do nothing unless the build defines `OET_ENABLE`:
+`rtl/systemverilog/oet.svh` gives two macros, which do nothing unless the build defines `OET_ENABLE`:
 
 - `` `OET(call) `` makes a call a statement. Without `OET_ENABLE`, it is a null statement.
 - `` `OET_SETUP(clk) `` sets up a module that calls. It declares `oet_cycle`, the edges of `clk` since the simulation
@@ -174,7 +174,7 @@ any effect:
 - `station.remove(u)` removes any member of a map, as for a set.
 
 `rob.add(tag, i)` and `station.add(slot, u)` take the hardware's key first, and `rob(tag)` and `station(slot)` find
-a member by it. Here is `examples/structures` in C++:
+a member by it. Here is `rtl/examples/structures` in C++:
 
 ```cpp
 Insn& i = fetch_queue.pop();
@@ -362,11 +362,11 @@ if (blocks.size() != blocks_held) oet::fail("the trace holds " + std::to_string(
 
 A traced build adds to its Verilator command, where `$EVENTTRACE` is this repository:
 
-- `+define+OET_ENABLE -I$EVENTTRACE/systemverilog`, for the macros;
-- `-CFLAGS "-std=c++20 -I$EVENTTRACE/systemverilog -I$EVENTTRACE/runtime/src"`, for the library and the runtime
-  it builds on;
-- the design's C++ file, the library's `$EVENTTRACE/systemverilog/src/*.cc`, and
-  `$EVENTTRACE/runtime/src/eventtrace_runtime.cc`, as absolute paths, since the makefile Verilator generates runs in
+- `+define+OET_ENABLE -I$EVENTTRACE/rtl/systemverilog`, for the macros;
+- `-CFLAGS "-std=c++20 -I$EVENTTRACE/rtl/systemverilog -I$EVENTTRACE/rtl/runtime/src"`, for the library and
+  the runtime it builds on;
+- the design's C++ file, the library's `$EVENTTRACE/rtl/systemverilog/src/*.cc`, and
+  `$EVENTTRACE/rtl/runtime/src/eventtrace_runtime.cc`, as absolute paths, since the makefile Verilator generates runs in
   its own directory.
 
 A run then records with `+eventtrace=<path>`, and the manifest is beside the trace:
@@ -376,7 +376,7 @@ A run then records with `+eventtrace=<path>`, and the manifest is beside the tra
 eventtrace dump run.trace.json run.trace
 ```
 
-A build that does not trace leaves out `OET_ENABLE` and the C++ files. `examples/sv.mk` builds the examples both
+A build that does not trace leaves out `OET_ENABLE` and the C++ files. `rtl/examples/sv.mk` builds the examples both
 ways: `make check-sv` checks the traced build's records with the example's `check.awk`, and `make check-sv-off`
 checks that the other build compiles nothing of the trace.
 

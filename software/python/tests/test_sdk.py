@@ -228,7 +228,7 @@ class SDKTests(unittest.TestCase):
             ],
             check=True,
         )
-        protos = Path(__file__).resolve().parents[2] / "proto"
+        protos = Path(__file__).resolve().parents[3] / "proto"
         decoded = subprocess.check_output(
             [
                 "protoc",
@@ -306,7 +306,7 @@ class SDKTests(unittest.TestCase):
                 )
                 self.assertGreater(out.stat().st_size, 0)
                 if shutil.which("protoc"):
-                    protos = Path(__file__).resolve().parents[2] / "proto"
+                    protos = Path(__file__).resolve().parents[3] / "proto"
                     text = subprocess.check_output(
                         [
                             "protoc",

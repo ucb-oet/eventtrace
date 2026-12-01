@@ -8,9 +8,9 @@ LIB_DEPS    := $(LIB_CC) oet.h $(wildcard oet/*.h src/*.h) $(RUNTIME_SRC)/eventt
 	$(RUNTIME_SRC)/eventtrace_tracker.h
 
 # The reader, which the library's test reads its trace back with.
-READER_DIR := ../reader
+READER_DIR := ../../reader
 EVENTTRACE := $(READER_DIR)/target/release/eventtrace
-READER_SOURCES := $(shell find $(READER_DIR)/src ../proto -type f) \
+READER_SOURCES := $(shell find $(READER_DIR)/src ../../proto -type f) \
 	$(addprefix $(READER_DIR)/,build.rs Cargo.toml Cargo.lock)
 
 .PHONY: test clean

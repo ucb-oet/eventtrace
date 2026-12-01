@@ -6,7 +6,7 @@
 # SystemVerilog, the runtime and DPI adapter, and the generated eventtrace_sites.h. Each example's main then writes
 # the manifest there too.
 
-EVENTTRACE_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
+EVENTTRACE_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 CHIPYARD_DIR   ?= $(abspath $(EVENTTRACE_DIR)/../..)
 BUILD_DIR      := $(abspath build)
 RTL_DIR        := $(BUILD_DIR)/rtl
@@ -24,7 +24,7 @@ SBT ?= java -jar $(CHIPYARD_DIR)/scripts/sbt-launch.jar \
 export CHISEL_FIRTOOL_PATH ?= $(patsubst %/,%,$(dir $(shell command -v firtool)))
 
 # The Chisel library ships the runtime's C++ as resources, through a link to runtime/src that find does not follow.
-SCALA_SOURCES := $(shell find $(EVENTTRACE_DIR)/chisel/src $(EVENTTRACE_DIR)/runtime/src src -type f)
+SCALA_SOURCES := $(shell find $(EVENTTRACE_DIR)/rtl/chisel/src $(EVENTTRACE_DIR)/rtl/runtime/src src -type f)
 
 # The reader's command, which Cargo rebuilds when the reader or the trace format changes.
 READER_DIR := $(EVENTTRACE_DIR)/reader

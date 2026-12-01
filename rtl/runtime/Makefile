@@ -1,6 +1,6 @@
-# Builds and runs the runtime's synthetic tests, which need no simulator. The runtime's sources are in src/; the
-# frontend's resources link to them, so that elaboration writes them next to the RTL. The runtime is C++17, as the
-# Chisel flow compiles it.
+# Builds and runs the runtime's synthetic tests, which need no simulator. The runtime's sources are in src/; Chisel
+# OET's resources link to them, so that elaboration writes them next to the RTL. The runtime is C++17, as
+# Chisel OET's simulators compile it.
 BUILD_DIR := build
 CSRC      := src
 CXXFLAGS  := -O2 -Wall -Wextra -Werror -I$(CSRC)

@@ -143,7 +143,7 @@ private[eventtrace] object Sites {
     }
   }
 
-  /** The runtime and DPI adapter, shipped in the frontend's resources, which link to `runtime/src`. */
+  /** The runtime and DPI adapter, shipped in Chisel OET's resources, which link to `runtime/src`. */
   private[eventtrace] val RuntimeSources = Seq("eventtrace_runtime.h", "eventtrace_runtime.cc", "eventtrace_tracker.h", "eventtrace_dpi.cc")
 
   /** Makes the elaboration's first sink carry everything the simulator compiles besides the RTL: the runtime sources

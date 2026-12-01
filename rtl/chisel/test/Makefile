@@ -2,7 +2,7 @@
 # of records breaking a rule of the tracked model must stop the runtime, each with its own violation.
 # Run after sourcing Chipyard's env.sh, which provides firtool, with cargo installed for the reader.
 
-EVENTTRACE_DIR := $(abspath ../..)
+EVENTTRACE_DIR := $(abspath ../../..)
 CHIPYARD_DIR   ?= $(abspath $(EVENTTRACE_DIR)/../..)
 BUILD_DIR      := $(abspath build)
 
@@ -17,7 +17,7 @@ SBT ?= java -jar $(CHIPYARD_DIR)/scripts/sbt-launch.jar \
 export CHISEL_FIRTOOL_PATH ?= $(patsubst %/,%,$(dir $(shell command -v firtool)))
 
 # The library ships the runtime's C++ as resources, through a link to runtime/src that find does not follow.
-SCALA_SOURCES := $(shell find $(EVENTTRACE_DIR)/chisel/src $(EVENTTRACE_DIR)/runtime/src -type f) \
+SCALA_SOURCES := $(shell find $(EVENTTRACE_DIR)/rtl/chisel/src $(EVENTTRACE_DIR)/rtl/runtime/src -type f) \
 	$(wildcard */*.scala)
 
 # The reader's command, which Cargo rebuilds when the reader or the trace format changes.

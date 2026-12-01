@@ -289,7 +289,7 @@ when (issue) {
 }
 ```
 
-A key is a `UInt`, and a literal key must be below the keys or entries. `examples/structures` traces a small
+A key is a `UInt`, and a literal key must be below the keys or entries. `rtl/examples/structures` traces a small
 pipeline through all three.
 
 ## Queries

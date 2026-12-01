@@ -4,7 +4,7 @@
 # Using EventTrace in Chipyard
 
 EventTrace is a submodule of Chipyard at `tools/eventtrace`, and Chipyard's `build.sbt` builds Chisel OET,
-`chisel/`, as the `eventtrace` project. A generator that carries annotations depends on that project.
+`rtl/chisel/`, as the `eventtrace` project. A generator that carries annotations depends on that project.
 
 ## Enabling tracing
 
@@ -109,4 +109,4 @@ Outside Chipyard, a flow does what Chipyard's harness does:
 4. Build the simulator from every `.sv` and `.cc` file in the target directory, with the directory on the C++ include
    path.
 
-The examples do exactly this with Verilator; see `examples/common.mk` and any example's `Main`.
+The examples do exactly this with Verilator; see `rtl/examples/common.mk` and any example's `Main`.

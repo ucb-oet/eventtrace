@@ -7,8 +7,8 @@ SV_DIR       := $(BUILD_DIR)/sv
 SV_SIM       := $(SV_DIR)/obj_dir/VTestTop
 SV_OFF_DIR   := $(BUILD_DIR)/sv_off
 SV_OFF_SIM   := $(SV_OFF_DIR)/obj_dir/VTestTop
-OET_DIR      := $(EVENTTRACE_DIR)/systemverilog
-RUNTIME_SRC  := $(EVENTTRACE_DIR)/runtime/src
+OET_DIR      := $(EVENTTRACE_DIR)/rtl/systemverilog
+RUNTIME_SRC  := $(EVENTTRACE_DIR)/rtl/runtime/src
 OET_CC       := $(wildcard $(OET_DIR)/src/*.cc) $(RUNTIME_SRC)/eventtrace_runtime.cc
 OET_HEADERS  := $(OET_DIR)/oet.h $(OET_DIR)/oet.svh $(wildcard $(OET_DIR)/oet/*.h $(OET_DIR)/src/*.h \
 	$(RUNTIME_SRC)/*.h)

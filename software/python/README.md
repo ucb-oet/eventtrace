@@ -9,7 +9,7 @@ buffers only the current cycle and has no runtime dependencies.
 Requires Python 3.11 or newer. From an EventTrace checkout:
 
 ```sh
-python3 -m pip install ./python
+python3 -m pip install ./software/python
 ```
 
 The package does not require Chipyard, Chisel, or the Rust reader. Declare event

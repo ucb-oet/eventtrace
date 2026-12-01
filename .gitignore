@@ -1,7 +1,7 @@
 target/
 project/target/
 project/project/
-chisel/test/build/
-examples/*/build/
-runtime/build/
-systemverilog/build/
+rtl/chisel/test/build/
+rtl/examples/*/build/
+rtl/runtime/build/
+rtl/systemverilog/build/
