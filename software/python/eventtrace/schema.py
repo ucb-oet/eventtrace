@@ -310,13 +310,16 @@ class Event:
     constants: dict
 
     def __post_init__(self):
-        """Reads the signature, which must start (self, cycle) and name every field."""
+        """Reads the signature: (self, cycle), then each field, named and annotated."""
         self.signature = inspect.signature(self.function)
         parameters = list(self.signature.parameters.values())
         if len(parameters) < 2 or [p.name for p in parameters[:2]] != ["self", "cycle"]:
             raise TypeError("event methods start with (self, cycle, ...)")
         if any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in parameters):
             raise TypeError("event methods must declare each field explicitly")
+        for p in parameters[2:]:
+            if p.annotation is p.empty:
+                raise TypeError(f"{p.name}: event fields need a type annotation")
         if self.lifecycle is not None and not isinstance(self.lifecycle, Lifecycle):
             raise TypeError("lifecycle must be a Lifecycle value")
 

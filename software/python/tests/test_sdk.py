@@ -177,6 +177,14 @@ class SDKTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Instruction(1, 4, writer, scope="other").fetch(1)
 
+    def test_event_fields_need_annotations(self):
+        message = "^index: event fields need a type annotation$"
+        with self.assertRaisesRegex(TypeError, message):
+
+            class Unannotated(TraceSource):
+                @event
+                def write(self, cycle: int, index): ...
+
     def test_gzip_has_identical_payload(self):
         plain = self.fixture()
         compressed = self.fixture("run.eventtrace.gz")

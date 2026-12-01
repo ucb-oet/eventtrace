@@ -165,7 +165,8 @@ When a class is declared:
 
 - each object field's type, its marker, and its role, which needs an `Id`;
 - one unsigned `Identity` per object type;
-- that each event method starts with `self` and `cycle`, has no `*args` or `**kwargs`, and has a `Lifecycle`, if any.
+- that each event method starts with `self` and `cycle`, annotates every other parameter, has no `*args` or
+  `**kwargs`, and has a `Lifecycle`, if any.
 
 When the writer opens:
 
