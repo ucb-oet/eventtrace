@@ -5,8 +5,8 @@
 
 A SystemVerilog design is traced in two halves. The design calls a DPI function of its own at each point where something
 happens, passing the values involved. Its C++ handles each call with SystemVerilog OET, a C++ library, `oet`, with the
-same model as Chisel OET: events, objects, collections, and queries, with the same timing and rules (see [Writing
-annotations](annotations.md)). The library writes the trace and its manifest, which the reader and viewers read as they
+same model as Chisel OET: events, objects, collections, and queries, with the same timing and rules (see [Annotating
+Chisel](chisel.md)). The library writes the trace and its manifest, which the reader and viewers read as they
 read a Chisel design's.
 
 Two examples have SystemVerilog versions in their `sv/` directories: `rtl/examples/collections/sv` covers queries on
@@ -152,7 +152,7 @@ A predicate or key is a C++ lambda, so a query's message cannot show its text: i
 
 #### Queues, ROBs, and maps
 
-The other kinds of collection follow Chisel's (see [Queues, ROBs, and maps](annotations.md#queues-robs-and-maps)),
+The other kinds of collection follow Chisel's (see [Queues, ROBs, and maps](chisel.md#queues-robs-and-maps)),
 and take the same queries:
 
 ```cpp
@@ -342,7 +342,7 @@ While it records, the library checks each handler: the checks of `emit` above; a
 event other than its create on an object created in the same cycle; an index out of range; a ROB or map key with no
 member, a rollback to a key that is neither live nor the tail, and a `drop_youngest` of more members than the queue
 holds; and the runtime's checks, as for a Chisel build (see
-[What the runtime checks](annotations.md#what-the-runtime-checks)). A broken rule stops the simulation with a message
+[What the runtime checks](chisel.md#what-the-runtime-checks)). A broken rule stops the simulation with a message
 on standard error that names where it broke, by its event and site or its call, and the cycle:
 
 ```

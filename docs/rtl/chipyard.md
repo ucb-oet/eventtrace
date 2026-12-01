@@ -91,7 +91,7 @@ If a trigger never fires, the runtime says so when the simulation ends.
 
 If the records break a rule of the model, such as `.only` finding two members, the runtime stops the simulation with
 a message that names the event, the site, and the cycle; see
-[What the runtime checks](annotations.md#what-the-runtime-checks). The trace keeps every cycle before that one.
+[What the runtime checks](chisel.md#what-the-runtime-checks). The trace keeps every cycle before that one.
 
 The runtime writes its messages to standard error. Chipyard's `run-binary` sends the simulator's standard error
 through `spike-dasm` into `<binary>.out` in its output directory, so look there for them, and for the message about a

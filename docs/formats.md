@@ -1,5 +1,5 @@
 <!-- The contract for the trace and the manifest, for writing your own tools: the manifest's fields, the trace's
-     records, what a trace means, and the optional metadata of native manifests. -->
+     records, what a trace means, and the optional metadata of software producers' manifests. -->
 
 # Trace and manifest formats
 
@@ -86,7 +86,8 @@ Event IDs are not stored. Events are numbered from 0 in the order the trace hold
 
 ## What a trace means
 
-- An object is its type and ID. IDs are unsigned 64-bit values, unique within their object type for the recording. The Chisel runtime allocates them from 0; native models supply their own IDs, which may be sparse.
+- An object is its type and ID. IDs are unsigned 64-bit values, unique within their object type for the recording.
+  The RTL runtime allocates them from 0; a software model supplies its own, which may be sparse.
 - An object lives from the event that the manifest marks as its `create` to the one marked as `complete` or `abort`,
   or to the end of the trace if it has none. Its events are those with it as their subject.
 - An event at cycle c sees the state from before clock edge c. Its effects, such as creating or ending its
@@ -98,9 +99,9 @@ Event IDs are not stored. Events are numbered from 0 in the order the trace hold
   and an object created before the window appears without its create event, so a reader only knows the fields that
   later events give.
 
-## Optional native metadata
+## Optional metadata from software producers
 
-Native SDK manifests may additionally declare `counters` and `instruction_text`.
+A software producer's manifest may also declare `counters` and `instruction_text`.
 These are optional and do not change `eventtrace.proto` or its version.
 
 ```json
@@ -123,4 +124,4 @@ Instruction text maps an unsigned field value (decimal JSON key) to a label for
 one object type. The producer declares the table before recording, for example
 from the loaded program. The converters append it to labels and Perfetto slice
 arguments. Missing entries retain the numeric fields and use the configured
-RISC-V decoder when available. Hardware manifests need neither extension.
+RISC-V decoder when available. RTL manifests need neither extension.

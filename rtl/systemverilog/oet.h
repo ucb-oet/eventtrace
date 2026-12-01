@@ -3,7 +3,7 @@
 // The design's C++ declares object types, enums, collections, events, and calls, and each DPI function queues a
 // handler with oet::at. The handler queries collections and emits events with Chisel's semantics: queries read the
 // state from before the clock edge, and an event's effects hold from the next cycle. The library writes the trace
-// through the shared runtime and builds the manifest from the declarations. See docs/systemverilog.md.
+// through the shared runtime and builds the manifest from the declarations. See docs/rtl/systemverilog.md.
 //
 // This header defines the declaring macros, OET_ENUM, OET_OBJECT, and OET_FIELDS. The rest is in oet/, where each part
 // includes the one before: values.h, objects.h, events.h, collections.h, and library.h. src/ holds the implementation.

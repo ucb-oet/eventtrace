@@ -1,7 +1,7 @@
 <!-- How to annotate a Chisel design: events, objects, collections, queries, and the rules elaboration and the runtime
      check. -->
 
-# Writing annotations
+# Annotating Chisel
 
 Annotations are ordinary Chisel code in a module. They use these imports:
 

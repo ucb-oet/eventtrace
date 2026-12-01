@@ -39,9 +39,9 @@ when (retire) {
 
 EventTrace has two implementations of one model, which share the runtime, the trace format, and the reader: Chisel OET,
 above, for Chisel generators, and SystemVerilog OET, a C++ library, `oet`, for SystemVerilog designs, which call it from
-their own C++ through DPI; see [Annotating SystemVerilog](docs/systemverilog.md).
+their own C++ through DPI; see [Annotating SystemVerilog](docs/rtl/systemverilog.md).
 
-The [documentation](docs/README.md) covers writing annotations, annotating SystemVerilog, using EventTrace in
+The [documentation](docs/README.md) covers annotating Chisel and SystemVerilog, using EventTrace in
 Chipyard, reading traces, and the trace and manifest formats.
 
 ## Layout

@@ -16,7 +16,7 @@ to every change.
   event role, with its checks, documentation, and tests. Port it to SystemVerilog OET (`rtl/systemverilog/`) and any
   other place only after that.
 - SystemVerilog OET keeps Chisel OET's semantics: the same names where the languages allow, and the same checks.
-  [docs/systemverilog.md](docs/systemverilog.md) lists every difference; update it when one changes.
+  [docs/rtl/systemverilog.md](docs/rtl/systemverilog.md) lists every difference; update it when one changes.
 - The runtime's sources in `rtl/runtime/src` are shared by both implementations. They stay C++17, as Chisel OET's
   simulators compile them; SystemVerilog OET is C++20. A runtime change must leave Chisel OET's behavior unchanged
   unless the change is meant to alter it.

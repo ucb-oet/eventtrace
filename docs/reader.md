@@ -100,7 +100,8 @@ order: each object is followed by its children, the objects that name it as thei
 
 A row's fields are the object's `const` fields, as its create event set them.
 
-Native producers may supply instruction labels and counter declarations in the manifest; `perfetto` exports those counters on separate tracks. See [the format](formats.md#optional-native-metadata).
+Software producers may supply instruction labels and counter declarations in the manifest; `perfetto` exports those
+counters on separate tracks. See [the format](formats.md#optional-metadata-from-software-producers).
 
 Waterfall format remains version 1. `Segment.held` counts explicitly blocked
 cycles from the start of that display segment. Stage residence alone does not
