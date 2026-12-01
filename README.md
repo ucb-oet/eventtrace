@@ -37,8 +37,9 @@ when (retire) {
 }
 ```
 
-A SystemVerilog design is traced through DPI calls to its own C++, which uses `oet`, a C++ library with the same
-model; see [Annotating SystemVerilog](docs/systemverilog.md).
+EventTrace has two implementations of one model, which share the runtime, the trace format, and the reader: Chisel OET,
+above, for Chisel generators, and SystemVerilog OET, a C++ library, `oet`, for SystemVerilog designs, which call it from
+their own C++ through DPI; see [Annotating SystemVerilog](docs/systemverilog.md).
 
 The [documentation](docs/README.md) covers writing annotations, annotating SystemVerilog, using EventTrace in
 Chipyard, reading traces, and the trace and manifest formats.
@@ -47,9 +48,9 @@ Chipyard, reading traces, and the trace and manifest formats.
 
 | Directory | Contents |
 |---|---|
-| `chisel/` | The Chisel library. It also ships the runtime's C++, which elaboration writes next to the RTL. Its tests, in `test/`, check the designs it must reject and the runtime's violations. |
-| `runtime/` | The runtime's C++, in `src/`, which the Chisel and SystemVerilog flows share, and its tests, which need no simulator. |
-| `systemverilog/` | `oet`, the C++ library for SystemVerilog designs: `oet.h`, which includes its parts in `oet/`, and its implementation in `src/`; `oet.svh`, the macros a design calls it through; and the library's tests, which need no simulator. |
+| `chisel/` | Chisel OET. It also ships the runtime's C++, which elaboration writes next to the RTL. Its tests, in `test/`, check the designs it must reject and the runtime's violations. |
+| `runtime/` | The runtime's C++, in `src/`, which Chisel OET and SystemVerilog OET share, and its tests, which need no simulator. |
+| `systemverilog/` | SystemVerilog OET, the C++ library `oet`: `oet.h`, which includes its parts in `oet/`, and its implementation in `src/`; `oet.svh`, the macros a design calls it through; and the library's tests, which need no simulator. |
 | `proto/` | The trace format, `eventtrace.proto`, and copies of the formats the reader writes: Perfetto's and illilouette's waterfall. |
 | `python/` | The standalone Python producer package and its interoperability tests. |
 | `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. |
@@ -95,8 +96,8 @@ make -C chisel/test check
 make -C examples/collections check    # likewise stage0, stage1, objects, and structures
 ```
 
-This directory's `build.sbt` builds the Chisel library, its tests, and the examples on their own. It uses Chipyard's
-sbt launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by default, or Chisel 7 with
+This directory's `build.sbt` builds Chisel OET, its tests, and the examples on their own. It uses Chipyard's sbt
+launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by default, or Chisel 7 with
 `USE_CHISEL7` set.
 
 ## Native Python producers

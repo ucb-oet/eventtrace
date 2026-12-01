@@ -2,26 +2,26 @@
 
 # Agent instructions
 
-Read [README.md](README.md) for the repository's layout and [docs/README.md](docs/README.md) for the documentation
-map before changing the model, a frontend, the runtime, the reader, or a format. This file holds the rules that apply
+Read [README.md](README.md) for the repository's layout and [docs/README.md](docs/README.md) for the documentation map
+before changing the model, an implementation, the runtime, the reader, or a format. This file holds the rules that apply
 to every change.
 
-## The model and its frontends
+## The model and its implementations
 
-- The Chisel frontend (`chisel/`) defines the model: events, objects, fields, collections, queries, and the rules
-  elaboration and the runtime check. Add a new structure there first, such as a kind of collection, a query, a field
-  property, or an event role, with its checks, documentation, and tests. Port it to `oet` (`systemverilog/`) and any
-  other place only after that.
-- `oet` keeps the Chisel frontend's semantics: the same names where the languages allow, and the same checks.
+- Chisel OET (`chisel/`) defines the model: events, objects, fields, collections, queries, and the rules elaboration and
+  the runtime check. Add a new structure there first, such as a kind of collection, a query, a field property, or an
+  event role, with its checks, documentation, and tests. Port it to SystemVerilog OET (`systemverilog/`) and any other
+  place only after that.
+- SystemVerilog OET keeps Chisel OET's semantics: the same names where the languages allow, and the same checks.
   [docs/systemverilog.md](docs/systemverilog.md) lists every difference; update it when one changes.
-- The runtime's sources in `runtime/src` are shared by both flows. They stay C++17, as the Chisel flow compiles them;
-  `oet` is C++20. A runtime change must leave the Chisel flow's behavior unchanged unless the change is meant to alter
-  it.
+- The runtime's sources in `runtime/src` are shared by both implementations. They stay C++17, as Chisel OET's
+  simulators compile them; SystemVerilog OET is C++20. A runtime change must leave Chisel OET's behavior unchanged
+  unless the change is meant to alter it.
 - [docs/formats.md](docs/formats.md) is the contract for the trace and the manifest. Change it in the same commit as
   the format. `proto/waterfall.proto` is a copy of illilouette's, which illilouette owns: change it there
   first, then copy it.
-- Dependencies run one way. `runtime/src` depends on nothing else in the repository. The Chisel frontend ships the
-  runtime, and `oet` builds on it. The reader and the Python package depend only on the formats, `proto/` and the
+- Dependencies run one way. `runtime/src` depends on nothing else in the repository. Chisel OET ships the runtime,
+  and SystemVerilog OET builds on it. The reader and the Python package depend only on the formats, `proto/` and the
   manifest, never on the runtime's code.
 
 ## Design and plans

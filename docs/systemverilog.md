@@ -1,13 +1,13 @@
-<!-- How to trace a SystemVerilog design with oet: the macros, the C++ library's declarations and handlers, the sites,
-     the manifest, the checks, the build, and what differs from Chisel. -->
+<!-- How to trace a SystemVerilog design with SystemVerilog OET: the macros, the C++ library's declarations and
+     handlers, the sites, the manifest, the checks, the build, and what differs from Chisel OET. -->
 
 # Annotating SystemVerilog
 
-A SystemVerilog design is traced in two halves. The design calls a DPI function of its own at each point where
-something happens, passing the values involved. Its C++ handles each call with `oet`, a C++ library with the same
-model as the Chisel library: events, objects, collections, and queries, with the same timing and rules (see
-[Writing annotations](annotations.md)). The library writes the trace and its manifest, which the reader and viewers
-read as they read a Chisel design's.
+A SystemVerilog design is traced in two halves. The design calls a DPI function of its own at each point where something
+happens, passing the values involved. Its C++ handles each call with SystemVerilog OET, a C++ library, `oet`, with the
+same model as Chisel OET: events, objects, collections, and queries, with the same timing and rules (see [Writing
+annotations](annotations.md)). The library writes the trace and its manifest, which the reader and viewers read as they
+read a Chisel design's.
 
 Two examples have SystemVerilog versions in their `sv/` directories: `examples/collections/sv` covers queries on a
 set, and `examples/structures/sv` covers queues, ROBs, and maps.
@@ -380,7 +380,7 @@ A build that does not trace leaves out `OET_ENABLE` and the C++ files. `examples
 ways: `make check-sv` checks the traced build's records with the example's `check.awk`, and `make check-sv-off`
 checks that the other build compiles nothing of the trace.
 
-## What differs from Chisel
+## What differs from Chisel OET
 
 - Widths are declared in C++, not taken from the hardware. A value wider than its field stops the run; a
   declaration wider than the hardware goes unnoticed.
