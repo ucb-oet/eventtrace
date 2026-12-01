@@ -18,7 +18,7 @@ to a `Writer`. Event method bodies are declarations replaced by recorders, so
 they must not contain simulation behavior. Calls such as `instruction.fetch(cycle)`
 record the model's supplied time and identity. A `.gz` output suffix enables gzip.
 
-See the [SDK usage and examples](https://github.com/ucb-oet/eventtrace#native-python-producers)
+See [Recording from Python](https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md)
 and [trace format](https://github.com/ucb-oet/eventtrace/blob/main/docs/formats.md)
 for the declaration API, lifecycle rules, and manifest contract.
 

@@ -21,3 +21,8 @@ RTL designs:
   DPI calls to a C++ library with Chisel OET's model.
 - [Using EventTrace in Chipyard](rtl/chipyard.md): enabling tracing, running a simulation, and recording a window of
   it. It also covers other flows.
+
+Software models:
+
+- [Recording from Python](software/python.md): the Python producer's object types, events, sources without a subject,
+  and writer, its timing, and what it checks.

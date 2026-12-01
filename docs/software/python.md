@@ -1,0 +1,217 @@
+<!-- How to record a Python model's events with the Python producer: object types, values, events, sources without a
+     subject, the writer, timing, what is checked, and what differs from the RTL implementations. -->
+
+# Recording from Python
+
+The Python producer, the `eventtrace` package in `software/python/`, records a Python model's events. A software
+model already owns its time and its objects, so the producer only declares them and records what the model reports:
+it keeps no copy of the objects' state and has no collections or queries. It writes the same trace and manifest as
+the RTL implementations, so the reader and viewers read the recording as they read an RTL design's (see
+[Overview](../overview.md)).
+
+The package needs Python 3.11 or newer and nothing else: no Chipyard, Chisel, or Rust toolchain. From an EventTrace
+checkout:
+
+```sh
+python3 -m pip install ./software/python      # or -e, to work on the package
+```
+
+## An example
+
+The model declares its object types and events on its own classes, and calls the events as it runs:
+
+```python
+from enum import IntEnum
+from eventtrace import (
+    Const, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
+    Writer, event, object_type,
+)
+
+class Stage(IntEnum):
+    Fetch = 0
+    Execute = 1
+
+@object_type(name="instruction")
+class Instruction(TracedObject):
+    id: Identity[U64]
+    pc: Const[U32]
+    stage: Mutable[Stage]
+
+    def __init__(self, id, pc, writer):
+        self.id, self.pc = id, pc
+        self.bind_trace(writer, scope="core")
+
+    @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
+    def fetch(self, cycle: int): ...
+
+    @event
+    def issue(self, cycle: int, stage: Stage = Stage.Execute): ...
+
+    @event(lifecycle=Lifecycle.COMPLETE)
+    def complete(self, cycle: int): ...
+
+with Writer("run.eventtrace", sources=[(Instruction, "core")]) as writer:
+    i = Instruction(42, 0x100, writer)
+    i.fetch(1)
+    i.issue(2)
+    i.complete(5)
+```
+
+This writes the trace, `run.eventtrace`, and its manifest, `run.eventtrace.json`. Instruction 42 is created at cycle
+1 in `Fetch`, moves to `Execute` at cycle 2, and completes at cycle 5.
+
+## Object types
+
+`@object_type(name=...)` declares a subclass of `TracedObject` as an object type, named in the trace by `name`. Its
+fields are its annotations, and the return annotations of its properties, that carry one of these markers:
+
+- `Identity[T]`: the object's ID. Every object type has exactly one, of an unsigned type. The model chooses the IDs;
+  they must be unique within the type for the recording, and may be sparse.
+- `Const[T]`: set when the object is created. The create event reads it from the object, so it may be a property,
+  such as a `bits` property that returns the instruction's encoding.
+- `SetOnce[T]`: unset at first, then assigned at most once.
+- `Mutable[T]`: assigned by any number of events.
+
+Annotations without a marker are the model's own and are not traced. An `Id` field with `Role.PARENT` names the
+object's parent, as `parent: Const[Annotated[Id[Packet], Role.PARENT]]`.
+
+## Values
+
+A field's type is one of:
+
+- `bool`;
+- an unsigned integer, `U8`, `U16`, `U32`, `U64`, or `Annotated[int, UInt(w)]` for a width `w` from 1 to 64;
+- a signed integer, `I32`, `I64`, or `Annotated[int, SInt(w)]`;
+- an `IntEnum`, whose values must be unsigned 64-bit; its width is that of its largest value, and the manifest names
+  it by its class name, so two enums of one name must have the same variants;
+- `Id[T]`, the ID of an object of type `T`, given either as the object or as its ID. `T` must be registered with the
+  writer.
+
+A plain `int` has no width and is rejected. `T | None` makes a field optional, and `None` then records it as absent;
+only the first 64 of an event's fields, by name, may be optional. `Annotated[Id[T], role]` gives an `Id` field a role:
+`Role.BLOCKED_BY` for the object a blocked subject waits on, `Role.ABORTED_BY` for the object that aborted it, and
+`Role.PARENT`.
+
+## Events
+
+`@event` turns a method into an event. Its body is never run, so it holds only `...`; the method records the event
+instead. Its first parameters are `self` and `cycle`, and each other parameter is a field, annotated with its type.
+`*args` and `**kwargs` are not allowed. The event's name is the object type's name and the method's, as
+`instruction.issue`.
+
+- `lifecycle=Lifecycle.CREATE`, `COMPLETE`, or `ABORT` makes the event create or end its subject. A create event
+  also carries every `const` field of the object, read from it, so it cannot declare those as parameters.
+- A field with the name of one of the subject's fields assigns it, from the next cycle. Its type must be the object
+  field's. The field may be a parameter, with or without a default, as `stage` in `issue`, or a constant given to
+  `@event`, as `stage=Stage.Fetch` in `fetch`.
+- `blocks=True` says that the event finds its subject blocked, waiting rather than making progress. Record it when the
+  wait begins, and again only if its cause changes; the subject's next change of the stage that the view draws, or its
+  end, ends the wait. A field with `Role.BLOCKED_BY` names what it waits on:
+
+  ```python
+  @event(blocks=True)
+  def stall(self, cycle: int, by: Annotated[Id[Instruction] | None, Role.BLOCKED_BY] = None): ...
+  ```
+
+  [The manifest's `blocks`](../formats.md#the-manifest) gives the exact rule, which every producer shares.
+
+## Sources without a subject
+
+A subclass of `TraceSource` that is not an object type records events without a subject, named after its class, as
+`Registers.write`. They cannot have a lifecycle.
+
+Such an event with one `Counter[T]` field is a counter: `perfetto` draws one track for each value of its other
+fields, the counter's keys, within its source's scope, and plots the counter's value on it.
+
+```python
+class Registers(TraceSource):
+    @event
+    def write(self, cycle: int, index: U32, value: Counter[U64]): ...
+```
+
+## The writer
+
+`Writer(path, sources=[(cls, scope), ...])` writes the manifest and opens the trace. `sources` registers each class
+whose events the model records, with a scope, a name for where its instances are, such as `"core"`. A class may be
+registered under several scopes, but not twice under one. The writer must know every class before the trace opens:
+the trace's header holds a hash of the manifest, so no declaration can be added during the run.
+
+- The manifest has every declared event, recorded or not, and one site for each event method of each registered
+  pair. A site's `instance` is its scope and its `source` the method's file and line. Sites are numbered in
+  registration order, and within a class in definition order, base classes first.
+- The manifest goes beside the trace, at the trace's path without any `.gz` and with `.json` added, or at
+  `manifest_path`. The trace is gzipped when its path ends in `.gz`, and the reader detects that.
+- `instruction_text` adds labels for an object type's instructions to the manifest; see
+  [the format](../formats.md#optional-metadata-from-software-producers).
+
+Each instance records through `bind_trace(writer, scope=...)`, which returns the instance. Its class must be registered
+with that scope. Until it is bound, or while it is bound to `None`, its events record nothing and do not read its
+fields, so a run that does not trace binds its instances to `None`.
+
+`flush()` pushes the completed cycles to the file and leaves the current one open. `close()`, or the end of a `with`
+block, writes the last cycle and closes the trace.
+
+## Timing
+
+The model passes each event's cycle, an unsigned 64-bit value, as it is. Cycles must not decrease. The writer holds
+the current cycle's events and writes them, in site order, when a later cycle arrives or the trace closes; a site may
+record any number of events in one cycle. The timing is the RTL implementations': an event's effects, such as
+assignments and its subject's creation or end, hold from the next cycle, while a blocked event describes its own
+cycle (see [Timing](../overview.md#timing)).
+
+## What is checked
+
+When a class is declared:
+
+- each object field's type, its marker, and its role, which needs an `Id`;
+- one unsigned `Identity` per object type;
+- that each event method starts with `self` and `cycle`, has no `*args` or `**kwargs`, and has a `Lifecycle`, if any.
+
+When the writer opens:
+
+- each event field's type and role;
+- that an event's constants name its subject's fields, that event fields named after an object field have its type,
+  and that a create event does not take its `const` fields as parameters;
+- that at most the first 64 fields of an event are optional;
+- that every `Id` field's type is registered;
+- that declarations of one object type, event, or enum name agree;
+- that a counter event has one `Counter` field and no subject, and a lifecycle event a subject;
+- that no class is registered twice under one scope, and that the trace and the manifest have different paths.
+
+When an event is recorded: that its source is registered with its scope, that the cycle does not decrease, that
+the writer is open, and that every value has its field's type and fits its width, or is absent only where the field
+is optional. A call that fails raises before recording anything, so the trace stays as it was.
+
+The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, that
+an object is created before its other events and has none after it ends, and that a `setOnce` field is assigned at
+most once.
+
+## Converting a recording
+
+The model keeps its own [view file](../reader.md#view-files) with its declarations, and the reader converts the
+recording with it:
+
+```sh
+reader/target/release/eventtrace perfetto <view> run.eventtrace.json run.eventtrace run.perfetto-trace
+reader/target/release/eventtrace waterfall <view> run.eventtrace.json run.eventtrace run.waterfall
+```
+
+## Testing the package
+
+From the EventTrace checkout. The checks that read the recordings back with the reader, and with `protoc`, are
+skipped when those are missing:
+
+```sh
+cargo build --release --manifest-path reader/Cargo.toml
+PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover \
+  -s software/python/tests -v
+```
+
+## What differs from the RTL implementations
+
+- The model owns its objects: it chooses their IDs, and nothing tracks their lifetimes or fields, so the model must
+  keep the rules the RTL runtime checks.
+- There are no collections or queries. The model calls an event on the object it acts on.
+- Declarations are checked when the class is declared and when the writer opens, and values when they are recorded,
+  rather than at elaboration.
+- Counters and instruction text exist only here.
