@@ -1,4 +1,4 @@
-# The reader: the eventtrace library and command, which read traces with their manifest, and Sodor's checker.
+# The reader: the eventtrace library and command, which read traces with their manifest.
 [package]
 name = "eventtrace"
 version = "0.1.0"
@@ -19,8 +19,3 @@ sha2 = "0.11"
 [build-dependencies]
 prost-build = "0.14"
 protox = "0.10"
-
-# Sodor's checker, which may not stay; src/bin/eventtrace/ is the `eventtrace` command.
-[[bin]]
-name = "check_sodor"
-path = "sodor/check.rs"

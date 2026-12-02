@@ -12,26 +12,32 @@ lazy val chiselSettings = Seq(
   scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked", "-language:reflectiveCalls")
 )
 
-lazy val frontend = (project in file("frontend"))
+lazy val eventtrace = (project in file("rtl/chisel"))
   .settings(chiselSettings)
   .settings(libraryDependencies += "com.lihaoyi" %% "sourcecode" % "0.3.1")
 
-lazy val stage0 = (project in file("examples/stage0"))
-  .dependsOn(frontend)
+// The library's tests, in rtl/chisel/test/: designs it must reject, and fixtures for the runtime's violation checks.
+lazy val tests = (project in file("rtl/chisel/test"))
+  .dependsOn(eventtrace)
+  .settings(chiselSettings)
+  .settings(Compile / scalaSource := baseDirectory.value)
+
+lazy val stage0 = (project in file("rtl/examples/stage0"))
+  .dependsOn(eventtrace)
   .settings(chiselSettings)
 
-lazy val stage1 = (project in file("examples/stage1"))
-  .dependsOn(frontend)
+lazy val stage1 = (project in file("rtl/examples/stage1"))
+  .dependsOn(eventtrace)
   .settings(chiselSettings)
 
-lazy val objects = (project in file("examples/objects"))
-  .dependsOn(frontend)
+lazy val objects = (project in file("rtl/examples/objects"))
+  .dependsOn(eventtrace)
   .settings(chiselSettings)
 
-lazy val collections = (project in file("examples/collections"))
-  .dependsOn(frontend)
+lazy val collections = (project in file("rtl/examples/collections"))
+  .dependsOn(eventtrace)
   .settings(chiselSettings)
 
-lazy val structures = (project in file("examples/structures"))
-  .dependsOn(frontend)
+lazy val structures = (project in file("rtl/examples/structures"))
+  .dependsOn(eventtrace)
   .settings(chiselSettings)

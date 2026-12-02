@@ -5,9 +5,9 @@
 /// Compiles the three schemas into OUT_DIR, where the crate includes them, and has Cargo rerun this when one changes.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=../proto/eventtrace.proto");
-    println!("cargo:rerun-if-changed=proto/perfetto.proto");
-    println!("cargo:rerun-if-changed=proto/waterfall.proto");
-    let files = protox::compile(["eventtrace.proto", "perfetto.proto", "waterfall.proto"], ["../proto", "proto"])?;
+    println!("cargo:rerun-if-changed=../proto/perfetto.proto");
+    println!("cargo:rerun-if-changed=../proto/waterfall.proto");
+    let files = protox::compile(["eventtrace.proto", "perfetto.proto", "waterfall.proto"], ["../proto"])?;
     prost_build::Config::new().compile_fds(files)?;
     Ok(())
 }

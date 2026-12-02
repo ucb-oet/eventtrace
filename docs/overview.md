@@ -3,31 +3,35 @@
 
 # Overview
 
-EventTrace records what happens inside a design during a simulation as a list of events, such as "instruction 12
-moved to Execute" or "fetch packet 5 missed in the I-cache". You describe the events with annotations in the
-generator's Chisel code. A traced simulation writes every event to a trace file, and the reader prints the trace or
-converts it into views for [Perfetto](https://ui.perfetto.dev) or the
+EventTrace records what happens inside a design during a simulation as a list of events, such as "instruction 12 moved
+to Execute" or "fetch packet 5 missed in the I-cache". You describe the events where they happen: with annotations in an
+RTL design, through Chisel OET or SystemVerilog OET, or with declarations on a software model's classes, through a
+producer such as the Python one. A traced simulation writes every event to a trace file, and the reader prints the trace
+or converts it into views for [Perfetto](https://ui.perfetto.dev) or the
 [illilouette](https://github.com/ucb-oet/illilouette) waterfall viewer.
 
 ## The model
 
-- **Event.** A named record that an annotation emits on every clock edge at which its Chisel `when` conditions hold.
-  An event has fields: values it captures, such as a cause or an address.
-- **Site.** One annotation in the code. Several sites may emit the same event name, for example a retire in two
-  different places; they then must declare the same fields.
+- **Event.** A named record that a site emits at a cycle, such as on every clock edge at which a Chisel annotation's
+  `when` conditions hold. An event has fields: values it captures, such as a cause or an address.
+- **Site.** One place in the code that emits an event, such as one annotation. Several sites may emit the same event
+  name, for example a retire in two different places; they then must declare the same fields.
 - **Object.** Something with a lifetime, such as an instruction or a fetch packet. An object has a type, declared as
-  a Scala class, and an ID that counts from 0 within its type. A create event starts its life, later events change
-  its fields, and an event ends it, either normally, having completed its work, or by aborting it. An object's fields are `const` (set when it is created), `setOnce`, or
-  `mutable`.
+  a class, and an ID that is unique within its type: the RTL runtime counts IDs from 0, and a software model supplies
+  its own. A create event starts its life, later events change its fields, and an event ends it, either normally,
+  having completed its work, or by aborting it. An object's fields are `const` (set when it is created), `setOnce`,
+  or `mutable`.
 - **Subject.** The object an event is about. An event without a subject records values only.
 - **Collection.** A set of live objects, in the order they joined it. Queries over a collection find the object an
-  event acts on, such as "the instruction in Execute" or "the oldest instruction".
+  event acts on, such as "the instruction in Execute" or "the oldest instruction". Only the RTL implementations have
+  collections: hardware has no object identity, so they find an event's object by a query. A software model already
+  holds its objects and names them itself.
 - **Effect.** A change an event makes to its subject: assigning a field, joining or leaving a collection, or ending
   its life.
 - **Block.** An event may say that its subject is blocked, waiting rather than making progress, and by which object.
   Together with aborts, blocks are what viewers highlight.
 
-A short example, from a pipeline:
+A short example, from a pipeline in Chisel:
 
 ```scala
 val active = EventTrace.collection(new Instruction)
@@ -53,11 +57,14 @@ when (retire) {
 An event at cycle c sees the state from before clock edge c. Its effects hold from cycle c+1. So a query at cycle c
 does not see an object created at cycle c, and it sees a field's value from before any assignment at cycle c.
 
-The events of one cycle happen together. The runtime handles them in site order, which is the order in which the
-sites were elaborated, and numbers them in that order. That order is not causal: an object's ending event may
-come before another of its events in the same cycle.
+The events of one cycle happen together, and are recorded in site order. In an RTL design, the runtime handles them
+in that order, which is the order in which the sites were elaborated, or declared in SystemVerilog OET, and numbers
+them in it. That order is not causal: an object's ending event may come before another of its events in the same
+cycle.
 
 ## How a trace is produced
+
+### In an RTL design
 
 1. **Elaboration.** With tracing enabled, each site becomes a capture sink: a small SystemVerilog block that calls the
    runtime through DPI. The sink's enable is the site's `when` conditions, and its payload is the hardware values
@@ -74,4 +81,15 @@ adds no hardware beyond the sinks. How often a sink calls the runtime depends on
 
 A build that does not enable tracing builds no sinks and does not even run the annotations' blocks. Its Verilog is
 the same as without the annotations, apart from source line numbers in messages and one case to avoid, described in
-[Builds that do not trace](annotations.md#builds-that-do-not-trace).
+[Builds that do not trace](rtl/chisel.md#builds-that-do-not-trace).
+
+SystemVerilog OET produces the same trace without elaboration: the design calls DPI functions of its own, and its C++
+declares the sites, runs a handler for each call, and writes the trace through the same runtime; see [Annotating
+SystemVerilog](rtl/systemverilog.md).
+
+### In a software model
+
+The model calls its producer at each event, with the cycle and the objects involved, which the model already owns.
+The producer writes the manifest from the model's declarations when the trace opens, and then each cycle's events.
+There is no runtime and there are no queries: the model is responsible for its objects' IDs, lifetimes, and fields.
+The reader reads the trace as it reads an RTL design's.
