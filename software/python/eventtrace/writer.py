@@ -41,14 +41,17 @@ class Writer:
         manifest_path=None,
         instruction_text=None,
         chunk_bytes=1 << 20,
+        ordered=True,
     ):
         """Writes the manifest of `sources`, (class, scope) pairs, and opens the trace.
 
         The manifest goes to `manifest_path`, by default the trace's path without any
         .gz, plus .json; `instruction_text` goes into it as given. The trace, gzipped
         if `path` ends in .gz, starts with its header. Its chunks are written once
-        they reach `chunk_bytes`, at the end of a cycle. Raises for a declaration it
-        cannot record, such as a conflicting or duplicate one.
+        they reach `chunk_bytes`, at the end of a cycle. An `ordered` model records
+        events in cycle order, so each event advances the writer to its cycle; one
+        that is not records events ahead and calls advance(). Raises for a
+        declaration it cannot record, such as a conflicting or duplicate one.
         """
         self.path = Path(path)
         plain = str(self.path).removesuffix(".gz")
@@ -178,8 +181,9 @@ class Writer:
         except BaseException:
             self._out.close()
             raise
-        self._cycle = None
-        self._events = []
+        self._pending = {}  # by cycle, the events of cycles not yet advanced past
+        self._waterline = 0  # no event may be recorded before this cycle
+        self._ordered = ordered
         self._chunk = bytearray()  # complete cycles, after the first with cycle markers
         self._chunk_cycle = self._chunk_last = None
         self._chunk_bytes = chunk_bytes
@@ -187,16 +191,22 @@ class Writer:
         self._cycle_field = field("cycle", U64)
 
     def _emit(self, source, descriptor, cycle, values):
-        """Encodes one event of `source` and buffers it with the events of its cycle.
+        """Encodes one event of `source` and holds it with the events of its cycle.
 
-        Cycles must not decrease; a later cycle writes out the buffered one first. The
-        event is checked whole before anything is written.
+        The cycle may be any at or after the last that the writer advanced to; the
+        writer holds it until it advances past it. An ordered writer advances to each
+        event's cycle. The event is checked whole before it is held.
         """
         if self._closed:
             raise ValueError("trace writer is closed")
         cycle = self._cycle_field.encode(cycle)
-        if self._cycle is not None and cycle < self._cycle:
-            raise ValueError(f"cycle {cycle} arrived after cycle {self._cycle}")
+        if cycle < self._waterline:
+            if self._ordered:
+                raise ValueError(f"cycle {cycle} arrived after cycle {self._waterline}")
+            raise ValueError(
+                f"cycle {cycle} is before cycle {self._waterline}, "
+                "which advance() was given"
+            )
         key = type(source), getattr(source, "_eventtrace_scope", ""), descriptor
         if key not in self._sites:
             raise ValueError(
@@ -225,29 +235,41 @@ class Writer:
         if optional:
             data += varint(absent)
         data += encoded
-        # Validate the whole event before advancing/flushing the stream.
-        if cycle != self._cycle:
-            self._flush_cycle()
-            self._cycle = cycle
-        self._events.append((site, bytes(data)))
+        if self._ordered:
+            self.advance(cycle)
+        self._pending.setdefault(cycle, []).append((site, bytes(data)))
 
-    def _flush_cycle(self):
-        """Adds the buffered cycle's events to the chunk, in site order.
+    def advance(self, cycle):
+        """Declares that no event will be recorded before `cycle`.
+
+        The writer then writes the cycles before it, which it held until now. Raises
+        for a cycle before the last one given.
+        """
+        if self._closed:
+            raise ValueError("trace writer is closed")
+        cycle = self._cycle_field.encode(cycle)
+        if cycle < self._waterline:
+            raise ValueError(
+                f"advance() was given cycle {cycle} after cycle {self._waterline}"
+            )
+        for c in sorted(c for c in self._pending if c < cycle):
+            self._add_cycle(c, self._pending.pop(c))
+        self._waterline = cycle
+
+    def _add_cycle(self, cycle, events):
+        """Adds the events of `cycle`, a later cycle than the chunk's, in site order.
 
         The chunk starts at its first cycle, and each later cycle follows a marker
         with its distance from the one before. A chunk that reaches its size is
         written.
         """
-        if not self._events:
-            return
         if self._chunk_cycle is None:
-            self._chunk_cycle = self._cycle
+            self._chunk_cycle = cycle
         else:
-            self._chunk += varint(CYCLE_CODE) + varint(self._cycle - self._chunk_last)
-        self._chunk_last = self._cycle
-        events = sorted(self._events, key=lambda e: e[0])
+            self._chunk += varint(CYCLE_CODE) + varint(cycle - self._chunk_last)
+        self._chunk_last = cycle
+        events.sort(key=lambda e: e[0])
         self._chunk += b"".join(data for _, data in events)
-        self._events.clear()
         if len(self._chunk) >= self._chunk_bytes:
             self._write_chunk()
 
@@ -262,16 +284,17 @@ class Writer:
         self._chunk_cycle = self._chunk_last = None
 
     def flush(self):
-        """Writes the completed cycles to the file; the current cycle stays open."""
+        """Writes the cycles that advance() has passed; the writer keeps the others."""
         if not self._closed:
             self._write_chunk()
             self._out.flush()
 
     def close(self):
-        """Writes the last cycle and closes the trace; a second call does nothing."""
+        """Writes every cycle held and closes the trace; a second call does nothing."""
         if not self._closed:
             try:
-                self._flush_cycle()
+                for c in sorted(self._pending):
+                    self._add_cycle(c, self._pending.pop(c))
                 self._write_chunk()
             finally:
                 self._closed = True

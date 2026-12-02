@@ -165,9 +165,50 @@ class SDKTests(unittest.TestCase):
             a.issue(2)
             with self.assertRaises(ValueError):
                 a.issue(1)
+            with self.assertRaises(ValueError):
+                writer.advance(1)
         with self.assertRaises(ValueError):
             a.complete(3)
         writer.close()
+
+    def test_ordered_writer_writes_each_cycle_once_a_later_one_arrives(self):
+        writer = self.writer(chunk_bytes=1)
+        a = Instruction(1, 0x100, writer)
+        a.fetch(1)
+        header = len(writer.path.read_bytes())
+        a.issue(2)  # cycle 1 is complete, and its one-event chunk is written
+        writer.flush()
+        self.assertGreater(len(writer.path.read_bytes()), header)
+        writer.close()
+
+    def test_events_ahead_of_cycle_order_are_written_in_order(self):
+        if not self.binary:
+            self.skipTest("set EVENTTRACE_BIN to read traces back")
+
+        def record(name, ahead):
+            writer = self.writer(name, chunk_bytes=8, ordered=not ahead)
+            a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
+            if ahead:  # each instruction's whole life at once, as a model that plans it
+                a.fetch(1)
+                a.issue(3)
+                a.complete(6)
+                writer.advance(2)
+                b.fetch(2)
+                b.issue(4)
+                b.complete(5)
+            else:
+                a.fetch(1)
+                b.fetch(2)
+                a.issue(3)
+                b.issue(4)
+                b.complete(5)
+                a.complete(6)
+            writer.close()
+            command = [self.binary, "dump", str(writer.manifest_path), str(writer.path)]
+            return subprocess.check_output(command, text=True)
+
+        ahead, in_order = record("ahead.eventtrace", True), record("in_order", False)
+        self.assertEqual(ahead, in_order)
 
     def test_scope_and_id_validation(self):
         with self.writer() as writer:

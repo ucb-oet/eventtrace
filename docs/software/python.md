@@ -141,8 +141,8 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
 - The manifest goes beside the trace, at the trace's path without any `.gz` and with `.json` added, or at
   `manifest_path`. The trace is gzipped when its path ends in `.gz`, and the reader detects that.
 - The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default, at the end of a cycle. The
-  writer holds only the chunk being built and the current cycle, so a run that ends without `close()` loses at most
-  those.
+  writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends without `close()`
+  loses at most those.
 - `instruction_text` adds labels for an object type's instructions to the manifest; see
   [the format](../formats.md#optional-metadata-from-software-producers).
 
@@ -150,16 +150,25 @@ Each instance records through `bind_trace(writer, scope=...)`, which returns the
 with that scope. Until it is bound, or while it is bound to `None`, its events record nothing and do not read its
 fields, so a run that does not trace binds its instances to `None`.
 
-`flush()` pushes the completed cycles to the file and leaves the current one open. `close()`, or the end of a `with`
-block, writes the last cycle and closes the trace.
+`flush()` writes the cycles the writer has advanced past to the file, and keeps the others. `close()`, or the end of a
+`with` block, writes the last cycle and closes the trace.
 
 ## Timing
 
-The model passes each event's cycle, an unsigned 64-bit value, as it is. Cycles must not decrease. The writer holds
-the current cycle's events and writes them, in site order, when a later cycle arrives or the trace closes; a site may
-record any number of events in one cycle. The timing is the RTL implementations': an event's effects, such as
-assignments and its subject's creation or end, hold from the next cycle, while a blocked event describes its own
-cycle (see [Timing](../overview.md#timing)).
+The model passes each event's cycle, an unsigned 64-bit value, as it is. A site may record any number of events in one
+cycle. The writer writes each cycle, its events in site order, once it knows that no more events will come for it:
+
+- By default, the writer is `ordered`: the model records its events in cycle order, so an event at a later cycle
+  completes the cycles before it, which the writer then writes, and the trace is written as the model runs. An event
+  at an earlier cycle than the last raises.
+- A model that records events ahead of the cycle it is simulating, such as a planned instruction's whole life when it
+  issues, opens the writer with `ordered=False`. `writer.advance(cycle)` then says that no event will be recorded
+  before `cycle`: the writer writes the cycles before it and keeps holding the rest. An event before the last cycle
+  given to `advance` raises, as does an `advance` to an earlier cycle. Without `advance`, the writer holds every event
+  until the trace closes.
+
+The timing is the RTL implementations': an event's effects, such as assignments and its subject's creation or end,
+hold from the next cycle, while a blocked event describes its own cycle (see [Timing](../overview.md#timing)).
 
 ## What is checked
 
@@ -181,9 +190,9 @@ When the writer opens:
 - that a counter event has one `Counter` field and no subject, and a lifecycle event a subject;
 - that no class is registered twice under one scope, and that the trace and the manifest have different paths.
 
-When an event is recorded: that its source is registered with its scope, that the cycle does not decrease, that
-the writer is open, and that every value has its field's type and fits its width, or is absent only where the field
-is optional. A call that fails raises before recording anything, so the trace stays as it was.
+When an event is recorded: that its source is registered with its scope, that the cycle is not before the last the
+writer advanced to, that the writer is open, and that every value has its field's type and fits its width, or is absent
+only where the field is optional. A call that fails raises before recording anything, so the trace stays as it was.
 
 The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, that
 an object is created before its other events and has none after it ends, and that a `setOnce` field is assigned at
