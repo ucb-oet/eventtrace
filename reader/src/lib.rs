@@ -9,11 +9,6 @@ pub mod trace;
 pub use manifest::Manifest;
 pub use trace::{Event, Events, Value};
 
-/// The trace format's messages, generated from eventtrace.proto.
-pub mod proto {
-    include!(concat!(env!("OUT_DIR"), "/eventtrace.rs"));
-}
-
 /// What went wrong reading a manifest or a trace, as a message for the user.
 #[derive(Debug)]
 pub struct Error(pub String);

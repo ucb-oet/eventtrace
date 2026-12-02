@@ -24,8 +24,8 @@ to every change.
   format. `proto/waterfall.proto` is a copy of illilouette's, which illilouette owns: change it there first, then copy
   it.
 - Dependencies run one way. `rtl/runtime/src` depends on nothing else in the repository. Chisel OET ships the runtime,
-  and SystemVerilog OET builds on it. The reader and the software producers depend only on the formats, `proto/` and the
-  manifest, never on the runtime's code.
+  and SystemVerilog OET builds on it. The reader and the software producers depend only on the formats, the trace's
+  and the manifest's in [docs/formats.md](docs/formats.md), never on the runtime's code.
 
 ## Design and plans
 

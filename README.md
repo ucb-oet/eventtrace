@@ -57,7 +57,7 @@ write the trace format directly.
 | `rtl/runtime/` | The runtime's C++, in `src/`, which Chisel OET and SystemVerilog OET share, and its tests, which need no simulator. |
 | `rtl/examples/` | Small RTL designs that elaborate, simulate, and check their traces. `collections` and `structures` also have SystemVerilog versions in `sv/`. |
 | `software/python/` | The standalone Python producer package and its interoperability tests. |
-| `proto/` | The trace format, `eventtrace.proto`, and copies of the formats the reader writes: Perfetto's and illilouette's waterfall. |
+| `proto/` | Copies of the formats the reader writes: Perfetto's and illilouette's waterfall. [docs/formats.md](docs/formats.md) gives the trace's own format. |
 | `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. |
 | `docs/` | The documentation. |
 
