@@ -1,5 +1,5 @@
-//! Reads EventTrace traces. A trace is the stream that `eventtrace.proto` describes, and the design's manifest names
-//! what its numbers refer to; `Manifest::load` reads the one, and `Events` the other with it.
+//! Reads EventTrace traces. A trace is the stream that docs/formats.md describes, and the design's manifest names what
+//! its numbers refer to; `Manifest::load` reads the one, and `Events` the other with it.
 
 pub mod manifest;
 pub mod objects;

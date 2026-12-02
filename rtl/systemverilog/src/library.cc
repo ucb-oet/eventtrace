@@ -195,7 +195,7 @@ void Library::finalize() {
   }
   last_cycle_.assign(slot, -1);
 
-  // What the recording window's event triggers read.
+  // What the recording window's event triggers and the trace's encoding read.
   infos_.clear();
   field_infos_.assign(manifest_events_.size(), {});
   variant_infos_.clear();
@@ -217,10 +217,10 @@ void Library::finalize() {
         variants = variant_infos_.back().data();
         count = static_cast<unsigned>(variant_infos_.back().size());
       }
-      field_infos_[i].push_back({f.name.c_str(), f.type.kind == Kind::SInt, variants, count});
+      field_infos_[i].push_back({f.name.c_str(), f.type.kind == Kind::SInt, variants, count, f.optional});
     }
     infos_.push_back({names_.back().c_str(), field_infos_[i].empty() ? nullptr : field_infos_[i].data(),
-                      static_cast<unsigned>(field_infos_[i].size())});
+                      static_cast<unsigned>(field_infos_[i].size()), e->subject != nullptr});
   }
 
   manifest_ = build_manifest();

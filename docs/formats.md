@@ -3,8 +3,8 @@
 
 # Trace and manifest formats
 
-A trace is meaningful only with its design's manifest. The trace format, `proto/eventtrace.proto`, is the same for
-every design. The manifest, written at elaboration, names what the trace's numbers refer to: each site's event, each
+A trace is meaningful only with its design's manifest. The trace format, described below, is the same for every
+design. The manifest, written at elaboration, names what the trace's numbers refer to: each site's event, each
 event's fields, the object types, and the enums.
 
 To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace` crate in
@@ -67,22 +67,61 @@ shared by all producers.
 
 ## The trace
 
-A trace is a sequence of protobuf `Record` messages, each preceded by its length as a varint, as in protobuf's
-delimited streams. The first record is a `Header`. Each later record is a `Cycle` that holds the events of one cycle
-that had any.
+A trace is a binary file, written as the simulation runs: a header, then chunks of records. Records carry no field
+names or tags, since the manifest gives each site's layout, and no cycle per event, since each cycle's events follow
+a cycle marker.
 
-- `Header`: the format's `version`, 1, and `manifest_sha256`, the SHA-256 of the manifest's text in hex. A reader
-  should refuse a trace whose hash does not match its manifest.
-- `Cycle`: the `cycle` number, which counts clock edges since the simulation started, and its `events`.
-- `Event`:
-  - `site_id`: the event's site, which the manifest's `sites` list maps to its event name.
-  - `subject`: the ID of the subject, if the event has one. Its type is the event's `subject` in the manifest.
-  - `values`: the values of the event's present fields, in the manifest's field order. A `UInt`, `Bool`, or enum is
-    its value, and an `Id` is the object's ID. An `SInt` is its two's-complement value, ZigZag-encoded as protobuf's
-    `sint64` is.
-  - `absent`: a bit mask; bit i is set when field i is absent at this event's site.
+Integers are either fixed-size, little-endian, or varints: unsigned LEB128, seven bits per byte from the lowest, with
+the top bit set on every byte but the last, at most 10 bytes.
+
+### The header
+
+The first 40 bytes:
+
+| Bytes | Contents |
+|---|---|
+| 0–5 | The magic, the ASCII text `UCBOET`. |
+| 6–7 | The format's version, 2, as a 16-bit integer. |
+| 8–39 | The SHA-256 of the manifest's text, as 32 bytes. A reader should refuse a trace whose hash does not match its manifest. |
+
+### Chunks
+
+The rest of the file is chunks, one after another. A chunk is a 12-byte header and a payload:
+
+| Bytes | Contents |
+|---|---|
+| 0–7 | The cycle of the chunk's first events, as a 64-bit integer. |
+| 8–11 | The payload's length in bytes, as a 32-bit integer. |
+
+A chunk holds at least one event and ends at the end of a cycle, so a cycle's events are never split between chunks,
+and a reader can decode any chunk by itself. A reader can also skip a chunk by its length, to find the one holding a
+given cycle without decoding the others. The writer chooses the chunks' sizes; a writer keeps one chunk in memory
+until it is complete, so a small size, such as 1 MiB, also bounds what a crash loses.
+
+### Records
+
+A payload is a sequence of records, each starting with a varint code:
+
+- `0`, a cycle marker, followed by a varint Δ of at least 1: the events after it are at the previous cycle plus Δ.
+  A payload starts with an event, at the chunk's cycle.
+- `1`, `2`, and `3` are reserved. A reader refuses a trace with one.
+- Any other code `c` is an event of the site `c − 4`, followed by:
+  1. its subject's ID, as a varint, if the event has a subject;
+  2. its absent mask, as a varint, if the event has optional fields: bit j is set when its j-th optional field, in
+     the event's field order, is absent;
+  3. the value of each of its fields that is present, as a varint, in the event's field order. A `UInt`, `Bool`, or
+     enum is its value, and an `Id` the object's ID. An `SInt` is its 64-bit two's-complement value, ZigZag-encoded:
+     0, −1, 1, −2, and so on become 0, 1, 2, 3.
+
+Cycles increase through the trace, and each appears once. Every value fits its field's width. For example, Rocket's
+`fetch.lookup` at site 0, creating fetch packet 0 with `pc` 0x10000 and `stage` `S2`, is the six bytes
+`04 00 80 80 04 01`: the code, the subject, then `pc` and `stage`; and a cycle marker for the next cycle is `00 01`.
 
 Event IDs are not stored. Events are numbered from 0 in the order the trace holds them, through the whole trace.
+
+A trace may end in the middle of a chunk, if its simulation stopped without finishing it. A reader decodes the
+chunk's complete records and reports that the trace is cut off. A trace may also be compressed as a whole, with gzip
+or zstd; readers detect it by its first bytes.
 
 ## What a trace means
 
@@ -102,7 +141,7 @@ Event IDs are not stored. Events are numbered from 0 in the order the trace hold
 ## Optional metadata from software producers
 
 A software producer's manifest may also declare `counters` and `instruction_text`.
-These are optional and do not change `eventtrace.proto` or its version.
+These are optional and do not change the trace format or its version.
 
 ```json
 {

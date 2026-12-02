@@ -99,9 +99,10 @@ class SDKTests(unittest.TestCase):
             **kwargs,
         )
 
-    def fixture(self, name="run.eventtrace"):
+    def fixture(self, name="run.eventtrace", **kwargs):
         writer = self.writer(
             name,
+            **kwargs,
             instruction_text={
                 "instruction": {"field": "bits", "values": {"19": "addi x0, x0, 0"}}
             },
@@ -140,8 +141,8 @@ class SDKTests(unittest.TestCase):
             set(site), {"site_id", "event_name", "instance", "source", "blocks"}
         )
         self.assertEqual(manifest["counters"][0]["value"], "value")
-        digest = hashlib.sha256(writer.manifest_path.read_bytes()).hexdigest().encode()
-        self.assertIn(digest, writer.path.read_bytes())
+        digest = hashlib.sha256(writer.manifest_path.read_bytes()).digest()
+        self.assertEqual(writer.path.read_bytes()[:40], b"UCBOET\x02\x00" + digest)
 
     def test_disabled_methods_do_not_extract_fields(self):
         a = Instruction(42, 0x100)
@@ -269,6 +270,19 @@ class SDKTests(unittest.TestCase):
                 [(1, 0, 0)],
             ],
         )
+
+    def test_small_chunks_read_back_whole(self):
+        if not self.binary:
+            self.skipTest("set EVENTTRACE_BIN to read traces back")
+        whole = self.fixture()
+        chunked = self.fixture("chunked.eventtrace", chunk_bytes=1)
+        self.assertGreater(len(chunked.path.read_bytes()), len(whole.path.read_bytes()))
+
+        def dump(writer):
+            command = [self.binary, "dump", str(writer.manifest_path), str(writer.path)]
+            return subprocess.check_output(command, text=True)
+
+        self.assertEqual(dump(chunked), dump(whole))
 
     def test_rust_reader_and_exporters(self):
         if not self.binary:

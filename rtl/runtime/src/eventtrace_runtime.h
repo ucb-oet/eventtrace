@@ -23,19 +23,21 @@ struct EnumVariant {
   uint64_t value;
 };
 
-// One field of an event: its name, whether it is signed, and its variants if it is an enum.
+// One field of an event: its name, whether it is signed, its variants if it is an enum, and whether it is optional.
 struct FieldInfo {
   const char* name;
   bool is_signed;               // ZigZag-encoded in the trace
   const EnumVariant* variants;  // an enum's variants, or null
   unsigned variant_count;
+  bool optional;                // some site leaves it absent, so the trace's absent mask has a bit for it
 };
 
-// The event a site emits: its name and its fields.
+// The event a site emits: its name, its fields, and whether it has a subject.
 struct EventInfo {
   const char* name;         // as the manifest names it, such as instruction.decode
   const FieldInfo* fields;  // in the manifest's order, or null if it has none
   unsigned field_count;
+  bool has_subject;         // the trace gives each of its events a subject's ID
 };
 
 // The generated half of the runtime, as sites::Tracker: the site table, a handler per site, and the tracked
@@ -83,9 +85,9 @@ struct Trigger {
   bool matches(unsigned site, const std::string& values, uint64_t absent) const;
 };
 
-// Writes the trace as eventtrace.proto describes, encoding protobuf's wire format by hand so that simulators link no
-// protobuf library. Handlers write each event they emit: its site, its subject if it has one, the values of its
-// present fields in the manifest's order, and the positions of its absent fields.
+// Encodes each event as docs/formats.md describes the trace. Handlers write each event they emit: its site, its subject
+// if it has one, the positions of its absent fields, and the values of its present fields in the manifest's order. The
+// trace holds them in that order; a handler may give them in any order, since the writer keeps each part apart.
 class TraceWriter {
  public:
   // Starts an event emitted by `site`, with no subject, values, or absent fields yet.
@@ -109,24 +111,26 @@ class TraceWriter {
  private:
   friend class Runtime;
 
-  // The header Record, framed.
+  // The trace's 40-byte header for the manifest whose SHA-256 is `manifest_sha256` in hex, or nothing if that is not
+  // 64 hex digits.
   static std::string header(const char* manifest_sha256);
 
-  // The Record of a cycle's events, framed, or nothing if the cycle had none; then starts the next cycle.
-  std::string take_cycle(long long cycle);
+  // The cycle's events, encoded one after another, or nothing if it had none; then starts the next cycle.
+  std::string take_cycle();
 
-  // Appends `v` to `s` as a protobuf varint: seven bits per byte, least significant first.
+  // Appends `v` to `s` as a varint: seven bits per byte, least significant first.
   static void put_varint(std::string& s, uint64_t v);
 
-  // Appends field `field` to `s` as a length-delimited field holding `message`.
-  static void put_message(std::string& s, unsigned field, const std::string& message);
+  // Appends the `bytes` low bytes of `v` to `s`, least significant first.
+  static void put_fixed(std::string& s, uint64_t v, unsigned bytes);
 
+  const Sites* sites_ = nullptr;    // the design's sites, which give each event's subject and optional fields
   std::vector<Trigger*> watching_;  // event triggers that each event is matched against
   unsigned site_ = 0;
   unsigned long long subject_ = 0;
-  uint64_t absent_ = 0;
-  std::string values_;  // packed varints
-  std::string events_;  // the cycle's Event fields so far
+  uint64_t absent_ = 0;  // by the fields' positions in the manifest's order
+  std::string values_;   // packed varints
+  std::string events_;   // the cycle's events so far
 };
 
 // Takes each record of a cycle in any order. Once the cycle is complete, it handles them in site-ID order, which
@@ -193,9 +197,13 @@ class Runtime {
   };
 
   // Handles the buffered cycle, if any: its payload records in site-ID order, stopping if a site fired twice, then
-  // its handlers by order, then the commit. Writes the cycle's events while the recording window is open, moves the
-  // window on, and clears the buffers for the next cycle.
+  // its handlers by order, then the commit. Adds the cycle's events to the chunk while the recording window is open,
+  // moves the window on, and clears the buffers for the next cycle.
   void flush();
+
+  // Writes the chunk being built, if it has any events, and starts the next. Const so that a failure can write what
+  // was recorded before it stops the run.
+  void write_chunk() const;
 
   // Parses `spec`, given as +`plusarg`, into a trigger, stopping the run if it is malformed or names an event, field,
   // or variant the sites lack. An empty spec gives a trigger whose mode is None.
@@ -207,6 +215,9 @@ class Runtime {
   Sites& sites_;
   std::FILE* out_ = nullptr;  // null until open()
   TraceWriter writer_;
+  mutable std::string chunk_;        // the chunk's payload: complete cycles' events, after the first with cycle markers
+  long long chunk_cycle_ = 0;        // the cycle of the chunk's first events
+  long long chunk_last_cycle_ = 0;   // the cycle of the chunk's last events
   long long cycle_ = -1;  // the cycle being buffered; -1 before the first record
   std::vector<Record> records_;
   std::vector<uint32_t> words_;

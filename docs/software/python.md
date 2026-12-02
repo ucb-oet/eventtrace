@@ -87,10 +87,9 @@ A field's type is one of:
 - `Id[T]`, the ID of an object of type `T`, given either as the object or as its ID. `T` must be registered with the
   writer.
 
-A plain `int` has no width and is rejected. `T | None` makes a field optional, and `None` then records it as absent;
-only the first 64 of an event's fields, by name, may be optional. `Annotated[Id[T], role]` gives an `Id` field a role:
-`Role.BLOCKED_BY` for the object a blocked subject waits on, `Role.ABORTED_BY` for the object that aborted it, and
-`Role.PARENT`.
+A plain `int` has no width and is rejected. `T | None` makes a field optional, and `None` then records it as absent; an
+event may have at most 64 optional fields. `Annotated[Id[T], role]` gives an `Id` field a role: `Role.BLOCKED_BY` for
+the object a blocked subject waits on, `Role.ABORTED_BY` for the object that aborted it, and `Role.PARENT`.
 
 ## Events
 
@@ -141,6 +140,9 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
   registration order, and within a class in definition order, base classes first.
 - The manifest goes beside the trace, at the trace's path without any `.gz` and with `.json` added, or at
   `manifest_path`. The trace is gzipped when its path ends in `.gz`, and the reader detects that.
+- The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default, at the end of a cycle. The
+  writer holds only the chunk being built and the current cycle, so a run that ends without `close()` loses at most
+  those.
 - `instruction_text` adds labels for an object type's instructions to the manifest; see
   [the format](../formats.md#optional-metadata-from-software-producers).
 
@@ -173,7 +175,7 @@ When the writer opens:
 - each event field's type and role;
 - that an event's constants name its subject's fields, that event fields named after an object field have its type,
   and that a create event does not take its `const` fields as parameters;
-- that at most the first 64 fields of an event are optional;
+- that an event has at most 64 optional fields;
 - that every `Id` field's type is registered;
 - that declarations of one object type, event, or enum name agree;
 - that a counter event has one `Counter` field and no subject, and a lifecycle event a subject;
