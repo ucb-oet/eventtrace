@@ -1,5 +1,5 @@
-<!-- How to record a Python model's events with the Python producer: object types, values, events, sources without a
-     subject, the writer, timing, what is checked, and what differs from the RTL implementations. -->
+<!-- How to install the Python producer and record a Python model's events with it: object types, values, events,
+     sources without a subject, the writer, timing, what is checked, and what differs from the RTL implementations. -->
 
 # Recording from Python
 
@@ -9,11 +9,22 @@ it keeps no copy of the objects' state and has no collections or queries. It wri
 the RTL implementations, so the reader and viewers read the recording as they read an RTL design's (see
 [Overview](../overview.md)).
 
-The package needs Python 3.11 or newer and nothing else: no Chipyard, Chisel, or Rust toolchain. From an EventTrace
-checkout:
+## Installing
+
+The package needs Python 3.11 or newer and nothing else: no Chipyard, Chisel, or Rust toolchain. Install a release
+from git, by its tag:
 
 ```sh
-python3 -m pip install ./software/python      # or -e, to work on the package
+python3 -m pip install \
+  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
+# or, in a uv project:
+uv add "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
+```
+
+To work on the package itself, install it from an EventTrace checkout instead:
+
+```sh
+python3 -m pip install -e ./software/python
 ```
 
 ## An example

@@ -110,8 +110,8 @@ launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by defaul
 ## Python models
 
 `software/python/` is the Python producer, a dependency-free package for software models that own their time and
-object identity. Install it with `python3 -m pip install ./software/python`, declare the model's object types and
-events on its own classes, and record them through a `Writer`:
+object identity. Install it from git, as in [Recording from Python](docs/software/python.md#installing), declare the
+model's object types and events on its own classes, and record them through a `Writer`:
 
 ```python
 from enum import IntEnum
@@ -152,3 +152,11 @@ with Writer("run.eventtrace", sources=[(Instruction, "core")]) as writer:
 
 [Recording from Python](docs/software/python.md) covers the declarations, the writer, the timing, what is checked,
 and testing the package.
+
+## Versions
+
+The Python producer and the reader each have their own version, in `software/python/pyproject.toml` and
+`reader/Cargo.toml`, and a release of one is a tag on `main` named for it, such as `python/v1.0.0` or `reader/v1.0.0`.
+A change that keeps compatibility moves only the changed package's minor or patch version. A breaking change, such as
+a new trace format, moves every package's major version together, so packages that share a major version read and
+write the same traces.

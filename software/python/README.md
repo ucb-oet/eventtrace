@@ -1,16 +1,17 @@
-<!-- The Python SDK's package page: what it records, how to install it, and where its API is documented. -->
+<!-- The Python producer's package page: what it records, how to install it, and where its API is documented. -->
 
-# EventTrace Python SDK
+# EventTrace Python producer
 
 Record events from Python models in EventTrace's trace format and JSON
 manifest. Models supply their own global cycles and object IDs. The writer holds
 only the chunk being built and the cycles the model has not advanced past, and
 has no runtime dependencies.
 
-Requires Python 3.11 or newer. From an EventTrace checkout:
+Requires Python 3.11 or newer. Install a release from git, by its tag:
 
 ```sh
-python3 -m pip install ./software/python
+python3 -m pip install \
+  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
 ```
 
 The package does not require Chipyard, Chisel, or the Rust reader. Declare event
@@ -24,5 +25,5 @@ and [trace format](https://github.com/ucb-oet/eventtrace/blob/main/docs/formats.
 for the declaration API, lifecycle rules, and manifest contract.
 
 The separately built EventTrace reader converts recordings to Perfetto and
-waterfall views. The SDK and reader live in the same repository so their format
+waterfall views. The producer and reader live in the same repository so their format
 compatibility can be tested together.
