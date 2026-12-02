@@ -1,9 +1,11 @@
-<!-- EventTrace's front page: what it is, how the repository is laid out, and how to build and check it. -->
+<!-- EventTrace's front page: what it is, where to start for each kind of design or model, how the repository is laid
+     out, how to read a trace, how to build and check it, and how its packages are versioned. -->
 
 # EventTrace
 
-EventTrace records hardware events from annotations in Chisel generators, such as each instruction's pass through a
-pipeline, and turns the recordings into views.
+EventTrace records the events of a hardware design or a performance model, such as each instruction's pass through a
+pipeline, and turns the recordings into views. RTL designs are annotated, in Chisel or SystemVerilog; software models
+in Python call a producer. Both write the same trace format, which one reader prints or converts.
 
 You annotate a generator with events. An event can create an object, such as an instruction, which later events move
 through stages and finally end, by completing its work or by aborting; collections and queries find the object an
@@ -37,12 +39,16 @@ when (retire) {
 }
 ```
 
-EventTrace has two implementations of one model, which share the runtime, the trace format, and the reader: Chisel OET,
-above, for Chisel generators, and SystemVerilog OET, a C++ library, `oet`, for SystemVerilog designs, which call it from
-their own C++ through DPI; see [Annotating SystemVerilog](docs/rtl/systemverilog.md).
+## Where to start
 
-The [documentation](docs/README.md) covers annotating Chisel and SystemVerilog, using EventTrace in
-Chipyard, recording from Python models, reading traces, and the trace and manifest formats.
+- Chisel generators: [Annotating Chisel](docs/rtl/chisel.md), with Chisel OET, as above, and
+  [Using EventTrace in Chipyard](docs/rtl/chipyard.md).
+- SystemVerilog designs: [Annotating SystemVerilog](docs/rtl/systemverilog.md), with SystemVerilog OET, a C++ library,
+  `oet`, that a design calls from its own C++ through DPI. It implements Chisel OET's model and shares its runtime.
+- Python models: the [Python producer](software/python/README.md).
+- Reading traces: [Reading traces](docs/reader.md), and [below](#reading-traces).
+
+The [documentation](docs/README.md) lists every page, including the trace and manifest formats.
 
 ## Layout
 
@@ -76,7 +82,9 @@ The traced configs so far are `TracedRocketConfig` and `TracedMINV128D64RocketCo
 Chipyard, and `TracedSodor5StageConfig` in riscv-sodor. Their annotations are on the `eventtrace` branches of the
 [ucb-oet](https://github.com/ucb-oet) forks of rocket-chip, saturn-vectors, and riscv-sodor.
 
-To read a trace, build the reader and pass it the manifest:
+## Reading traces
+
+To read a trace, from any producer, build the reader and pass it the manifest:
 
 ```sh
 cargo build --release --manifest-path reader/Cargo.toml
@@ -85,7 +93,7 @@ reader/target/release/eventtrace waterfall <view> <manifest> <trace> run.waterfa
 reader/target/release/eventtrace perfetto <view> <manifest> <trace> run.perfetto-trace
 ```
 
-A [view file](docs/reader.md#view-files) tells the converters how to draw each object type. Chipyard keeps the
+A [view file](docs/reader.md#view-files) tells the converters how to draw each object type. Chipyard keeps its
 traced designs' views in `generators/chipyard/src/main/resources/eventtrace/views/`.
 
 ## Building and testing
@@ -106,52 +114,6 @@ PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace 
 This directory's `build.sbt` builds Chisel OET, its tests, and the examples on their own. It uses Chipyard's sbt
 launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by default, or Chisel 7 with
 `USE_CHISEL7` set.
-
-## Python models
-
-`software/python/` is the Python producer, a dependency-free package for software models that own their time and
-object identity. Install it from git, as in [Recording from Python](docs/software/python.md#installing), declare the
-model's object types and events on its own classes, and record them through a `Writer`:
-
-```python
-from enum import IntEnum
-from eventtrace import (
-    Const, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
-    Writer, event, object_type,
-)
-
-class Stage(IntEnum):
-    Fetch = 0
-    Execute = 1
-
-@object_type(name="instruction")
-class Instruction(TracedObject):
-    id: Identity[U64]
-    pc: Const[U32]
-    stage: Mutable[Stage]
-
-    def __init__(self, id, pc, writer):
-        self.id, self.pc = id, pc
-        self.bind_trace(writer, scope="core")
-
-    @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
-    def fetch(self, cycle: int): ...
-
-    @event
-    def issue(self, cycle: int, stage: Stage = Stage.Execute): ...
-
-    @event(lifecycle=Lifecycle.COMPLETE)
-    def complete(self, cycle: int): ...
-
-with Writer("run.eventtrace", sources=[(Instruction, "core")]) as writer:
-    i = Instruction(42, 0x100, writer)
-    i.fetch(1)
-    i.issue(2)
-    i.complete(5)
-```
-
-[Recording from Python](docs/software/python.md) covers the declarations, the writer, the timing, what is checked,
-and testing the package.
 
 ## Versions
 
