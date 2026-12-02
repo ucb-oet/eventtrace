@@ -1,28 +1,76 @@
-<!-- The Python SDK's package page: what it records, how to install it, and where its API is documented. -->
+<!-- The Python producer's package page: what it records, how to install it, an example, and where its full
+     documentation, the reader, and its tests are. -->
 
-# EventTrace Python SDK
+# EventTrace Python producer
 
-Record events from Python models in EventTrace's trace format and JSON
-manifest. Models supply their own global cycles and object IDs. The writer holds
-only the chunk being built and the cycles the model has not advanced past, and
-has no runtime dependencies.
+The `eventtrace` package records a Python model's events as an EventTrace trace and its JSON manifest. A software
+model already owns its time and object identity, so the package only declares the model's object types and events
+and records what the model reports: each call gives the cycle and the object's ID. It needs Python 3.11 or newer and
+has no dependencies: no Chipyard, Chisel, or Rust toolchain.
 
-Requires Python 3.11 or newer. From an EventTrace checkout:
+## Installing
+
+Install a release from git, by its tag:
 
 ```sh
-python3 -m pip install ./software/python
+python3 -m pip install \
+  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
 ```
 
-The package does not require Chipyard, Chisel, or the Rust reader. Declare event
-schemas on model classes with `@object_type` and `@event`, then bind model objects
-to a `Writer`. Event method bodies are declarations replaced by recorders, so
-they must not contain simulation behavior. Calls such as `instruction.fetch(cycle)`
-record the model's supplied time and identity. A `.gz` output suffix enables gzip.
+[Installing](https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md#installing) also gives the uv
+form, and how to install from a checkout to work on the package.
 
-See [Recording from Python](https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md)
-and [trace format](https://github.com/ucb-oet/eventtrace/blob/main/docs/formats.md)
-for the declaration API, lifecycle rules, and manifest contract.
+## An example
 
-The separately built EventTrace reader converts recordings to Perfetto and
-waterfall views. The SDK and reader live in the same repository so their format
-compatibility can be tested together.
+The model declares its object types and events on its own classes, binds each object to a `Writer`, and calls the
+events as it runs. Event methods are declarations that the package replaces with recorders, so their bodies stay
+empty.
+
+```python
+from enum import IntEnum
+from eventtrace import (
+    Const, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
+    Writer, event, object_type,
+)
+
+class Stage(IntEnum):
+    Fetch = 0
+    Execute = 1
+
+@object_type(name="instruction")
+class Instruction(TracedObject):
+    id: Identity[U64]
+    pc: Const[U32]
+    stage: Mutable[Stage]
+
+    def __init__(self, id, pc, writer):
+        self.id, self.pc = id, pc
+        self.bind_trace(writer, scope="core")
+
+    @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
+    def fetch(self, cycle: int): ...
+
+    @event
+    def issue(self, cycle: int, stage: Stage = Stage.Execute): ...
+
+    @event(lifecycle=Lifecycle.COMPLETE)
+    def complete(self, cycle: int): ...
+
+with Writer("run.eventtrace", sources=[(Instruction, "core")]) as writer:
+    i = Instruction(42, 0x100, writer)
+    i.fetch(1)
+    i.issue(2)
+    i.complete(5)
+```
+
+The writer streams the trace, holding only the chunk being built; a `.gz` path compresses it with gzip.
+
+## More
+
+- [Recording from Python](https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md), the full
+  documentation: the declarations, sources without a subject, the writer and its timing, what is checked, and testing
+  the package.
+- [Reading traces](https://github.com/ucb-oet/eventtrace/blob/main/docs/reader.md): the reader, built separately
+  from the repository's `reader/`, prints a trace or converts it for Perfetto or the illilouette waterfall viewer.
+- [Trace and manifest formats](https://github.com/ucb-oet/eventtrace/blob/main/docs/formats.md), for writing your
+  own tools.

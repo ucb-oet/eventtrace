@@ -1,18 +1,18 @@
-# Packaging for the EventTrace Python SDK, which writes traces and their manifests from Python models.
+# Packaging for the EventTrace Python producer, which writes traces and their manifests from Python models.
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "eventtrace"
-version = "0.1.0"
-description = "Native producers for EventTrace traces"
+version = "1.0.0"
+description = "Records Python models' events as EventTrace traces"
 readme = "README.md"
 requires-python = ">=3.11"
 
 [project.urls]
 Repository = "https://github.com/ucb-oet/eventtrace"
-Documentation = "https://github.com/ucb-oet/eventtrace#native-python-producers"
+Documentation = "https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md"
 
 [tool.setuptools.packages.find]
 include = ["eventtrace*"]
