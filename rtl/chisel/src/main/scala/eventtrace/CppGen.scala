@@ -7,10 +7,10 @@ package eventtrace
   *  - `eventtrace::generated`: the events' types, with names exactly as written. One struct per event name, with
   *    fields sorted by name, and one enum class per `ChiselEnum` in `generated::enums`. The decoders return them and
   *    the encoders take them; consumers see the manifest and the trace instead.
-  *  - `eventtrace::proto`: one overloaded `encode` per event, which writes it to the trace in protobuf's wire
-  *    format: its subject, and its present fields' values in the manifest's order.
-  *  - `eventtrace::sites`: runtime internals. Each site's payload word count, and its event's name and fields, by
-  *    which recording triggers name them. A decoder per site, since a site's payload layout is internal and may differ
+  *  - `eventtrace::proto`: one overloaded `encode` per event, which hands it to the runtime's trace writer: its
+  *    subject, and its present fields' values in the manifest's order.
+  *  - `eventtrace::sites`: runtime internals. Each site's payload word count, and its event's name, fields, and
+  *    whether it has a subject, by which recording triggers name them and the trace writer lays out its events. A decoder per site, since a site's payload layout is internal and may differ
   *    between sites of one event. The tracked objects of each type that a collection holds. And `Tracker`, whose
   *    handler for each site resolves its queries, stages its effects, and writes its events to the trace.
   *
@@ -54,7 +54,8 @@ private[eventtrace] object CppGen {
     val words = if (ordered.isEmpty) "0" else ordered.map(_.payloadWords).mkString(", ")
     val schemas = events.map(e => e.name -> e).toMap
     val eventIndex = events.map(_.name).zipWithIndex.toMap
-    // Each event's fields in the manifest's order, as recording triggers name them, with an enum's variants.
+    // Each event's fields in the manifest's order, as recording triggers name them, with an enum's variants and
+    // whether some site leaves the field Absent.
     val variantArrays = enumDefs.map { d =>
       val variants = d.variants.map { case (variant, value) => s"""{"$variant", ${hex(value)}}""" }
       s"constexpr EnumVariant k${d.name}Variants[] = {${variants.mkString(", ")}};"
@@ -62,14 +63,14 @@ private[eventtrace] object CppGen {
     val fieldArrays = events.zipWithIndex.filter(_._1.fields.nonEmpty).map { case (e, i) =>
       val fields = e.fields.map { f =>
         val variants = f.enumDef.fold("nullptr, 0")(d => s"k${d.name}Variants, ${d.variants.length}")
-        s"""{"${f.name}", ${f.signed}, $variants}"""
+        s"""{"${f.name}", ${f.signed}, $variants, ${e.optional(f.name)}}"""
       }
       s"constexpr FieldInfo kEvent${i}Fields[] = {${fields.mkString(", ")}};  // ${commentText(e.name)}"
     }
-    val siteEvents = if (ordered.isEmpty) """{"", nullptr, 0}""" else ordered.map { s =>
+    val siteEvents = if (ordered.isEmpty) """{"", nullptr, 0, false}""" else ordered.map { s =>
       val e = schemas(s.name)
       val fields = if (e.fields.isEmpty) "nullptr" else s"info::kEvent${eventIndex(s.name)}Fields"
-      s"""{"${cString(s.name)}", $fields, ${e.fields.length}}"""
+      s"""{"${cString(s.name)}", $fields, ${e.fields.length}, ${e.subject.isDefined}}"""
     }.mkString(",\n    ")
     // Events without a subject sit in `generated`; the others in a namespace named after their object type.
     val eventTypes = events.groupBy(_.subject).toSeq.sortBy(_._1.getOrElse("")).map {
@@ -140,7 +141,8 @@ private[eventtrace] object CppGen {
        |// Payload words per site, indexed by site ID.
        |constexpr unsigned kPayloadWords[] = {$words};
        |
-       |// Each site's event, indexed by site ID: its name, and its fields in the manifest's order.
+       |// Each site's event, indexed by site ID: its name, its fields in the manifest's order, and whether it has a
+       |// subject.
        |namespace info {
        |${(variantArrays ++ fieldArrays).mkString("\n")}
        |}  // namespace info
@@ -210,14 +212,15 @@ private[eventtrace] object CppGen {
        |""".stripMargin
   }
 
-  /** Writes one event to the trace: its subject, its present fields' values in the manifest's order, and the
-    * positions of its absent fields, which the trace marks in a 64-bit mask.
+  /** Hands one event to the runtime's trace writer: its subject, the positions of its absent fields, and its present
+    * fields' values in the manifest's order, which the trace holds in that order. The writer keeps the absent
+    * positions in a 64-bit mask, and encodes them as the trace's mask over the optional fields.
     */
   private def eventEncoder(e: EventSchema): String = {
     e.fields.zipWithIndex.find { case (f, i) => i >= 64 && e.optional(f.name) }.foreach { case (f, i) =>
       throw new IllegalArgumentException(
-        s"field ${f.name} of event ${e.name} is Absent at some site, but is its field ${i + 1}; the trace marks absent " +
-          "fields in a 64-bit mask, so only the first 64 fields may be Absent"
+        s"field ${f.name} of event ${e.name} is Absent at some site, but is its field ${i + 1}; the runtime marks " +
+          "absent fields by position in a 64-bit mask, so only the first 64 fields may be Absent"
       )
     }
     val subject = e.subject.map(_ => "  out.subject(e.subject);").toSeq

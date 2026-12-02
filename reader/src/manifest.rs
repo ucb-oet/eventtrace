@@ -119,6 +119,9 @@ pub struct FieldSchema {
     /// How often an object type's field may be assigned; an event's fields have none.
     pub property: Option<Property>,
     pub role: Option<Role>,
+    /// Whether some site leaves an event's field Absent, so that the trace's absent mask has a bit for it.
+    #[serde(default)]
+    pub optional: bool,
 }
 
 /// How often an object type's field may be assigned.

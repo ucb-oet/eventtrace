@@ -1,4 +1,4 @@
-//! Objects as a trace's events form them, by the rules eventtrace.proto states: an object is its type and ID, its
+//! Objects as a trace's events form them, by the rules docs/formats.md states: an object is its type and ID, its
 //! events are those with it as subject, and it lives from its create event to its destroy event. An event at cycle c
 //! sees the state before clock edge c and its effects hold from cycle c+1, so the events of one cycle are simultaneous
 //! and are handled together, as a `Cycle`.

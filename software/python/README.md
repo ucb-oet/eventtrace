@@ -2,9 +2,10 @@
 
 # EventTrace Python SDK
 
-Record events from Python models using EventTrace's raw protobuf format and
-JSON manifest. Models supply their own global cycles and object IDs. The writer
-buffers only the current cycle and has no runtime dependencies.
+Record events from Python models in EventTrace's trace format and JSON
+manifest. Models supply their own global cycles and object IDs. The writer holds
+only the chunk being built and the cycles the model has not advanced past, and
+has no runtime dependencies.
 
 Requires Python 3.11 or newer. From an EventTrace checkout:
 

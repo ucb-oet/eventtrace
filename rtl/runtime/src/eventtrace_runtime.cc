@@ -1,5 +1,5 @@
-// EventTrace runtime's implementation: the trace's wire encoding, the per-cycle buffering that orders records, and
-// the recording window's triggers.
+// EventTrace runtime's implementation: the trace's encoding into chunks, the per-cycle buffering that orders records,
+// and the recording window's triggers.
 #include "eventtrace_runtime.h"
 
 #include <algorithm>
@@ -10,19 +10,22 @@
 
 namespace eventtrace {
 
-// Protobuf wire types and the field numbers of eventtrace.proto.
+// The trace format of docs/formats.md.
 namespace {
-constexpr unsigned kVarint = 0, kLength = 2;
-constexpr unsigned kRecordHeader = 1, kRecordCycle = 2;
-constexpr unsigned kHeaderVersion = 1, kHeaderManifest = 2;
-constexpr unsigned kCycleCycle = 1, kCycleEvents = 2;
-constexpr unsigned kEventSite = 1, kEventSubject = 2, kEventValues = 3, kEventAbsent = 4;
-constexpr unsigned kFormatVersion = 1;
+constexpr char kMagic[] = "UCBOET";
+constexpr unsigned kFormatVersion = 2;
+constexpr uint64_t kCycleCode = 0;      // a record's code for a cycle marker
+constexpr uint64_t kFirstSiteCode = 4;  // the code of site 0's events; codes 1 to 3 are reserved
+// A chunk is written once its payload reaches this size, at the end of a cycle: large enough that chunk headers cost
+// nothing, small enough that a crash loses little.
+constexpr std::size_t kChunkBytes = std::size_t{1} << 20;
 
-// Appends the tag of field `field` with wire type `wire_type` to `s`.
-// Every field number above is below 16, so each tag is one byte.
-void put_tag(std::string& s, unsigned field, unsigned wire_type) {
-  s.push_back(static_cast<char>(field << 3 | wire_type));
+// The value of hex digit `c`, or -1 if it is not one.
+int hex_digit(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
 }
 }  // namespace
 
@@ -54,10 +57,8 @@ void TraceWriter::put_varint(std::string& s, uint64_t v) {
   s.push_back(static_cast<char>(v));
 }
 
-void TraceWriter::put_message(std::string& s, unsigned field, const std::string& message) {
-  put_tag(s, field, kLength);
-  put_varint(s, message.size());
-  s += message;
+void TraceWriter::put_fixed(std::string& s, uint64_t v, unsigned bytes) {
+  for (unsigned i = 0; i < bytes; ++i, v >>= 8) s.push_back(static_cast<char>(v & 0xff));
 }
 
 void TraceWriter::begin(unsigned site) {
@@ -67,42 +68,46 @@ void TraceWriter::begin(unsigned site) {
   values_.clear();
 }
 
-// Proto3 leaves out fields at their defaults, so a zero site, subject, or mask, or no values, takes no bytes.
+// The event's code, its subject if its event has one, the mask of its absent optional fields if it has any, where bit
+// j stands for its j-th optional field, then its present values.
 void TraceWriter::end() {
-  std::string event;
-  if (site_) { put_tag(event, kEventSite, kVarint); put_varint(event, site_); }
-  if (subject_) { put_tag(event, kEventSubject, kVarint); put_varint(event, subject_); }
-  if (!values_.empty()) put_message(event, kEventValues, values_);
-  if (absent_) { put_tag(event, kEventAbsent, kVarint); put_varint(event, absent_); }
-  put_message(events_, kCycleEvents, event);
+  const EventInfo& info = sites_->event(site_);
+  put_varint(events_, site_ + kFirstSiteCode);
+  if (info.has_subject) put_varint(events_, subject_);
+  uint64_t mask = 0;
+  unsigned optional = 0;
+  for (unsigned f = 0; f < info.field_count; ++f) {
+    if (!info.fields[f].optional) continue;
+    if (f < 64 && optional < 64 && (absent_ >> f & 1)) mask |= uint64_t{1} << optional;
+    ++optional;
+  }
+  if (optional) put_varint(events_, mask);
+  events_ += values_;
   for (Trigger* t : watching_)
     if (!t->hit && t->matches(site_, values_, absent_)) t->hit = true;
 }
 
 std::string TraceWriter::header(const char* manifest_sha256) {
-  std::string header;
-  put_tag(header, kHeaderVersion, kVarint);
-  put_varint(header, kFormatVersion);
-  put_message(header, kHeaderManifest, manifest_sha256);
-  std::string record, framed;
-  put_message(record, kRecordHeader, header);
-  put_varint(framed, record.size());
-  return framed + record;
+  std::string header = kMagic;
+  put_fixed(header, kFormatVersion, 2);
+  for (int i = 0; i < 64; i += 2) {
+    const int high = hex_digit(manifest_sha256[i]);
+    const int low = high < 0 ? -1 : hex_digit(manifest_sha256[i + 1]);
+    if (low < 0) return {};
+    header.push_back(static_cast<char>(high << 4 | low));
+  }
+  return manifest_sha256[64] == '\0' ? header : std::string();
 }
 
-std::string TraceWriter::take_cycle(long long cycle) {
-  if (events_.empty()) return {};
-  std::string message;
-  if (cycle) { put_tag(message, kCycleCycle, kVarint); put_varint(message, static_cast<uint64_t>(cycle)); }
-  message += events_;
-  events_.clear();
-  std::string record, framed;
-  put_message(record, kRecordCycle, message);
-  put_varint(framed, record.size());
-  return framed + record;
+std::string TraceWriter::take_cycle() {
+  std::string events;
+  events.swap(events_);
+  return events;
 }
 
-Runtime::Runtime(Sites& sites) : sites_(sites), next_object_ids_(sites.object_type_count(), 0) {}
+Runtime::Runtime(Sites& sites) : sites_(sites), next_object_ids_(sites.object_type_count(), 0) {
+  writer_.sites_ = &sites;
+}
 
 void Runtime::open(const char* path, const char* start, const char* stop) {
   if (out_) return;
@@ -110,9 +115,10 @@ void Runtime::open(const char* path, const char* start, const char* stop) {
   stop_ = parse_trigger("eventtrace_stop", stop);
   window_ = start_.mode == Trigger::Mode::None ? Window::Open : Window::Waiting;
   watch();
+  const std::string header = TraceWriter::header(sites_.manifest_sha256());
+  if (header.empty()) fail("the site table's manifest hash, %s, is not 64 hex digits", sites_.manifest_sha256());
   out_ = std::fopen(path, "wb");
   if (!out_) fail("cannot open %s for the trace", path);
-  const std::string header = TraceWriter::header(sites_.manifest_sha256());
   std::fwrite(header.data(), 1, header.size(), out_);
 }
 
@@ -148,6 +154,7 @@ void Runtime::finish() {
   flush();
   finished_ = true;
   if (!out_) return;
+  write_chunk();
   std::fflush(out_);
   if (window_ == Window::Waiting)
     std::fprintf(stderr, "eventtrace: +eventtrace_start=%s never fired, so the trace has no events\n", start_.spec.c_str());
@@ -168,7 +175,7 @@ void Runtime::flush() {
   std::stable_sort(handlers_.begin(), handlers_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   for (const auto& h : handlers_) h.second();
   sites_.commit(*this);
-  const std::string record = writer_.take_cycle(cycle_);
+  const std::string events = writer_.take_cycle();
   // Whether t has fired by this cycle: a cycle trigger once its cycle is reached, an event trigger if one of this
   // cycle's events matched it.
   const auto fires = [this](const Trigger& t) {
@@ -178,9 +185,21 @@ void Runtime::flush() {
   // A stop cycle without records closes the window before the next cycle that has some.
   if (window_ == Window::Open && stop_.mode == Trigger::Mode::Cycle && cycle_ > stop_.cycle) window_ = Window::Closed;
   if (window_ == Window::Open) {
-    std::fwrite(record.data(), 1, record.size(), out_);
+    if (!events.empty()) {
+      // A chunk starts at its first cycle; each later cycle follows a marker with its distance from the one before.
+      if (chunk_.empty()) {
+        chunk_cycle_ = cycle_;
+      } else {
+        TraceWriter::put_varint(chunk_, kCycleCode);
+        TraceWriter::put_varint(chunk_, static_cast<uint64_t>(cycle_ - chunk_last_cycle_));
+      }
+      chunk_ += events;
+      chunk_last_cycle_ = cycle_;
+      if (chunk_.size() >= kChunkBytes) write_chunk();
+    }
     if (stop_.mode != Trigger::Mode::None && fires(stop_)) {
       window_ = Window::Closed;
+      write_chunk();
       std::fflush(out_);
     }
   }
@@ -189,6 +208,17 @@ void Runtime::flush() {
   records_.clear();
   words_.clear();
   handlers_.clear();
+}
+
+// A chunk's header is its first cycle and its payload's length, 8 and 4 bytes.
+void Runtime::write_chunk() const {
+  if (!out_ || chunk_.empty()) return;
+  std::string header;
+  TraceWriter::put_fixed(header, static_cast<uint64_t>(chunk_cycle_), 8);
+  TraceWriter::put_fixed(header, chunk_.size(), 4);
+  std::fwrite(header.data(), 1, header.size(), out_);
+  std::fwrite(chunk_.data(), 1, chunk_.size(), out_);
+  chunk_.clear();
 }
 
 // Matches events against only the event triggers that can still fire.
@@ -257,6 +287,7 @@ Trigger Runtime::parse_trigger(const char* plusarg, const char* spec) const {
 }
 
 void Runtime::violation(unsigned site, const char* format, ...) const {
+  write_chunk();
   if (out_) std::fflush(out_);
   std::fprintf(stderr, "eventtrace: %s at site %u (cycle %lld): ", site_name(site), site, cycle_);
   va_list args;
@@ -268,6 +299,7 @@ void Runtime::violation(unsigned site, const char* format, ...) const {
 }
 
 void Runtime::fail(const char* format, ...) const {
+  write_chunk();
   if (out_) std::fflush(out_);
   std::fputs("eventtrace: ", stderr);
   va_list args;

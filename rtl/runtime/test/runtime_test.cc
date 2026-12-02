@@ -1,5 +1,5 @@
 // Feeds the runtime synthetic records, so its ordering does not depend on the order a simulator happens to use, and
-// checks the trace it writes byte by byte against protobuf's wire format, then the recording window's triggers.
+// checks the trace it writes byte by byte against docs/formats.md, then its chunks and the recording window's triggers.
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -31,7 +31,7 @@ class FakeSites final : public eventtrace::Sites {
   unsigned payload_words(unsigned site) const override { return kWords[site]; }
   const eventtrace::EventInfo& event(unsigned site) const override { return kEvents[site]; }
   unsigned object_type_count() const override { return 2; }
-  const char* manifest_sha256() const override { return "abc"; }
+  const char* manifest_sha256() const override { return kSha256; }
 
   void handle(eventtrace::Runtime& rt, unsigned site, const uint32_t* words) override {
     unsigned long long object_id = site == 2 ? rt.create(0) : site == 3 ? rt.create(1) : ~0ull;
@@ -57,9 +57,13 @@ class FakeSites final : public eventtrace::Sites {
   static constexpr unsigned kWords[] = {0, 1, 1, 2};
   static constexpr eventtrace::EnumVariant kLevels[] = {{"Low", 0}, {"High", 1}};
   static constexpr eventtrace::FieldInfo kSampleFields[] = {
-      {"x", false, nullptr, 0}, {"y", true, nullptr, 0}, {"z", false, kLevels, 2}};
-  static constexpr eventtrace::EventInfo kEvents[] = {
-      {"tick", nullptr, 0}, {"pulse", nullptr, 0}, {"spawn", nullptr, 0}, {"sample", kSampleFields, 3}};
+      {"x", false, nullptr, 0, false}, {"y", true, nullptr, 0, false}, {"z", false, kLevels, 2, true}};
+  static constexpr eventtrace::EventInfo kEvents[] = {{"tick", nullptr, 0, false},
+                                                       {"pulse", nullptr, 0, false},
+                                                       {"spawn", nullptr, 0, false},
+                                                       {"sample", kSampleFields, 3, true}};
+  // The bytes 00 to 1f, in hex.
+  static constexpr char kSha256[] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 };
 
 int failures = 0;
@@ -71,12 +75,22 @@ void expect(bool ok, const char* what) {
   }
 }
 
-// The cycles of a trace's records after its header. A cycle Record is tag 12 and the Cycle's length, then the Cycle's
-// stamp, tag 08, which proto3 leaves out for cycle 0.
-std::vector<long long> cycles_in(const std::string& path) {
+// The cycles that hold events in the trace at `path`, and the number of its chunks. Only site 3's events have a body:
+// a subject, a mask, and two values.
+struct Contents {
+  std::vector<long long> cycles;
+  std::size_t chunks = 0;
+};
+
+Contents contents_of(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
   const std::string data{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-  std::size_t pos = 0;
+  std::size_t pos = 40;  // after the header
+  const auto fixed = [&](unsigned bytes) {
+    uint64_t v = 0;
+    for (unsigned i = 0; i < bytes; ++i) v |= uint64_t(static_cast<unsigned char>(data[pos++])) << (8 * i);
+    return v;
+  };
   const auto varint = [&] {
     uint64_t v = 0;
     for (unsigned shift = 0;; shift += 7) {
@@ -85,19 +99,27 @@ std::vector<long long> cycles_in(const std::string& path) {
       if (b < 0x80) return v;
     }
   };
-  std::vector<long long> cycles;
-  while (pos < data.size()) {
-    const std::size_t size = varint();
-    const std::size_t end = pos + size;
-    if (data[pos] == 0x12) {
-      ++pos;
-      varint();
-      cycles.push_back(data[pos] == 0x08 ? (++pos, static_cast<long long>(varint())) : 0);
+  Contents c;
+  while (pos + 12 <= data.size()) {
+    long long cycle = static_cast<long long>(fixed(8));
+    const std::size_t length = fixed(4);
+    const std::size_t end = pos + length;
+    ++c.chunks;
+    c.cycles.push_back(cycle);
+    while (pos < end) {
+      const uint64_t code = varint();
+      if (code == 0) {
+        cycle += static_cast<long long>(varint());
+        c.cycles.push_back(cycle);
+      } else if (code == 7) {
+        for (int i = 0; i < 4; ++i) varint();
+      }
     }
-    pos = end;
   }
-  return cycles;
+  return c;
 }
+
+std::vector<long long> cycles_in(const std::string& path) { return contents_of(path).cycles; }
 
 // Records a sample with x = 10 * cycle in cycles 5, 6, 8, and 9 through a window, and returns the cycles written.
 std::vector<long long> window(const char* start, const char* stop) {
@@ -179,22 +201,41 @@ int main() {
   }
   expect(sites.commits == std::vector<long long>({5, 6}), "each cycle is committed once, after its records");
 
-  // Each record is framed by its length. Field tags: Record header 0a and cycle 12; Header version 08 and hash 12;
-  // Cycle stamp 08 and events 12; Event site 08, subject 10, values 1a, and absent 20. Proto3 leaves out zeros, so
-  // site 0's event is empty and object 0 is no subject. -2 is ZigZag 3; absent field 2 is the mask 4.
-  const std::vector<unsigned char> want_trace = {
-      0x09, 0x0a, 0x07, 0x08, 0x01, 0x12, 0x03, 'a', 'b', 'c',                    // header
-      0x14, 0x12, 0x12, 0x08, 0x05,                                               // cycle 5
-      0x12, 0x00,                                                                 //   site 0
-      0x12, 0x02, 0x08, 0x02,                                                     //   site 2
-      0x12, 0x08, 0x08, 0x03, 0x1a, 0x02, 0x1e, 0x03, 0x20, 0x04,                 //   site 3, object 0
-      0x14, 0x12, 0x12, 0x08, 0x06,                                               // cycle 6
-      0x12, 0x02, 0x08, 0x01,                                                     //   site 1
-      0x12, 0x0a, 0x08, 0x03, 0x10, 0x01, 0x1a, 0x02, 0x24, 0x03, 0x20, 0x04,     //   site 3, object 1
+  // The header: the magic, version 2, and the manifest's hash as bytes. Then one chunk: its first cycle and its
+  // payload's length, then each event's code, site + 4. Only site 3's event, sample, has a subject and fields: its
+  // optional field z is absent, mask 01, and -2 is ZigZag 03. Cycle 6 follows the marker 00 and its distance, 01.
+  std::vector<unsigned char> want_trace = {'U', 'C', 'B', 'O', 'E', 'T', 0x02, 0x00};
+  for (unsigned char b = 0; b < 32; ++b) want_trace.push_back(b);
+  const std::vector<unsigned char> chunk = {
+      0x05, 0, 0, 0, 0, 0, 0, 0, 0x0f, 0, 0, 0,  // chunk: cycle 5, 15 bytes
+      0x04,                                      //   site 0
+      0x06,                                      //   site 2
+      0x07, 0x00, 0x01, 0x1e, 0x03,              //   site 3, object 0, z absent, x 30, y -2
+      0x00, 0x01,                                //   cycle 6
+      0x05,                                      //   site 1
+      0x07, 0x01, 0x01, 0x24, 0x03,              //   site 3, object 1, z absent, x 36, y -2
   };
+  want_trace.insert(want_trace.end(), chunk.begin(), chunk.end());
   std::ifstream file("build/runtime_test.trace", std::ios::binary);
   const std::vector<unsigned char> trace{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-  expect(trace == want_trace, "the trace is a header, then one record per cycle, in protobuf's wire format");
+  expect(trace == want_trace, "the trace is the header, then a chunk of the cycles' events, as docs/formats.md says");
+
+  // A trace of more than a chunk's worth splits into chunks, each starting at a cycle, without losing one: 300000
+  // cycles of one sample, at most 7 bytes, and a 2-byte marker between cycles, make about 2.7 MB.
+  {
+    FakeSites big;
+    eventtrace::Runtime r(big);
+    r.open("build/runtime_test_chunks.trace");
+    for (long long cycle = 1; cycle <= 300000; ++cycle) {
+      const uint32_t payload[2] = {static_cast<uint32_t>(cycle % 100), 0};
+      r.accept(cycle, 3, payload, 2);
+    }
+    r.finish();
+    const Contents c = contents_of("build/runtime_test_chunks.trace");
+    bool every = c.cycles.size() == 300000;
+    for (std::size_t i = 0; every && i < c.cycles.size(); ++i) every = c.cycles[i] == static_cast<long long>(i) + 1;
+    expect(c.chunks >= 2 && every, "a trace over 1 MiB splits into chunks at cycle boundaries, keeping every cycle");
+  }
 
   // Handlers, the C++ library's records, are ignored until a file is open. Each runs once its cycle is complete,
   // after the cycle's payload records and before its commit, in ascending order, with equal orders as they arrived.
@@ -250,7 +291,8 @@ int main() {
   if (failures) return 1;
   std::printf("PASS: records are ignored until a file is open, records are handled in (cycle, site) order with "
               "event IDs 0 to 4, each object type numbers its objects from 0, payloads are copied, each cycle commits "
-              "once, open() and finish() are idempotent, the trace is byte-exact protobuf, queued handlers run once their "
+              "once, open() and finish() are idempotent, the trace is byte-exact, large traces split into chunks at cycle "
+              "boundaries, queued handlers run once their "
               "cycle is complete, by order, between its payload records and its commit, recording windows open and close on "
               "cycles and on events' fields, and bad triggers stop the run\n");
   return 0;

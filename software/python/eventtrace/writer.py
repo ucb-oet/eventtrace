@@ -1,4 +1,4 @@
-"""A streaming, cycle-buffered encoder for proto/eventtrace.proto, version 1."""
+"""A streaming, cycle-buffered encoder for docs/formats.md's trace format, version 2."""
 
 from __future__ import annotations
 
@@ -10,30 +10,20 @@ from pathlib import Path
 from .schema import U64, Lifecycle, TracedObject, field
 
 
+MAGIC = b"UCBOET"
+VERSION = 2
+CYCLE_CODE = 0  # a record's code for a cycle marker
+FIRST_SITE_CODE = 4  # the code of site 0's events; codes 1 to 3 are reserved
+
+
 def varint(value):
-    """Encodes a non-negative integer as a protobuf varint."""
+    """Encodes a non-negative integer as a varint: seven bits per byte, lowest first."""
     out = bytearray()
     while value >= 128:
         out.append((value & 127) | 128)
         value >>= 7
     out.append(value)
     return bytes(out)
-
-
-def integer(tag, value):
-    """A varint field numbered `tag`, or nothing for 0, which proto3 leaves out."""
-    return varint(tag << 3) + varint(value) if value else b""
-
-
-def message(tag, data):
-    """A length-delimited field numbered `tag`, holding `data`."""
-    return varint(tag << 3 | 2) + varint(len(data)) + data
-
-
-def record(tag, data):
-    """A Record holding `data` as its field `tag`, preceded by its length."""
-    payload = message(tag, data)
-    return varint(len(payload)) + payload
 
 
 class Writer:
@@ -43,13 +33,25 @@ class Writer:
     subjectless events. No live-object or field-state store is maintained.
     """
 
-    def __init__(self, path, *, sources, manifest_path=None, instruction_text=None):
+    def __init__(
+        self,
+        path,
+        *,
+        sources,
+        manifest_path=None,
+        instruction_text=None,
+        chunk_bytes=1 << 20,
+        ordered=True,
+    ):
         """Writes the manifest of `sources`, (class, scope) pairs, and opens the trace.
 
         The manifest goes to `manifest_path`, by default the trace's path without any
         .gz, plus .json; `instruction_text` goes into it as given. The trace, gzipped
-        if `path` ends in .gz, starts with its header. Raises for a declaration it
-        cannot record, such as a conflicting or duplicate one.
+        if `path` ends in .gz, starts with its header. Its chunks are written once
+        they reach `chunk_bytes`, at the end of a cycle. An `ordered` model records
+        events in cycle order, so each event advances the writer to its cycle; one
+        that is not records events ahead and calls advance(). Raises for a
+        declaration it cannot record, such as a conflicting or duplicate one.
         """
         self.path = Path(path)
         plain = str(self.path).removesuffix(".gz")
@@ -86,9 +88,9 @@ class Writer:
                 if descriptor.lifecycle and not is_object:
                     raise TypeError("lifecycle events require an object source")
                 fields = descriptor.fields(cls)
-                for i, f in enumerate(fields):
-                    if f.optional and i >= 64:
-                        raise ValueError("only the first 64 fields may be optional")
+                if sum(f.optional for f in fields) > 64:
+                    raise ValueError("an event may have at most 64 optional fields")
+                for f in fields:
                     if f.reference and f.reference not in [c for c, _ in sources]:
                         raise ValueError(
                             f"unregistered referenced type {f.reference.__name__}"
@@ -168,33 +170,43 @@ class Writer:
             self.manifest["instruction_text"] = instruction_text
         data = (json.dumps(self.manifest, indent=2, ensure_ascii=False) + "\n").encode()
         self.manifest_path.write_bytes(data)
-        digest = hashlib.sha256(data).hexdigest().encode()
+        digest = hashlib.sha256(data).digest()
         self._out = (
             gzip.open(self.path, "wb")  # noqa: SIM115 -- Writer owns and closes the stream.
             if str(self.path).endswith(".gz")
             else self.path.open("wb")
         )
         try:
-            self._out.write(record(1, integer(1, 1) + message(2, digest)))
+            self._out.write(MAGIC + VERSION.to_bytes(2, "little") + digest)
         except BaseException:
             self._out.close()
             raise
-        self._cycle = None
-        self._events = []
+        self._pending = {}  # by cycle, the events of cycles not yet advanced past
+        self._waterline = 0  # no event may be recorded before this cycle
+        self._ordered = ordered
+        self._chunk = bytearray()  # complete cycles, after the first with cycle markers
+        self._chunk_cycle = self._chunk_last = None
+        self._chunk_bytes = chunk_bytes
         self._closed = False
         self._cycle_field = field("cycle", U64)
 
     def _emit(self, source, descriptor, cycle, values):
-        """Encodes one event of `source` and buffers it with the events of its cycle.
+        """Encodes one event of `source` and holds it with the events of its cycle.
 
-        Cycles must not decrease; a later cycle writes out the buffered one first. The
-        event is checked whole before anything is written.
+        The cycle may be any at or after the last that the writer advanced to; the
+        writer holds it until it advances past it. An ordered writer advances to each
+        event's cycle. The event is checked whole before it is held.
         """
         if self._closed:
             raise ValueError("trace writer is closed")
         cycle = self._cycle_field.encode(cycle)
-        if self._cycle is not None and cycle < self._cycle:
-            raise ValueError(f"cycle {cycle} arrived after cycle {self._cycle}")
+        if cycle < self._waterline:
+            if self._ordered:
+                raise ValueError(f"cycle {cycle} arrived after cycle {self._waterline}")
+            raise ValueError(
+                f"cycle {cycle} is before cycle {self._waterline}, "
+                "which advance() was given"
+            )
         key = type(source), getattr(source, "_eventtrace_scope", ""), descriptor
         if key not in self._sites:
             raise ValueError(
@@ -205,43 +217,85 @@ class Writer:
             for f in source.__eventtrace_fields__:
                 if f.schema.get("property") == "const":
                     values[f.name] = getattr(source, f.name)
-        encoded, absent = bytearray(), 0
-        for i, f in enumerate(fields):
+        # The code, the subject if the event has one, the mask of absent optional
+        # fields if it has any, where bit j stands for its j-th optional field, and
+        # the present values.
+        data = bytearray(varint(site + FIRST_SITE_CODE))
+        if isinstance(source, TracedObject):
+            data += varint(source.trace_identity())
+        encoded, absent, optional = bytearray(), 0, 0
+        for f in fields:
             v = f.encode(values.get(f.name))
-            if v is None:
-                absent |= 1 << i
-            else:
+            if f.optional:
+                if v is None:
+                    absent |= 1 << optional
+                optional += 1
+            if v is not None:
                 encoded.extend(varint(v))
-        subject = source.trace_identity() if isinstance(source, TracedObject) else 0
-        data = integer(1, site) + integer(2, subject)
-        if encoded:
-            data += message(3, encoded)
-        data += integer(4, absent)
-        # Validate the whole event before advancing/flushing the stream.
-        if cycle != self._cycle:
-            self._flush_cycle()
-            self._cycle = cycle
-        self._events.append((site, message(2, data)))
+        if optional:
+            data += varint(absent)
+        data += encoded
+        if self._ordered:
+            self.advance(cycle)
+        self._pending.setdefault(cycle, []).append((site, bytes(data)))
 
-    def _flush_cycle(self):
-        """Writes the buffered events as one Cycle record, in site order."""
-        if self._events:
-            data = integer(1, self._cycle) + b"".join(
-                data for _, data in sorted(self._events, key=lambda e: e[0])
+    def advance(self, cycle):
+        """Declares that no event will be recorded before `cycle`.
+
+        The writer then writes the cycles before it, which it held until now. Raises
+        for a cycle before the last one given.
+        """
+        if self._closed:
+            raise ValueError("trace writer is closed")
+        cycle = self._cycle_field.encode(cycle)
+        if cycle < self._waterline:
+            raise ValueError(
+                f"advance() was given cycle {cycle} after cycle {self._waterline}"
             )
-            self._out.write(record(2, data))
-            self._events.clear()
+        for c in sorted(c for c in self._pending if c < cycle):
+            self._add_cycle(c, self._pending.pop(c))
+        self._waterline = cycle
+
+    def _add_cycle(self, cycle, events):
+        """Adds the events of `cycle`, a later cycle than the chunk's, in site order.
+
+        The chunk starts at its first cycle, and each later cycle follows a marker
+        with its distance from the one before. A chunk that reaches its size is
+        written.
+        """
+        if self._chunk_cycle is None:
+            self._chunk_cycle = cycle
+        else:
+            self._chunk += varint(CYCLE_CODE) + varint(cycle - self._chunk_last)
+        self._chunk_last = cycle
+        events.sort(key=lambda e: e[0])
+        self._chunk += b"".join(data for _, data in events)
+        if len(self._chunk) >= self._chunk_bytes:
+            self._write_chunk()
+
+    def _write_chunk(self):
+        """Writes the chunk, if it has events: its first cycle, length, and payload."""
+        if self._chunk_cycle is None:
+            return
+        header = self._chunk_cycle.to_bytes(8, "little")
+        header += len(self._chunk).to_bytes(4, "little")
+        self._out.write(header + self._chunk)
+        self._chunk.clear()
+        self._chunk_cycle = self._chunk_last = None
 
     def flush(self):
-        """Flush bytes already emitted; keep the current cycle open for more events."""
+        """Writes the cycles that advance() has passed; the writer keeps the others."""
         if not self._closed:
+            self._write_chunk()
             self._out.flush()
 
     def close(self):
-        """Writes the last cycle and closes the trace; a second call does nothing."""
+        """Writes every cycle held and closes the trace; a second call does nothing."""
         if not self._closed:
             try:
-                self._flush_cycle()
+                for c in sorted(self._pending):
+                    self._add_cycle(c, self._pending.pop(c))
+                self._write_chunk()
             finally:
                 self._closed = True
                 self._out.close()
