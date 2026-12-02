@@ -372,8 +372,8 @@ A traced build adds to its Verilator command, where `$EVENTTRACE` is this reposi
 A run then records with `+eventtrace=<path>`, and the manifest is beside the trace:
 
 ```
-./obj_dir/V<top> +eventtrace=run.trace
-eventtrace dump run.trace.json run.trace
+./obj_dir/V<top> +eventtrace=dhrystone.eventtrace
+eventtrace dump dhrystone.eventtrace.json dhrystone.eventtrace
 ```
 
 A build that does not trace leaves out `OET_ENABLE` and the C++ files. `rtl/examples/sv.mk` builds the examples both

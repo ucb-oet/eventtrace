@@ -1,5 +1,5 @@
 # Objects check: every record, in order, matches the expected sequence exactly.
-# Run as: awk -f check.awk eventtrace_manifest.json run.log
+# Run as: awk -f check.awk <DUT>.eventtrace.json run.log
 #
 # Records come from edges 3 to 51, where the counter is the edge minus 3, from 0 to 48. Within a cycle the runtime
 # handles sites in order: site 0 creates a packet when count mod 4 is 0, site 1 another when count mod 8 is 0, and

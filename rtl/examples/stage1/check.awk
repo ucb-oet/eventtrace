@@ -1,5 +1,5 @@
 # Stage 1 check: every site fires exactly in the cycles its branch selects, and nowhere else.
-# Run as: awk -f check.awk eventtrace_manifest.json run.log
+# Run as: awk -f check.awk <DUT>.eventtrace.json run.log
 #
 # Cycle stamps count clock edges from the start of simulation. TestTop holds reset for edges 0 to 2 and again for
 # edges 27 and 28, so records come only from edges 3 to 26 and 29 to 52, and the counter restarts at 0 after each

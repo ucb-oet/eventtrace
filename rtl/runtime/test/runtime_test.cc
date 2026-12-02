@@ -124,7 +124,7 @@ std::vector<long long> cycles_in(const std::string& path) { return contents_of(p
 // Records a sample with x = 10 * cycle in cycles 5, 6, 8, and 9 through a window, and returns the cycles written.
 std::vector<long long> window(const char* start, const char* stop) {
   static int run = 0;
-  const std::string path = "build/runtime_test_window" + std::to_string(run++) + ".trace";
+  const std::string path = "build/runtime_test_window" + std::to_string(run++) + ".eventtrace";
   FakeSites sites;
   eventtrace::Runtime runtime(sites);
   runtime.open(path.c_str(), start, stop);
@@ -145,7 +145,7 @@ void expect_rejected(const char* start, const char* error) {
     dup2(err[1], 2);
     FakeSites sites;
     eventtrace::Runtime runtime(sites);
-    runtime.open("build/runtime_test_rejected.trace", start, "");
+    runtime.open("build/runtime_test_rejected.eventtrace", start, "");
     std::_Exit(0);
   }
   close(err[1]);
@@ -173,8 +173,8 @@ int main() {
   runtime.accept(3, 0, nullptr, 0);
   runtime.accept(4, 0, nullptr, 0);
   expect(sites.handled.empty() && sites.commits.empty(), "records are ignored until a file is open");
-  runtime.open("build/runtime_test.trace");
-  runtime.open("/nonexistent/eventtrace.trace");
+  runtime.open("build/runtime_test.eventtrace");
+  runtime.open("/nonexistent/eventtrace.eventtrace");
 
   // Cycle 5 arrives as sites 3, 0, 2; cycle 6 as 1, 3. The payload buffer is reused, as a simulator's would be.
   uint32_t buffer[2];
@@ -216,7 +216,7 @@ int main() {
       0x07, 0x01, 0x01, 0x24, 0x03,              //   site 3, object 1, z absent, x 36, y -2
   };
   want_trace.insert(want_trace.end(), chunk.begin(), chunk.end());
-  std::ifstream file("build/runtime_test.trace", std::ios::binary);
+  std::ifstream file("build/runtime_test.eventtrace", std::ios::binary);
   const std::vector<unsigned char> trace{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
   expect(trace == want_trace, "the trace is the header, then a chunk of the cycles' events, as docs/formats.md says");
 
@@ -225,13 +225,13 @@ int main() {
   {
     FakeSites big;
     eventtrace::Runtime r(big);
-    r.open("build/runtime_test_chunks.trace");
+    r.open("build/runtime_test_chunks.eventtrace");
     for (long long cycle = 1; cycle <= 300000; ++cycle) {
       const uint32_t payload[2] = {static_cast<uint32_t>(cycle % 100), 0};
       r.accept(cycle, 3, payload, 2);
     }
     r.finish();
-    const Contents c = contents_of("build/runtime_test_chunks.trace");
+    const Contents c = contents_of("build/runtime_test_chunks.eventtrace");
     bool every = c.cycles.size() == 300000;
     for (std::size_t i = 0; every && i < c.cycles.size(); ++i) every = c.cycles[i] == static_cast<long long>(i) + 1;
     expect(c.chunks >= 2 && every, "a trace over 1 MiB splits into chunks at cycle boundaries, keeping every cycle");
@@ -252,7 +252,7 @@ int main() {
     };
     q.queue(1, 0, handler("ignored"));
     expect(!q.is_open() && ran.empty(), "handlers are ignored until a file is open");
-    q.open("build/runtime_test_queued.trace");
+    q.open("build/runtime_test_queued.eventtrace");
     expect(q.is_open(), "a file is open after open()");
     q.queue(5, 2, handler("5:2"));
     q.queue(5, 0, handler("5:0 first"));
@@ -266,7 +266,7 @@ int main() {
                                             "5:2 after 1 handled, 0 committed", "7:1 after 1 handled, 1 committed"}),
            "handlers run after their cycle's payload records and before its commit, by order, then as they arrived");
     expect(qsites.commits == std::vector<long long>({5, 7}), "each cycle with handlers commits once");
-    expect(cycles_in("build/runtime_test_queued.trace") == std::vector<long long>({5, 7}),
+    expect(cycles_in("build/runtime_test_queued.eventtrace") == std::vector<long long>({5, 7}),
            "a handler's events are written in its cycle's record");
   }
 

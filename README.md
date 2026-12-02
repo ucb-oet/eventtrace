@@ -75,7 +75,8 @@ project. To trace a design, add `chipyard.config.WithEventTrace` to its config. 
 with `+eventtrace=<path>` writes the trace to that path:
 
 ```sh
-make -C sims/verilator CONFIG=TracedRocketConfig run-binary BINARY=<elf> EXTRA_SIM_FLAGS=+eventtrace=$PWD/run.eventtrace
+make -C sims/verilator CONFIG=TracedRocketConfig run-binary BINARY=<elf> \
+  EXTRA_SIM_FLAGS=+eventtrace=$PWD/<program>.eventtrace
 ```
 
 The traced configs so far are `TracedRocketConfig` and `TracedMINV128D64RocketConfig` (Rocket with Saturn) in

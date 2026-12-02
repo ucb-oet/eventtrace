@@ -47,7 +47,7 @@ $(BUILD_DIR)/%/violations: %/violations.cc $(BUILD_DIR)/%/misuse/eventtrace_site
 # Each runs its scenarios and reads their traces back with the reader.
 check-violations: $(foreach d,$(VIOLATIONS),$(BUILD_DIR)/$(d)/violations) $(EVENTTRACE)
 	$(foreach d,$(VIOLATIONS),$(BUILD_DIR)/$(d)/violations "$(EVENTTRACE) dump" \
-		$(BUILD_DIR)/$(d)/misuse/eventtrace_manifest.json $(BUILD_DIR)/$(d) &&) true
+		$(BUILD_DIR)/$(d)/misuse/Misuse.eventtrace.json $(BUILD_DIR)/$(d) &&) true
 
 $(EVENTTRACE): $(READER_SOURCES)
 	cargo build --release --quiet --manifest-path $(READER_DIR)/Cargo.toml

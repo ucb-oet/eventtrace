@@ -10,13 +10,14 @@ include ../common.mk
 # they are left out of the comparison.
 WINDOW_START := event:instruction.writeback,result=7,stage=Writeback
 WINDOW_STOP  := event:instruction.squash
-$(BUILD_DIR)/window.trace: $(SIM)
+$(BUILD_DIR)/window.eventtrace: $(SIM)
 	$(SIM) +eventtrace=$@ +eventtrace_start=$(WINDOW_START) +eventtrace_stop=$(WINDOW_STOP)
 
 .PHONY: check-window
 check: check-window
-check-window: $(BUILD_DIR)/run.log $(BUILD_DIR)/window.trace $(EVENTTRACE)
-	$(DUMP) $(RTL_DIR)/eventtrace_manifest.json $(BUILD_DIR)/window.trace | sed 's/ event_id=[0-9]*//' > $(BUILD_DIR)/window.log
+check-window: $(BUILD_DIR)/run.log $(BUILD_DIR)/window.eventtrace $(EVENTTRACE)
+	$(DUMP) $(RTL_DIR)/$(DUT).eventtrace.json $(BUILD_DIR)/window.eventtrace | sed 's/ event_id=[0-9]*//' \
+		> $(BUILD_DIR)/window.log
 	awk 'NR == FNR { c = substr($$2, 7) + 0; if (!s && / instruction.writeback .*result=7 /) s = c; \
 	                 if (s && !t && / instruction.squash /) t = c; next } \
 	     { c = substr($$2, 7) + 0 } s && t && c >= s && c <= t' $(BUILD_DIR)/run.log $(BUILD_DIR)/run.log \

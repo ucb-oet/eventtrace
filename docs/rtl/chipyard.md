@@ -62,9 +62,9 @@ The path may also be a named pipe that the reader reads from as the simulation r
 the whole trace:
 
 ```sh
-mkfifo run.eventtrace
-tools/eventtrace/reader/target/release/eventtrace waterfall <view> <manifest> run.eventtrace run.waterfall &
-make -C sims/verilator ... EXTRA_SIM_FLAGS=+eventtrace=$PWD/run.eventtrace
+mkfifo dhrystone.eventtrace
+tools/eventtrace/reader/target/release/eventtrace waterfall <view> <manifest> dhrystone.eventtrace dhrystone.waterfall &
+make -C sims/verilator ... EXTRA_SIM_FLAGS=+eventtrace=$PWD/dhrystone.eventtrace
 ```
 
 ### Recording a window

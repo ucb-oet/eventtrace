@@ -19,27 +19,27 @@ VERILATE := verilator --main --timing --cc --exe --build --build-jobs 0 --verila
 
 .PHONY: check-sv check-sv-off
 check-sv: $(SV_DIR)/run.log
-	awk -f check.awk $(SV_DIR)/run.trace.json $<
+	awk -f check.awk $(SV_DIR)/run.eventtrace.json $<
 
 $(SV_SIM): TestTop.sv $(SV_SOURCES) $(SV_CC) $(OET_CC) $(OET_HEADERS)
 	mkdir -p $(SV_DIR)
 	$(VERILATE) +define+OET_ENABLE -Mdir $(SV_DIR)/obj_dir -CFLAGS "$(OET_CFLAGS)" \
 		TestTop.sv $(SV_SOURCES) $(abspath $(SV_CC)) $(OET_CC)
 
-# The library writes the manifest beside the trace, as run.trace.json.
-$(SV_DIR)/run.trace: $(SV_SIM)
+# The library writes the manifest beside the trace, as run.eventtrace.json.
+$(SV_DIR)/run.eventtrace: $(SV_SIM)
 	$(SV_SIM) +eventtrace=$@
 
-$(SV_DIR)/run.log: $(SV_DIR)/run.trace $(EVENTTRACE)
-	$(DUMP) $(SV_DIR)/run.trace.json $< > $@
+$(SV_DIR)/run.log: $(SV_DIR)/run.eventtrace $(EVENTTRACE)
+	$(DUMP) $(SV_DIR)/run.eventtrace.json $< > $@
 
 # Without OET_ENABLE, the build takes no C++ of the trace, and the verilated model mentions none of its names.
 check-sv-off: TestTop.sv $(SV_SOURCES) $(OET_DIR)/oet.svh
 	rm -rf $(SV_OFF_DIR)
 	mkdir -p $(SV_OFF_DIR)
 	$(VERILATE) -Mdir $(SV_OFF_DIR)/obj_dir TestTop.sv $(SV_SOURCES) > $(SV_OFF_DIR).log 2>&1
-	$(SV_OFF_SIM) +eventtrace=$(SV_OFF_DIR)/run.trace > /dev/null
+	$(SV_OFF_SIM) +eventtrace=$(SV_OFF_DIR)/run.eventtrace > /dev/null
 	@if grep -rl 'oet_\|eventtrace' $(SV_OFF_DIR)/obj_dir --include='*.h' --include='*.cpp' | grep . ; then \
 		echo "FAIL: the build without OET_ENABLE compiled trace code"; exit 1; fi
-	@if [ -e $(SV_OFF_DIR)/run.trace ]; then echo "FAIL: the build without OET_ENABLE wrote a trace"; exit 1; fi
+	@if [ -e $(SV_OFF_DIR)/run.eventtrace ]; then echo "FAIL: the build without OET_ENABLE wrote a trace"; exit 1; fi
 	@echo "PASS: without OET_ENABLE, the model has no DPI import or code of the trace, and runs without writing one"

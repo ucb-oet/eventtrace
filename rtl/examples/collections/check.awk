@@ -1,5 +1,5 @@
 # Collections check: every record, in order, matches a model of the pipeline exactly.
-# Run as: awk -f check.awk eventtrace_manifest.json run.log
+# Run as: awk -f check.awk <DUT>.eventtrace.json run.log
 #
 # Records come from edges 3 to 62, where the counter k is the edge minus 3, from 0 to 59. The model keeps the
 # pipeline registers and which instruction each stage holds. Instructions join the collection when created, so join

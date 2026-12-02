@@ -155,7 +155,7 @@ void expect_violation(const char* label, const char* error, F body) {
   const pid_t child = fork();
   if (child == 0) {
     dup2(err[1], 2);
-    oet_open((std::string("build/oet_violation_") + label + ".trace").c_str(), "", "");
+    oet_open((std::string("build/oet_violation_") + label + ".eventtrace").c_str(), "", "");
     body();
     oet_finish();
     std::_Exit(0);
@@ -280,7 +280,7 @@ int main(int argc, char** argv) {
   // oldest in Decode, and decodes C, blocked by A. Cycle 2 writes A back and ticks. Cycle 3 retires A, squashes the
   // younger B and C, and traps B, the oldest in Decode. Cycle 4 decodes D, 5 issues it, and 6 issues a request from
   // it and ticks.
-  oet_open("build/oet_test.trace", "", "");
+  oet_open("build/oet_test.eventtrace", "", "");
   dpi_decode(0, 0, 0x100, false);
   dpi_decode(0, 1, 0x104, false);
   dpi_issue(1);
@@ -294,7 +294,7 @@ int main(int argc, char** argv) {
   dpi_tick(6, 9, 3, 6);
   oet_finish();
 
-  const std::string command = std::string(argv[1]) + " dump build/oet_test.trace.json build/oet_test.trace";
+  const std::string command = std::string(argv[1]) + " dump build/oet_test.eventtrace.json build/oet_test.eventtrace";
   std::FILE* pipe = popen(command.c_str(), "r");
   std::string dump;
   char buffer[4096];
@@ -320,7 +320,7 @@ int main(int argc, char** argv) {
   expect(dump == want, "the trace reads back as the pipeline's 14 records:\n" + dump);
 
   // The manifest, in ManifestGen's layout; some of its lines.
-  const std::string manifest = slurp("build/oet_test.trace.json");
+  const std::string manifest = slurp("build/oet_test.eventtrace.json");
   for (const char* line : {
            "        {\"name\": \"by\", \"type\": \"Id\", \"object\": \"instruction\", \"optional\": true, \"role\": \"blocked_by\"},\n",
            "        {\"name\": \"by\", \"type\": \"Id\", \"object\": \"instruction\", \"optional\": true, \"role\": \"aborted_by\"}\n",

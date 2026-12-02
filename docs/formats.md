@@ -1,5 +1,5 @@
-<!-- The contract for the trace and the manifest, for writing your own tools: the manifest's fields, the trace's
-     records, what a trace means, and the optional metadata of software producers' manifests. -->
+<!-- The contract for the trace and the manifest, for writing your own tools: file names, the manifest's fields, the
+     trace's records, what a trace means, and the optional metadata of software producers' manifests. -->
 
 # Trace and manifest formats
 
@@ -9,6 +9,19 @@ event's fields, the object types, and the enums.
 
 To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace` crate in
 `reader/`: `Manifest::load` reads a manifest, and `Events::open` reads a trace with it, one decoded event at a time.
+
+## File names
+
+Every producer and tool names its files the same way:
+
+- A trace is `<name>.eventtrace`, with `.gz` or `.zst` added when it is compressed.
+- A manifest is `<name>.eventtrace.json`. Chisel OET writes one per design at elaboration, such as Chipyard's
+  `<long name>.eventtrace.json`. SystemVerilog OET and the software producers write one per trace, beside it, so
+  `dhrystone.eventtrace` gets `dhrystone.eventtrace.json`.
+- A file converted from a trace keeps the trace's name: `<name>.waterfall` and `<name>.perfetto-trace`.
+- `<name>` says what ran, usually the program, such as `dhrystone.eventtrace`, rather than a fixed name such as
+  `run`, since viewers title a recording by its file name. Only builds that run one fixed check, such as the
+  examples', use `run`.
 
 ## The manifest
 

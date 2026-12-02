@@ -111,7 +111,7 @@ oet::Map<Cell> m{"m", 0};
 
 int main() {
   std::fprintf(stderr, "expect: %s\n", WANT);
-  oet_open("build/oet_rejects.trace", "", "");
+  oet_open("build/oet_rejects.eventtrace", "", "");
   std::fprintf(stderr, "the declarations were accepted\n");
   return 0;
 }

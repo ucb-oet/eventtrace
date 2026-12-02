@@ -38,15 +38,15 @@ DUMP := $(EVENTTRACE) dump
 .PHONY: check run clean
 # Each check reads the manifest first, then the trace as text.
 check: $(BUILD_DIR)/run.log
-	awk -f check.awk $(RTL_DIR)/eventtrace_manifest.json $<
+	awk -f check.awk $(RTL_DIR)/$(DUT).eventtrace.json $<
 
 run: $(BUILD_DIR)/run.log
 
-$(BUILD_DIR)/run.trace: $(SIM)
+$(BUILD_DIR)/run.eventtrace: $(SIM)
 	$(SIM) +eventtrace=$@
 
-$(BUILD_DIR)/run.log: $(BUILD_DIR)/run.trace $(EVENTTRACE)
-	$(DUMP) $(RTL_DIR)/eventtrace_manifest.json $< > $@
+$(BUILD_DIR)/run.log: $(BUILD_DIR)/run.eventtrace $(EVENTTRACE)
+	$(DUMP) $(RTL_DIR)/$(DUT).eventtrace.json $< > $@
 
 $(EVENTTRACE): $(READER_SOURCES)
 	cargo build --release --quiet --manifest-path $(READER_DIR)/Cargo.toml
