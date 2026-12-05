@@ -181,7 +181,7 @@ fn convert<W: Write>(
         if view.focus {
             file.focus = index as u32;
         }
-        let dasm = view.disassemble.as_ref().map(|d| Disassembler::new(&d.isa)).transpose()?;
+        let dasm = view.disassemble.as_ref().map(Disassembler::new).transpose()?;
         let consts = manifest.object(object).map(|o| {
             let consts = o.fields.iter().filter(|f| f.property == Some(Property::Const));
             consts.map(|f| f.name.as_str()).collect()
@@ -305,7 +305,7 @@ fn convert<W: Write>(
             let bits = fields.get(dis.bits.as_str()).and_then(|(_, v)| v.unsigned());
             let pc = fields.get(dis.pc.as_str()).and_then(|(_, v)| v.unsigned());
             row.label.push(match (bits, pc) {
-                (Some(bits), Some(pc)) => texts.get(dasm.text(bits, pc)),
+                (Some(bits), Some(pc)) => texts.get(dasm.text(bits, pc)?),
                 _ => 0,
             });
         }

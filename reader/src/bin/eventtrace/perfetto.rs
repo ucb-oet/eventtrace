@@ -225,7 +225,7 @@ fn begin<'a, W: Write>(
             let bits = create.get(manifest, &dis.bits).and_then(Value::unsigned);
             let pc = create.get(manifest, &dis.pc).and_then(Value::unsigned);
             if let (Some(bits), Some(pc)) = (bits, pc) {
-                created.push(("asm".to_string(), dasm.text(bits, pc).to_string()));
+                created.push(("asm".to_string(), dasm.text(bits, pc)?.to_string()));
             }
         }
     }
@@ -296,7 +296,7 @@ fn convert<W: Write>(
                 .unwrap_or_default(),
             _ => HashMap::new(),
         };
-        let dasm = view.disassemble.as_ref().map(|d| Disassembler::new(&d.isa)).transpose()?;
+        let dasm = view.disassemble.as_ref().map(Disassembler::new).transpose()?;
         let created_in = view
             .created_in
             .keys()

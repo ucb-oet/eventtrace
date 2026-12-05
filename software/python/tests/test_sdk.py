@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from enum import IntEnum
@@ -390,6 +391,73 @@ class SDKTests(unittest.TestCase):
                         )
                         self.assertNotIn('name: "S1"', text)
 
+
+    def test_disassembler_command(self):
+        if not self.binary:
+            self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
+        writer = self.writer()
+        a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
+        a.fetch(1)
+        b.fetch(2)
+        a.complete(3)
+        b.complete(4)
+        writer.close()
+        # Answers every instruction but the one at 0x104, which it leaves undecoded.
+        stub = self.root / "dasm.py"
+        stub.write_text(
+            "import sys\n"
+            "for line in sys.stdin:\n"
+            "    pc, bits = line.split()\n"
+            "    print('' if pc == '104' else f'insn {bits} at {pc}', flush=True)\n"
+        )
+
+        def convert(command, disassemble):
+            view = self.root / "view.json"
+            view.write_text(
+                json.dumps(
+                    {
+                        "object": "instruction",
+                        "tracks": "location",
+                        "label": "pc",
+                        "created_in": {"fetch": "Fetch"},
+                        "disassemble": {"bits": "bits", "pc": "pc", **disassemble},
+                    }
+                )
+            )
+            out = self.root / command
+            args = [str(view), str(writer.manifest_path), str(writer.path), str(out)]
+            result = subprocess.run(
+                [self.binary, command, *args], capture_output=True, text=True
+            )
+            return result, out
+
+        for command, message in (
+            ("perfetto", "perfetto.protos.Trace"),
+            ("waterfall", "illilouette.Waterfall"),
+        ):
+            result, out = convert(command, {"command": [sys.executable, str(stub)]})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if shutil.which("protoc"):
+                protos = Path(__file__).resolve().parents[3] / "proto"
+                text = subprocess.check_output(
+                    [
+                        "protoc",
+                        f"--decode={message}",
+                        f"--proto_path={protos}",
+                        f"{command}.proto",
+                    ],
+                    input=out.read_bytes(),
+                ).decode()
+                self.assertIn("insn 13 at 100", text)
+                self.assertIn("unknown 0x13", text)
+
+        for disassemble, error in (
+            ({"command": [str(self.root / "missing")]}, "cannot run the disassembler"),
+            ({"command": [sys.executable], "isa": "rv32i"}, "exactly one of them"),
+        ):
+            result, _ = convert("waterfall", disassemble)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
 
 if __name__ == "__main__":
     unittest.main()
