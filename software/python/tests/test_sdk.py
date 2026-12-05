@@ -101,13 +101,7 @@ class SDKTests(unittest.TestCase):
         )
 
     def fixture(self, name="run.eventtrace", **kwargs):
-        writer = self.writer(
-            name,
-            **kwargs,
-            instruction_text={
-                "instruction": {"field": "bits", "values": {"19": "addi x0, x0, 0"}}
-            },
-        )
+        writer = self.writer(name, **kwargs)
         a, b = Instruction(42, 0x100, writer), Instruction(900, 0x104, writer)
         a.fetch(1)
         b.fetch(1)  # same site and cycle, distinct caller-owned IDs
@@ -349,6 +343,7 @@ class SDKTests(unittest.TestCase):
                         "tracks": "location",
                         "label": "pc",
                         "created_in": {"fetch": "Fetch"},
+                        "disassemble": {"bits": "bits", "pc": "pc", "isa": "rv32i"},
                     }
                 )
             )
@@ -380,7 +375,7 @@ class SDKTests(unittest.TestCase):
                         ],
                         input=out.read_bytes(),
                     ).decode()
-                    self.assertIn("addi x0, x0, 0", text)
+                    self.assertIn("addi zero,zero,0", text)
                     if command == "perfetto":
                         self.assertIn("counter_value: 123", text)
                         self.assertIn("terminating_flow_ids", text)

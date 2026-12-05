@@ -14,7 +14,7 @@ Install a release from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
+  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
 ```
 
 [Installing](https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md#installing) also gives the uv

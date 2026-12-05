@@ -39,15 +39,14 @@ class Writer:
         *,
         sources,
         manifest_path=None,
-        instruction_text=None,
         chunk_bytes=1 << 20,
         ordered=True,
     ):
         """Writes the manifest of `sources`, (class, scope) pairs, and opens the trace.
 
         The manifest goes to `manifest_path`, by default the trace's path without any
-        .gz, plus .json; `instruction_text` goes into it as given. The trace, gzipped
-        if `path` ends in .gz, starts with its header. Its chunks are written once
+        .gz, plus .json. The trace, gzipped if `path` ends in .gz, starts with its
+        header. Its chunks are written once
         they reach `chunk_bytes`, at the end of a cycle. An `ordered` model records
         events in cycle order, so each event advances the writer to its cycle; one
         that is not records events ahead and calls advance(). Raises for a
@@ -166,8 +165,6 @@ class Writer:
         }
         if counters:
             self.manifest["counters"] = list(counters.values())
-        if instruction_text:
-            self.manifest["instruction_text"] = instruction_text
         data = (json.dumps(self.manifest, indent=2, ensure_ascii=False) + "\n").encode()
         self.manifest_path.write_bytes(data)
         digest = hashlib.sha256(data).digest()

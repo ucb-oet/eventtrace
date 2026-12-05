@@ -16,9 +16,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
+  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
+uv add "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -154,8 +154,6 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
 - The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default, at the end of a cycle. The
   writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends without `close()`
   loses at most those.
-- `instruction_text` adds labels for an object type's instructions to the manifest; see
-  [the format](../formats.md#optional-metadata-from-software-producers).
 
 Each instance records through `bind_trace(writer, scope=...)`, which returns the instance. Its class must be registered
 with that scope. Until it is bound, or while it is bound to `None`, its events record nothing and do not read its
@@ -237,4 +235,4 @@ PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace 
 - There are no collections or queries. The model calls an event on the object it acts on.
 - Declarations are checked when the class is declared and when the writer opens, and values when they are recorded,
   rather than at elaboration.
-- Counters and instruction text exist only here.
+- Counters exist only here.

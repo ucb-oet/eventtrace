@@ -140,17 +140,14 @@ or zstd; readers detect it by its first bytes.
 
 ## Optional metadata from software producers
 
-A software producer's manifest may also declare `counters` and `instruction_text`.
-These are optional and do not change the trace format or its version.
+A software producer's manifest may also declare `counters`. They are optional and do not change the trace format or
+its version.
 
 ```json
 {
   "counters": [
     {"event": "RegisterTrace.write", "value": "value", "keys": ["regfile", "index"]}
-  ],
-  "instruction_text": {
-    "instruction": {"field": "bits", "values": {"19": "addi x0, x0, 0"}}
-  }
+  ]
 }
 ```
 
@@ -159,8 +156,4 @@ key values identify a Perfetto counter track. Its value is plotted at the event'
 cycle. Raw unsigned values retain all 64 bits; Perfetto counter plotting uses
 floating point for values above signed 64-bit range.
 
-Instruction text maps an unsigned field value (decimal JSON key) to a label for
-one object type. The producer declares the table before recording, for example
-from the loaded program. The converters append it to labels and Perfetto slice
-arguments. Missing entries retain the numeric fields and use the configured
-RISC-V decoder when available. RTL manifests need neither extension.
+RTL manifests do not declare counters.

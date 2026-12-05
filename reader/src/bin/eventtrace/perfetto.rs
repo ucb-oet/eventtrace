@@ -219,9 +219,7 @@ fn begin<'a, W: Write>(
     let mut created: Vec<(String, String)> = Vec::new();
     if let Some(create) = objects.create_event(&key) {
         created = fields(manifest, create).into_iter().filter(|(name, _)| *name != d.view.tracks).collect();
-        if let Some(label) = manifest.instruction_label(object, |f| create.get(manifest, f).and_then(Value::unsigned)) {
-            created.push(("asm".to_string(), label.to_string()));
-        } else if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
+        if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
             let bits = create.get(manifest, &dis.bits).and_then(Value::unsigned);
             let pc = create.get(manifest, &dis.pc).and_then(Value::unsigned);
             if let (Some(bits), Some(pc)) = (bits, pc) {

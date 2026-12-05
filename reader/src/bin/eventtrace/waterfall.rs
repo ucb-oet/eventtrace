@@ -299,9 +299,7 @@ fn convert<W: Write>(
         for name in d.view.label.fields() {
             row.label.push(fields.get(name).map_or(0, |&(field, value)| texts.get(&text_of(field, value))));
         }
-        if let Some(label) = manifest.instruction_label(key.object_type, |f| fields.get(f).and_then(|(_, v)| v.unsigned())) {
-            row.label.push(texts.get(label));
-        } else if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
+        if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
             let bits = fields.get(dis.bits.as_str()).and_then(|(_, v)| v.unsigned());
             let pc = fields.get(dis.pc.as_str()).and_then(|(_, v)| v.unsigned());
             row.label.push(match (bits, pc) {
