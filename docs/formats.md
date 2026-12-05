@@ -1,5 +1,6 @@
-<!-- The contract for the trace and the manifest, for writing your own tools: the manifest's fields, the trace's
-     records, what a trace means, and the optional metadata of software producers' manifests. -->
+<!-- The contract for the trace and the manifest, for writing your own tools: the bundle that holds them, the
+     manifest's fields, the trace's records, what a trace means, and the optional metadata of software producers'
+     manifests. -->
 
 # Trace and manifest formats
 
@@ -9,6 +10,23 @@ event's fields, the object types, and the enums.
 
 To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace` crate in
 `reader/`: `Manifest::load` reads a manifest, and `Events::open` reads a trace with it, one decoded event at a time.
+
+## Bundles
+
+A run's trace and its design's manifest travel together in a bundle, a folder holding one run:
+
+```
+dhrystone/
+  TracedRocketConfig.eventtrace.json   the design's manifest
+  dhrystone.eventtrace                 the run's trace
+  dhrystone.waterfall                  converted from the trace
+```
+
+- The manifest is `<design>.eventtrace.json`, named after the design, so that a copy still says what it describes.
+- The trace is `<workload>.eventtrace`, with `.gz` or `.zst` added when it is compressed. `<workload>` says what ran,
+  usually the program, since viewers title a recording by its file name.
+- A file converted from the trace keeps its name: `<workload>.waterfall` and `<workload>.perfetto-trace`.
+- A bundle holds one run, so that no two runs write one file, even when they run at the same time.
 
 ## The manifest
 

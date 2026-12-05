@@ -25,7 +25,7 @@ use indexmap::IndexMap;
 use prost::Message;
 
 use crate::disasm::Disassembler;
-use crate::output;
+use crate::{bundle, output};
 use crate::view::{self, View};
 
 /// illilouette's messages, generated from proto/waterfall.proto.
@@ -65,27 +65,28 @@ impl Texts {
     }
 }
 
-/// The arguments of `eventtrace waterfall`: the view, the manifest, the trace, and the file to write.
+/// The arguments of `eventtrace waterfall`: the view, the trace in a bundle or with its manifest, and the file to
+/// write.
 #[derive(clap::Args)]
 pub struct Args {
     /// The design's view, a JSON file described in docs/reader.md
     view: PathBuf,
-    /// The design's manifest
-    manifest: PathBuf,
-    /// The trace, a file or a named pipe
-    trace: PathBuf,
-    /// The waterfall file to write
-    output: PathBuf,
+    /// A bundle, the folder of one run holding its design's manifest and its trace, or the manifest, then the trace,
+    /// a file or a named pipe; then the waterfall file to write
+    #[arg(required = true, num_args = 2..=3, value_name = "PATHS")]
+    inputs: Vec<PathBuf>,
 }
 
-/// Converts the trace at `args.trace` by the view, writing the waterfall file to `args.output`.
+/// Converts the trace by the view, writing the waterfall file to the last of `args.inputs`.
 pub fn run(args: Args) -> Result<()> {
-    let manifest = Manifest::load(&args.manifest)?;
+    let (output, inputs) = args.inputs.split_last().expect("clap requires two or three paths");
+    let (manifest, trace) = bundle::inputs(inputs)?;
+    let manifest = Manifest::load(&manifest)?;
     let views = view::load(&args.view, &manifest)?;
-    let events = Events::open(&manifest, &args.trace)?;
-    let out = output::create(&args.output)?;
+    let events = Events::open(&manifest, &trace)?;
+    let out = output::create(output)?;
     // The viewer titles the file with the trace's name.
-    let title = args.trace.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let title = trace.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     convert(&views, &manifest, events, title, out)
 }
 

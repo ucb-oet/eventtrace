@@ -27,7 +27,7 @@ use indexmap::IndexMap;
 use prost::Message;
 
 use crate::disasm::Disassembler;
-use crate::output;
+use crate::{bundle, output};
 use crate::view::{self, View};
 
 /// Perfetto's messages, generated from proto/perfetto.proto.
@@ -167,25 +167,26 @@ fn fields(manifest: &Manifest, event: &Event) -> Vec<(String, String)> {
     event.present_fields(manifest).map(|(f, v)| (f.name.clone(), text::value(manifest, f, v).to_string())).collect()
 }
 
-/// The arguments of `eventtrace perfetto`: the view, the manifest, the trace, and the file to write.
+/// The arguments of `eventtrace perfetto`: the view, the trace in a bundle or with its manifest, and the file to
+/// write.
 #[derive(clap::Args)]
 pub struct Args {
     /// The design's view, a JSON file described in docs/reader.md
     view: PathBuf,
-    /// The design's manifest
-    manifest: PathBuf,
-    /// The trace, a file or a named pipe
-    trace: PathBuf,
-    /// The Perfetto trace to write
-    output: PathBuf,
+    /// A bundle, the folder of one run holding its design's manifest and its trace, or the manifest, then the trace,
+    /// a file or a named pipe; then the Perfetto trace to write
+    #[arg(required = true, num_args = 2..=3, value_name = "PATHS")]
+    inputs: Vec<PathBuf>,
 }
 
-/// Converts the trace at `args.trace` by the view, writing the Perfetto trace to `args.output`.
+/// Converts the trace by the view, writing the Perfetto trace to the last of `args.inputs`.
 pub fn run(args: Args) -> Result<()> {
-    let manifest = Manifest::load(&args.manifest)?;
+    let (output, inputs) = args.inputs.split_last().expect("clap requires two or three paths");
+    let (manifest, trace) = bundle::inputs(inputs)?;
+    let manifest = Manifest::load(&manifest)?;
     let views = view::load(&args.view, &manifest)?;
-    let events = Events::open(&manifest, &args.trace)?;
-    convert(&views, &manifest, events, output::create(&args.output)?)
+    let events = Events::open(&manifest, &trace)?;
+    convert(&views, &manifest, events, output::create(output)?)
 }
 
 /// What a view draws of its object type.

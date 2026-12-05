@@ -454,5 +454,34 @@ class SDKTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(error, result.stderr)
 
+    def test_reader_takes_a_bundle(self):
+        if not self.binary:
+            self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
+        bundle = self.root / "bundle"
+        bundle.mkdir()
+        writer = self.fixture(
+            "bundle/run.eventtrace", manifest_path=bundle / "core.eventtrace.json"
+        )
+
+        def dump(*paths):
+            return subprocess.run(
+                [self.binary, "dump", *map(str, paths)], capture_output=True, text=True
+            )
+
+        whole = dump(writer.manifest_path, writer.path)
+        self.assertEqual(whole.returncode, 0, whole.stderr)
+        self.assertEqual(dump(bundle).stdout, whole.stdout)
+        (bundle / "run.waterfall").write_bytes(b"")  # converted files may sit beside
+        self.assertEqual(dump(bundle).stdout, whole.stdout)
+        shutil.copy(writer.path, bundle / "other.eventtrace.gz")
+        result = dump(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("traces: other.eventtrace.gz, run.eventtrace", result.stderr)
+        (bundle / "other.eventtrace.gz").unlink()
+        writer.manifest_path.unlink()
+        result = dump(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("manifests: none", result.stderr)
+
 if __name__ == "__main__":
     unittest.main()

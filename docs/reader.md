@@ -9,14 +9,18 @@ The reader is the `eventtrace` command, in `reader/`, written in Rust. Build it 
 cargo build --release --manifest-path reader/Cargo.toml
 ```
 
-Every subcommand takes the design's manifest and a trace, which may be a file or a named pipe. Plain and gzip-compressed traces are detected by their bytes, regardless of filename. It refuses a trace whose
-header names a different manifest.
+Every subcommand reads a run's [bundle](formats.md#bundles), the folder holding its design's manifest and its trace:
 
 | Command | Output |
 |---|---|
-| `eventtrace dump <manifest> <trace>` | Every event as a line of text, on standard output. |
-| `eventtrace perfetto <view> <manifest> <trace> <output>` | A Perfetto trace, to open at https://ui.perfetto.dev. |
-| `eventtrace waterfall <view> <manifest> <trace> <output>` | A waterfall file for the illilouette viewer. |
+| `eventtrace dump <bundle>` | Every event as a line of text, on standard output. |
+| `eventtrace perfetto <view> <bundle> <output>` | A Perfetto trace, to open at https://ui.perfetto.dev. |
+| `eventtrace waterfall <view> <bundle> <output>` | A waterfall file for the illilouette viewer. |
+
+A bundle must hold exactly one manifest, `*.eventtrace.json`, and one trace, `*.eventtrace`, `.gz`, or `.zst`; other
+files, such as converted ones, may sit beside them. In place of `<bundle>`, a command also takes the manifest and the
+trace as two paths, `<manifest> <trace>`, and the trace may then be a named pipe. Plain, gzip, and zstd traces are told
+apart by their bytes, not their names. The reader refuses a trace whose header names a different manifest.
 
 ## Text output
 
