@@ -16,9 +16,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
+  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
+uv add "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -61,15 +61,16 @@ class Instruction(TracedObject):
     @event(lifecycle=Lifecycle.COMPLETE)
     def complete(self, cycle: int): ...
 
-with Writer("run.eventtrace", sources=[(Instruction, "core")]) as writer:
+with Writer("run/run.eventtrace", design="model", sources=[(Instruction, "core")]) as writer:
     i = Instruction(42, 0x100, writer)
     i.fetch(1)
     i.issue(2)
     i.complete(5)
 ```
 
-This writes the trace, `run.eventtrace`, and its manifest, `run.eventtrace.json`. Instruction 42 is created at cycle
-1 in `Fetch`, moves to `Execute` at cycle 2, and completes at cycle 5.
+This writes the run's [bundle](../formats.md#bundles), `run/`: the trace, `run.eventtrace`, and beside it the model's
+manifest, `model.eventtrace.json`. Instruction 42 is created at cycle 1 in `Fetch`, moves to `Execute` at cycle 2, and
+completes at cycle 5.
 
 ## Object types
 
@@ -141,7 +142,8 @@ class Registers(TraceSource):
 
 ## The writer
 
-`Writer(path, sources=[(cls, scope), ...])` writes the manifest and opens the trace. `sources` registers each class
+`Writer(path, design=name, sources=[(cls, scope), ...])` writes the manifest and opens the trace. `design` names the
+model, for its manifest's file. `sources` registers each class
 whose events the model records, with a scope, a name for where its instances are, such as `"core"`. A class may be
 registered under several scopes, but not twice under one. The writer must know every class before the trace opens:
 the trace's header holds a hash of the manifest, so no declaration can be added during the run.
@@ -149,13 +151,12 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
 - The manifest has every declared event, recorded or not, and one site for each event method of each registered
   pair. A site's `instance` is its scope and its `source` the method's file and line. Sites are numbered in
   registration order, and within a class in definition order, base classes first.
-- The manifest goes beside the trace, at the trace's path without any `.gz` and with `.json` added, or at
-  `manifest_path`. The trace is gzipped when its path ends in `.gz`, and the reader detects that.
+- The manifest goes beside the trace, as `<design>.eventtrace.json`, so that the trace's folder is the run's
+  bundle; the writer creates the folder if it does not exist. Give each run a folder of its own. The trace is gzipped
+  when its path ends in `.gz`, and the reader detects that.
 - The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default, at the end of a cycle. The
   writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends without `close()`
   loses at most those.
-- `instruction_text` adds labels for an object type's instructions to the manifest; see
-  [the format](../formats.md#optional-metadata-from-software-producers).
 
 Each instance records through `bind_trace(writer, scope=...)`, which returns the instance. Its class must be registered
 with that scope. Until it is bound, or while it is bound to `None`, its events record nothing and do not read its
@@ -199,7 +200,8 @@ When the writer opens:
 - that every `Id` field's type is registered;
 - that declarations of one object type, event, or enum name agree;
 - that a counter event has one `Counter` field and no subject, and a lifecycle event a subject;
-- that no class is registered twice under one scope, and that the trace and the manifest have different paths.
+- that no class is registered twice under one scope, that `design` names a file, without a `/`, and that the trace and
+  the manifest have different paths.
 
 When an event is recorded: that its source is registered with its scope, that the cycle is not before the last the
 writer advanced to, that the writer is open, and that every value has its field's type and fits its width, or is absent
@@ -215,8 +217,8 @@ The model keeps its own [view file](../reader.md#view-files) with its declaratio
 recording with it:
 
 ```sh
-reader/target/release/eventtrace perfetto <view> run.eventtrace.json run.eventtrace run.perfetto-trace
-reader/target/release/eventtrace waterfall <view> run.eventtrace.json run.eventtrace run.waterfall
+reader/target/release/eventtrace perfetto <view> run run/run.perfetto-trace
+reader/target/release/eventtrace waterfall <view> run run/run.waterfall
 ```
 
 ## Testing the package
@@ -237,4 +239,4 @@ PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace 
 - There are no collections or queries. The model calls an event on the object it acts on.
 - Declarations are checked when the class is declared and when the writer opens, and values when they are recorded,
   rather than at elaboration.
-- Counters and instruction text exist only here.
+- Counters exist only here.

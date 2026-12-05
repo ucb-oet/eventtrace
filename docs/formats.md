@@ -1,5 +1,6 @@
-<!-- The contract for the trace and the manifest, for writing your own tools: the manifest's fields, the trace's
-     records, what a trace means, and the optional metadata of software producers' manifests. -->
+<!-- The contract for the trace and the manifest, for writing your own tools: the bundle that holds them, the
+     manifest's fields, the trace's records, what a trace means, and the optional metadata of software producers'
+     manifests. -->
 
 # Trace and manifest formats
 
@@ -9,6 +10,28 @@ event's fields, the object types, and the enums.
 
 To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace` crate in
 `reader/`: `Manifest::load` reads a manifest, and `Events::open` reads a trace with it, one decoded event at a time.
+
+## Bundles
+
+A run's trace and its design's manifest travel together in a bundle, a folder holding one run:
+
+```
+dhrystone/
+  TracedRocketConfig.eventtrace.json   the design's manifest
+  dhrystone.eventtrace                 the run's trace
+  dhrystone.waterfall                  converted from the trace
+```
+
+- The manifest is `<design>.eventtrace.json`, named after the design, so that a copy still says what it describes.
+- The trace is `<workload>.eventtrace`, with `.gz` or `.zst` added when it is compressed. `<workload>` says what ran,
+  usually the program, since viewers title a recording by its file name.
+- A file converted from the trace keeps its name: `<workload>.waterfall` and `<workload>.perfetto-trace`.
+- A bundle holds one run, so that no two runs write one file, even when they run at the same time.
+
+A producer given the trace's path, as in `+eventtrace=dhrystone/dhrystone.eventtrace`, writes the bundle in the trace's
+folder. SystemVerilog OET and the software producers write the manifest there themselves when the trace opens, named
+as the design's C++ or the model names the design. Chisel OET writes the manifest once, at elaboration, so the build
+flow copies it into each run's bundle, as Chipyard's does.
 
 ## The manifest
 
@@ -140,17 +163,14 @@ or zstd; readers detect it by its first bytes.
 
 ## Optional metadata from software producers
 
-A software producer's manifest may also declare `counters` and `instruction_text`.
-These are optional and do not change the trace format or its version.
+A software producer's manifest may also declare `counters`. They are optional and do not change the trace format or
+its version.
 
 ```json
 {
   "counters": [
     {"event": "RegisterTrace.write", "value": "value", "keys": ["regfile", "index"]}
-  ],
-  "instruction_text": {
-    "instruction": {"field": "bits", "values": {"19": "addi x0, x0, 0"}}
-  }
+  ]
 }
 ```
 
@@ -159,8 +179,4 @@ key values identify a Perfetto counter track. Its value is plotted at the event'
 cycle. Raw unsigned values retain all 64 bits; Perfetto counter plotting uses
 floating point for values above signed 64-bit range.
 
-Instruction text maps an unsigned field value (decimal JSON key) to a label for
-one object type. The producer declares the table before recording, for example
-from the loaded program. The converters append it to labels and Perfetto slice
-arguments. Missing entries retain the numeric fields and use the configured
-RISC-V decoder when available. RTL manifests need neither extension.
+RTL manifests do not declare counters.

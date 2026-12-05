@@ -1,6 +1,6 @@
 # Structures check: the records match a cycle-by-cycle model of the pipeline exactly, and the run exercises what
 # each kind of collection is for.
-# Run as: awk -f check.awk eventtrace_manifest.json run.log
+# Run as: awk -f check.awk <DUT>.eventtrace.json run.log
 #
 # TestTop holds reset for edges 0 to 2, so records come from edges 3 to 82; the model's step k is edge k + 3. Each step
 # reads the registers from before the edge, as the trace does, then updates them as the RTL does:

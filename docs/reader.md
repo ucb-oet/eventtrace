@@ -1,5 +1,5 @@
-<!-- How to read traces with the `eventtrace` command: building it, its text output, the view files, and the
-     Perfetto and waterfall converters. -->
+<!-- How to read traces with the `eventtrace` command: building it, its text output, the view files and the
+     disassemblers they name, and the Perfetto and waterfall converters. -->
 
 # Reading traces
 
@@ -9,14 +9,18 @@ The reader is the `eventtrace` command, in `reader/`, written in Rust. Build it 
 cargo build --release --manifest-path reader/Cargo.toml
 ```
 
-Every subcommand takes the design's manifest and a trace, which may be a file or a named pipe. Plain and gzip-compressed traces are detected by their bytes, regardless of filename. It refuses a trace whose
-header names a different manifest.
+Every subcommand reads a run's [bundle](formats.md#bundles), the folder holding its design's manifest and its trace:
 
 | Command | Output |
 |---|---|
-| `eventtrace dump <manifest> <trace>` | Every event as a line of text, on standard output. |
-| `eventtrace perfetto <view> <manifest> <trace> <output>` | A Perfetto trace, to open at https://ui.perfetto.dev. |
-| `eventtrace waterfall <view> <manifest> <trace> <output>` | A waterfall file for the illilouette viewer. |
+| `eventtrace dump <bundle>` | Every event as a line of text, on standard output. |
+| `eventtrace perfetto <view> <bundle> <output>` | A Perfetto trace, to open at https://ui.perfetto.dev. |
+| `eventtrace waterfall <view> <bundle> <output>` | A waterfall file for the illilouette viewer. |
+
+A bundle must hold exactly one manifest, `*.eventtrace.json`, and one trace, `*.eventtrace`, `.gz`, or `.zst`; other
+files, such as converted ones, may sit beside them. In place of `<bundle>`, a command also takes the manifest and the
+trace as two paths, `<manifest> <trace>`, and the trace may then be a named pipe. Plain, gzip, and zstd traces are told
+apart by their bytes, not their names. The reader refuses a trace whose header names a different manifest.
 
 ## Text output
 
@@ -68,7 +72,7 @@ JSON: either one view, or a list of views, one per object type, in the order the
 | `tracks` | The field whose value is the object's stage, or in Perfetto its track. An enum field's stages follow the order of its variants. |
 | `label` | Optional. The field, or list of fields, that labels each object. By default, Perfetto labels an object by its ID. |
 | `hide` | Optional. In Perfetto, the object's events that are neither marked nor draw arrows. |
-| `disassemble` | Optional. The fields that hold a RISC-V instruction and its PC, and the core's ISA string, of which only XLEN and the C extension change decoding. Each object's label is followed by the instruction, written as `objdump -M no-aliases` writes it, with a PC-relative target made absolute. |
+| `disassemble` | Optional. The fields that hold an instruction and its PC, and what decodes it: `isa`, a RISC-V core's ISA string, of which only XLEN and the C extension change decoding, or `command`, a program for another instruction set, as [Other instruction sets](#other-instruction-sets) describes. Each object's label is followed by the instruction. A RISC-V instruction is written as `objdump -M no-aliases` writes it, with a PC-relative target made absolute. |
 | `created_in` | Optional. For each create event of the object, the stage it is in during the cycle the event fires, as in `{"decode": "Decode"}`. A stage set at cycle c holds from c+1, so without this, an object's first cycle is drawn in no stage. |
 | `focus` | Optional. `true` for the object type in focus when a waterfall file opens, drawn in full; at most one view may set it. Without it, the first type is in focus. |
 
@@ -77,6 +81,21 @@ keeps the views of Rocket, Saturn, and Sodor in `generators/chipyard/src/main/re
 
 What an object's end means, which field names its parent, and which events find it blocked are not in the view: they
 come from the manifest, as the annotations declared them with `complete` or `abort`, `parent`, and `blocked`.
+
+### Other instruction sets
+
+A core whose instructions are not RISC-V's, such as an accelerator's, names a disassembler that its instruction set's
+owner provides, in place of an ISA string:
+
+```json
+"disassemble": {"bits": "bits", "pc": "pc", "command": ["atlas-dasm"]}
+```
+
+`command` is a program and its arguments, and the program is found on `PATH` unless it is a path. The reader starts it
+once, and for each instruction it has not seen yet, writes a line with the PC and the bits in hex, such as `100 13`,
+and reads one line back: the instruction's text, or an empty line if the bits do not decode, which the label shows as
+`unknown 0x13`. The program must flush each answer. The reader stops with an error if the program cannot start or
+stops answering.
 
 ## Perfetto
 
@@ -100,8 +119,8 @@ order: each object is followed by its children, the objects that name it as thei
 
 A row's fields are the object's `const` fields, as its create event set them.
 
-Software producers may supply instruction labels and counter declarations in the manifest; `perfetto` exports those
-counters on separate tracks. See [the format](formats.md#optional-metadata-from-software-producers).
+Software producers may declare counters in the manifest; `perfetto` exports them on separate tracks. See
+[the format](formats.md#optional-metadata-from-software-producers).
 
 Waterfall format remains version 1. `Segment.held` counts explicitly blocked
 cycles from the start of that display segment. Stage residence alone does not

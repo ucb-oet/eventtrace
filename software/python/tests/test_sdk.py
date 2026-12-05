@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from enum import IntEnum
@@ -95,18 +96,13 @@ class SDKTests(unittest.TestCase):
     def writer(self, name="run.eventtrace", **kwargs):
         return Writer(
             self.root / name,
+            design="core",
             sources=[(Instruction, "core"), (Registers, "core")],
             **kwargs,
         )
 
     def fixture(self, name="run.eventtrace", **kwargs):
-        writer = self.writer(
-            name,
-            **kwargs,
-            instruction_text={
-                "instruction": {"field": "bits", "values": {"19": "addi x0, x0, 0"}}
-            },
-        )
+        writer = self.writer(name, **kwargs)
         a, b = Instruction(42, 0x100, writer), Instruction(900, 0x104, writer)
         a.fetch(1)
         b.fetch(1)  # same site and cycle, distinct caller-owned IDs
@@ -348,6 +344,7 @@ class SDKTests(unittest.TestCase):
                         "tracks": "location",
                         "label": "pc",
                         "created_in": {"fetch": "Fetch"},
+                        "disassemble": {"bits": "bits", "pc": "pc", "isa": "rv32i"},
                     }
                 )
             )
@@ -379,7 +376,7 @@ class SDKTests(unittest.TestCase):
                         ],
                         input=out.read_bytes(),
                     ).decode()
-                    self.assertIn("addi x0, x0, 0", text)
+                    self.assertIn("addi zero,zero,0", text)
                     if command == "perfetto":
                         self.assertIn("counter_value: 123", text)
                         self.assertIn("terminating_flow_ids", text)
@@ -390,6 +387,101 @@ class SDKTests(unittest.TestCase):
                         )
                         self.assertNotIn('name: "S1"', text)
 
+
+    def test_disassembler_command(self):
+        if not self.binary:
+            self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
+        writer = self.writer()
+        a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
+        a.fetch(1)
+        b.fetch(2)
+        a.complete(3)
+        b.complete(4)
+        writer.close()
+        # Answers every instruction but the one at 0x104, which it leaves undecoded.
+        stub = self.root / "dasm.py"
+        stub.write_text(
+            "import sys\n"
+            "for line in sys.stdin:\n"
+            "    pc, bits = line.split()\n"
+            "    print('' if pc == '104' else f'insn {bits} at {pc}', flush=True)\n"
+        )
+
+        def convert(command, disassemble):
+            view = self.root / "view.json"
+            view.write_text(
+                json.dumps(
+                    {
+                        "object": "instruction",
+                        "tracks": "location",
+                        "label": "pc",
+                        "created_in": {"fetch": "Fetch"},
+                        "disassemble": {"bits": "bits", "pc": "pc", **disassemble},
+                    }
+                )
+            )
+            out = self.root / command
+            args = [str(view), str(writer.manifest_path), str(writer.path), str(out)]
+            result = subprocess.run(
+                [self.binary, command, *args], capture_output=True, text=True
+            )
+            return result, out
+
+        for command, message in (
+            ("perfetto", "perfetto.protos.Trace"),
+            ("waterfall", "illilouette.Waterfall"),
+        ):
+            result, out = convert(command, {"command": [sys.executable, str(stub)]})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if shutil.which("protoc"):
+                protos = Path(__file__).resolve().parents[3] / "proto"
+                text = subprocess.check_output(
+                    [
+                        "protoc",
+                        f"--decode={message}",
+                        f"--proto_path={protos}",
+                        f"{command}.proto",
+                    ],
+                    input=out.read_bytes(),
+                ).decode()
+                self.assertIn("insn 13 at 100", text)
+                self.assertIn("unknown 0x13", text)
+
+        for disassemble, error in (
+            ({"command": [str(self.root / "missing")]}, "cannot run the disassembler"),
+            ({"command": [sys.executable], "isa": "rv32i"}, "exactly one of them"),
+        ):
+            result, _ = convert("waterfall", disassemble)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+
+    def test_reader_takes_a_bundle(self):
+        if not self.binary:
+            self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
+        bundle = self.root / "bundle"
+        bundle.mkdir()
+        writer = self.fixture("bundle/run.eventtrace")
+        self.assertEqual(writer.manifest_path, bundle / "core.eventtrace.json")
+
+        def dump(*paths):
+            return subprocess.run(
+                [self.binary, "dump", *map(str, paths)], capture_output=True, text=True
+            )
+
+        whole = dump(writer.manifest_path, writer.path)
+        self.assertEqual(whole.returncode, 0, whole.stderr)
+        self.assertEqual(dump(bundle).stdout, whole.stdout)
+        (bundle / "run.waterfall").write_bytes(b"")  # converted files may sit beside
+        self.assertEqual(dump(bundle).stdout, whole.stdout)
+        shutil.copy(writer.path, bundle / "other.eventtrace.gz")
+        result = dump(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("traces: other.eventtrace.gz, run.eventtrace", result.stderr)
+        (bundle / "other.eventtrace.gz").unlink()
+        writer.manifest_path.unlink()
+        result = dump(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("manifests: none", result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

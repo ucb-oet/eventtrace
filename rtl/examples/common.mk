@@ -32,21 +32,26 @@ EVENTTRACE := $(READER_DIR)/target/release/eventtrace
 READER_SOURCES := $(shell find $(READER_DIR)/src $(EVENTTRACE_DIR)/proto -type f) \
 	$(addprefix $(READER_DIR)/,build.rs Cargo.toml Cargo.lock)
 
-# Prints a trace as text, given its manifest.
+# Prints a trace as text, given its bundle.
 DUMP := $(EVENTTRACE) dump
+# The folder of the run's bundle, its design's manifest and its trace.
+BUNDLE := $(BUILD_DIR)/run
 
 .PHONY: check run clean
 # Each check reads the manifest first, then the trace as text.
 check: $(BUILD_DIR)/run.log
-	awk -f check.awk $(RTL_DIR)/eventtrace_manifest.json $<
+	awk -f check.awk $(BUNDLE)/$(DUT).eventtrace.json $<
 
 run: $(BUILD_DIR)/run.log
 
-$(BUILD_DIR)/run.trace: $(SIM)
+# The run's bundle: the manifest elaboration wrote, copied in, and the trace beside it.
+$(BUNDLE)/run.eventtrace: $(SIM)
+	mkdir -p $(BUNDLE)
+	cp $(RTL_DIR)/$(DUT).eventtrace.json $(BUNDLE)/
 	$(SIM) +eventtrace=$@
 
-$(BUILD_DIR)/run.log: $(BUILD_DIR)/run.trace $(EVENTTRACE)
-	$(DUMP) $(RTL_DIR)/eventtrace_manifest.json $< > $@
+$(BUILD_DIR)/run.log: $(BUNDLE)/run.eventtrace $(EVENTTRACE)
+	$(DUMP) $(BUNDLE) > $@
 
 $(EVENTTRACE): $(READER_SOURCES)
 	cargo build --release --quiet --manifest-path $(READER_DIR)/Cargo.toml

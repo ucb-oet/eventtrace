@@ -23,10 +23,6 @@ pub struct Manifest {
     /// Native counter declarations; absent in hardware manifests.
     #[serde(default)]
     pub counters: Vec<CounterSchema>,
-    /// Per-object instruction labels, keyed by an encoded instruction field.
-    #[serde(default)]
-    pub instruction_text: HashMap<String, InstructionText>,
-
     /// SHA-256 of the manifest's bytes, in hex, which a trace's header must carry.
     #[serde(skip)]
     pub sha256: String,
@@ -45,14 +41,6 @@ pub struct CounterSchema {
     pub event: String,
     pub value: String,
     pub keys: Vec<String>,
-}
-
-/// An object type's instruction labels, from a native producer: the unsigned field that picks one, and each label by
-/// that field's value, in decimal.
-#[derive(Debug, Deserialize)]
-pub struct InstructionText {
-    pub field: String,
-    pub values: HashMap<String, String>,
 }
 
 /// An event as the manifest declares it: its name, which an event with a subject prefixes with the subject's type, and
@@ -214,12 +202,6 @@ impl Manifest {
     /// The event a site emits, as an index into `events`.
     pub fn site_event(&self, site_id: u32) -> Option<usize> {
         self.site_events.get(site_id as usize).copied().flatten()
-    }
-
-    /// Native instruction text; numeric bits remain available in the event.
-    pub fn instruction_label(&self, object: &str, get: impl FnOnce(&str) -> Option<u64>) -> Option<&str> {
-        let labels = self.instruction_text.get(object)?;
-        labels.values.get(&get(&labels.field)?.to_string()).map(String::as_str)
     }
 
     /// The name of an enum's variant with this value.

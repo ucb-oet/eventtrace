@@ -14,7 +14,7 @@ Install a release from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v1.0.0#subdirectory=software/python"
+  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
 ```
 
 [Installing](https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md#installing) also gives the uv
@@ -56,14 +56,16 @@ class Instruction(TracedObject):
     @event(lifecycle=Lifecycle.COMPLETE)
     def complete(self, cycle: int): ...
 
-with Writer("run.eventtrace", sources=[(Instruction, "core")]) as writer:
+with Writer("run/run.eventtrace", design="model", sources=[(Instruction, "core")]) as writer:
     i = Instruction(42, 0x100, writer)
     i.fetch(1)
     i.issue(2)
     i.complete(5)
 ```
 
-The writer streams the trace, holding only the chunk being built; a `.gz` path compresses it with gzip.
+The writer streams the trace, holding only the chunk being built; a `.gz` path compresses it with gzip. Beside the
+trace it writes the model's manifest, `model.eventtrace.json`, so that `run/` is the run's bundle, which the reader
+takes as a whole.
 
 ## More
 

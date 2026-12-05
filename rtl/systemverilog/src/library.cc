@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 
 namespace oet {
@@ -117,9 +118,19 @@ void Library::commit(eventtrace::Runtime& rt) {
 void Library::open(const char* path, const char* start, const char* stop) {
   if (runtime_) return;
   finalize();
+  if (designs.empty())
+    fail("the design's C++ names no design: add OET_DESIGN(\"<name>\") to name its manifest, <name>.eventtrace.json");
+  if (designs.size() > 1) {
+    std::string names;
+    for (const std::string& n : designs) names += (names.empty() ? "" : ", ") + n;
+    fail("the design's C++ names its design more than once, as " + names + ": keep one OET_DESIGN");
+  }
+  if (designs[0].empty() || designs[0].find('/') != std::string::npos)
+    fail("OET_DESIGN(\"" + designs[0] + "\") names no file: give the design's name, without a /");
   runtime_.emplace(*this);
   runtime_->open(path, start, stop);
-  const std::string manifest_path = std::string(path) + ".json";
+  const std::string manifest_path =
+      (std::filesystem::path(path).parent_path() / (designs[0] + ".eventtrace.json")).string();
   std::ofstream out(manifest_path, std::ios::binary);
   if (!(out << manifest_)) fail("cannot write the manifest to " + manifest_path);
   // A simulation that ends through $stop or $fatal skips the final blocks, so the trace also finishes at exit.

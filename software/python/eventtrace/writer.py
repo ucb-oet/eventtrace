@@ -37,25 +37,26 @@ class Writer:
         self,
         path,
         *,
+        design,
         sources,
-        manifest_path=None,
-        instruction_text=None,
         chunk_bytes=1 << 20,
         ordered=True,
     ):
         """Writes the manifest of `sources`, (class, scope) pairs, and opens the trace.
 
-        The manifest goes to `manifest_path`, by default the trace's path without any
-        .gz, plus .json; `instruction_text` goes into it as given. The trace, gzipped
-        if `path` ends in .gz, starts with its header. Its chunks are written once
-        they reach `chunk_bytes`, at the end of a cycle. An `ordered` model records
-        events in cycle order, so each event advances the writer to its cycle; one
-        that is not records events ahead and calls advance(). Raises for a
-        declaration it cannot record, such as a conflicting or duplicate one.
+        The manifest goes in the trace's folder, created if missing, as
+        <design>.eventtrace.json, which makes the folder the run's bundle. The
+        trace, gzipped if `path` ends in .gz, starts with its header. Its chunks are
+        written once they reach `chunk_bytes`, at the end of a cycle. An `ordered` model records events in
+        cycle order, so each event advances the writer to its cycle; one that is not
+        records events ahead and calls advance(). Raises for a declaration it cannot
+        record, such as a conflicting or duplicate one, or a design name that is no
+        file name.
         """
+        if not design or "/" in design:
+            raise ValueError(f"design {design!r} must name a file, without a /")
         self.path = Path(path)
-        plain = str(self.path).removesuffix(".gz")
-        self.manifest_path = Path(manifest_path or plain + ".json")
+        self.manifest_path = self.path.parent / f"{design}.eventtrace.json"
         if self.path.absolute() == self.manifest_path.absolute():
             raise ValueError("trace and manifest paths must differ")
         self._sites = {}
@@ -166,9 +167,8 @@ class Writer:
         }
         if counters:
             self.manifest["counters"] = list(counters.values())
-        if instruction_text:
-            self.manifest["instruction_text"] = instruction_text
         data = (json.dumps(self.manifest, indent=2, ensure_ascii=False) + "\n").encode()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.manifest_path.write_bytes(data)
         digest = hashlib.sha256(data).digest()
         self._out = (

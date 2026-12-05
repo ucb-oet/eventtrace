@@ -19,11 +19,12 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   std::vector<EventBase*> events;
   std::vector<Call*> calls;
   std::vector<CollectionDecl> collections;  // by index
+  std::vector<std::string> designs;         // the names OET_DESIGN gives, one in a correct build
 
   // The run.
-  // Opens the trace at `path`, with the recording window's triggers, and writes the manifest beside it as
-  // <path>.json; the declarations are final from then on. Only the first call does anything, and the trace finishes
-  // at exit if not before.
+  // Opens the trace at `path`, with the recording window's triggers, and writes the manifest in its folder as
+  // <design>.eventtrace.json, which makes the folder the run's bundle; the declarations are final from then on. Only
+  // the first call does anything, and the trace finishes at exit if not before.
   void open(const char* path, const char* start, const char* stop);
   // Handles the last cycle and ends the trace; later calls do nothing.
   void finish();
@@ -126,6 +127,11 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
 
 // The library, as Library::get() returns it.
 inline Library& library() { return Library::get(); }
+
+// The design's name, as OET_DESIGN gives it, registered when the program starts.
+struct DesignName {
+  explicit DesignName(const char* name) { library().designs.push_back(name); }
+};
 
 template <class C, class... Sizes>
 C make_collection(const CollectionDecl& decl, const char* name, Sizes... sizes) {

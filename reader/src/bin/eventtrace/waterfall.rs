@@ -25,7 +25,7 @@ use indexmap::IndexMap;
 use prost::Message;
 
 use crate::disasm::Disassembler;
-use crate::output;
+use crate::{bundle, output};
 use crate::view::{self, View};
 
 /// illilouette's messages, generated from proto/waterfall.proto.
@@ -65,27 +65,28 @@ impl Texts {
     }
 }
 
-/// The arguments of `eventtrace waterfall`: the view, the manifest, the trace, and the file to write.
+/// The arguments of `eventtrace waterfall`: the view, the trace in a bundle or with its manifest, and the file to
+/// write.
 #[derive(clap::Args)]
 pub struct Args {
     /// The design's view, a JSON file described in docs/reader.md
     view: PathBuf,
-    /// The design's manifest
-    manifest: PathBuf,
-    /// The trace, a file or a named pipe
-    trace: PathBuf,
-    /// The waterfall file to write
-    output: PathBuf,
+    /// A bundle, the folder of one run holding its design's manifest and its trace, or the manifest, then the trace,
+    /// a file or a named pipe; then the waterfall file to write
+    #[arg(required = true, num_args = 2..=3, value_name = "PATHS")]
+    inputs: Vec<PathBuf>,
 }
 
-/// Converts the trace at `args.trace` by the view, writing the waterfall file to `args.output`.
+/// Converts the trace by the view, writing the waterfall file to the last of `args.inputs`.
 pub fn run(args: Args) -> Result<()> {
-    let manifest = Manifest::load(&args.manifest)?;
+    let (output, inputs) = args.inputs.split_last().expect("clap requires two or three paths");
+    let (manifest, trace) = bundle::inputs(inputs)?;
+    let manifest = Manifest::load(&manifest)?;
     let views = view::load(&args.view, &manifest)?;
-    let events = Events::open(&manifest, &args.trace)?;
-    let out = output::create(&args.output)?;
+    let events = Events::open(&manifest, &trace)?;
+    let out = output::create(output)?;
     // The viewer titles the file with the trace's name.
-    let title = args.trace.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let title = trace.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     convert(&views, &manifest, events, title, out)
 }
 
@@ -181,7 +182,7 @@ fn convert<W: Write>(
         if view.focus {
             file.focus = index as u32;
         }
-        let dasm = view.disassemble.as_ref().map(|d| Disassembler::new(&d.isa)).transpose()?;
+        let dasm = view.disassemble.as_ref().map(Disassembler::new).transpose()?;
         let consts = manifest.object(object).map(|o| {
             let consts = o.fields.iter().filter(|f| f.property == Some(Property::Const));
             consts.map(|f| f.name.as_str()).collect()
@@ -299,13 +300,11 @@ fn convert<W: Write>(
         for name in d.view.label.fields() {
             row.label.push(fields.get(name).map_or(0, |&(field, value)| texts.get(&text_of(field, value))));
         }
-        if let Some(label) = manifest.instruction_label(key.object_type, |f| fields.get(f).and_then(|(_, v)| v.unsigned())) {
-            row.label.push(texts.get(label));
-        } else if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
+        if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
             let bits = fields.get(dis.bits.as_str()).and_then(|(_, v)| v.unsigned());
             let pc = fields.get(dis.pc.as_str()).and_then(|(_, v)| v.unsigned());
             row.label.push(match (bits, pc) {
-                (Some(bits), Some(pc)) => texts.get(dasm.text(bits, pc)),
+                (Some(bits), Some(pc)) => texts.get(dasm.text(bits, pc)?),
                 _ => 0,
             });
         }

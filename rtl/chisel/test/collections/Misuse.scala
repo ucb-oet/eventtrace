@@ -68,5 +68,5 @@ object MisuseMain extends App {
     args = Array("--target-dir", targetDir, "--split-verilog"),
     firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info")
   )
-  Files.writeString(Paths.get(targetDir, "eventtrace_manifest.json"), EventTrace.manifest)
+  Files.writeString(Paths.get(targetDir, "Misuse.eventtrace.json"), EventTrace.manifest)
 }

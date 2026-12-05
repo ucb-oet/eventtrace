@@ -5,22 +5,23 @@ use std::path::PathBuf;
 
 use eventtrace::{Events, Manifest, Result, text};
 
-use crate::output;
+use crate::{bundle, output};
 
-/// The arguments of `eventtrace dump`: the manifest and the trace to print.
+/// The arguments of `eventtrace dump`: the trace to print, in a bundle or with its manifest.
 #[derive(clap::Args)]
 pub struct Args {
-    /// The design's manifest, <long name>.eventtrace.json in Chipyard
-    manifest: PathBuf,
-    /// The trace, a file or a named pipe
-    trace: PathBuf,
+    /// A bundle, the folder of one run holding its design's manifest and its trace; or the manifest, then the trace,
+    /// a file or a named pipe
+    #[arg(required = true, num_args = 1..=2, value_name = "PATHS")]
+    inputs: Vec<PathBuf>,
 }
 
 /// Prints every event of the trace to standard output.
 pub fn run(args: Args) -> Result<()> {
-    let manifest = Manifest::load(&args.manifest)?;
+    let (manifest, trace) = bundle::inputs(&args.inputs)?;
+    let manifest = Manifest::load(&manifest)?;
     let mut out = BufWriter::new(io::stdout().lock());
-    for event in Events::open(&manifest, &args.trace)? {
+    for event in Events::open(&manifest, &trace)? {
         if let Err(e) = text::write_line(&manifest, &event?, &mut out) {
             return write_error(e);
         }

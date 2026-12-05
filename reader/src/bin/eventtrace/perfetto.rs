@@ -27,7 +27,7 @@ use indexmap::IndexMap;
 use prost::Message;
 
 use crate::disasm::Disassembler;
-use crate::output;
+use crate::{bundle, output};
 use crate::view::{self, View};
 
 /// Perfetto's messages, generated from proto/perfetto.proto.
@@ -167,25 +167,26 @@ fn fields(manifest: &Manifest, event: &Event) -> Vec<(String, String)> {
     event.present_fields(manifest).map(|(f, v)| (f.name.clone(), text::value(manifest, f, v).to_string())).collect()
 }
 
-/// The arguments of `eventtrace perfetto`: the view, the manifest, the trace, and the file to write.
+/// The arguments of `eventtrace perfetto`: the view, the trace in a bundle or with its manifest, and the file to
+/// write.
 #[derive(clap::Args)]
 pub struct Args {
     /// The design's view, a JSON file described in docs/reader.md
     view: PathBuf,
-    /// The design's manifest
-    manifest: PathBuf,
-    /// The trace, a file or a named pipe
-    trace: PathBuf,
-    /// The Perfetto trace to write
-    output: PathBuf,
+    /// A bundle, the folder of one run holding its design's manifest and its trace, or the manifest, then the trace,
+    /// a file or a named pipe; then the Perfetto trace to write
+    #[arg(required = true, num_args = 2..=3, value_name = "PATHS")]
+    inputs: Vec<PathBuf>,
 }
 
-/// Converts the trace at `args.trace` by the view, writing the Perfetto trace to `args.output`.
+/// Converts the trace by the view, writing the Perfetto trace to the last of `args.inputs`.
 pub fn run(args: Args) -> Result<()> {
-    let manifest = Manifest::load(&args.manifest)?;
+    let (output, inputs) = args.inputs.split_last().expect("clap requires two or three paths");
+    let (manifest, trace) = bundle::inputs(inputs)?;
+    let manifest = Manifest::load(&manifest)?;
     let views = view::load(&args.view, &manifest)?;
-    let events = Events::open(&manifest, &args.trace)?;
-    convert(&views, &manifest, events, output::create(&args.output)?)
+    let events = Events::open(&manifest, &trace)?;
+    convert(&views, &manifest, events, output::create(output)?)
 }
 
 /// What a view draws of its object type.
@@ -219,13 +220,11 @@ fn begin<'a, W: Write>(
     let mut created: Vec<(String, String)> = Vec::new();
     if let Some(create) = objects.create_event(&key) {
         created = fields(manifest, create).into_iter().filter(|(name, _)| *name != d.view.tracks).collect();
-        if let Some(label) = manifest.instruction_label(object, |f| create.get(manifest, f).and_then(Value::unsigned)) {
-            created.push(("asm".to_string(), label.to_string()));
-        } else if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
+        if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
             let bits = create.get(manifest, &dis.bits).and_then(Value::unsigned);
             let pc = create.get(manifest, &dis.pc).and_then(Value::unsigned);
             if let (Some(bits), Some(pc)) = (bits, pc) {
-                created.push(("asm".to_string(), dasm.text(bits, pc).to_string()));
+                created.push(("asm".to_string(), dasm.text(bits, pc)?.to_string()));
             }
         }
     }
@@ -296,7 +295,7 @@ fn convert<W: Write>(
                 .unwrap_or_default(),
             _ => HashMap::new(),
         };
-        let dasm = view.disassemble.as_ref().map(|d| Disassembler::new(&d.isa)).transpose()?;
+        let dasm = view.disassemble.as_ref().map(Disassembler::new).transpose()?;
         let created_in = view
             .created_in
             .keys()

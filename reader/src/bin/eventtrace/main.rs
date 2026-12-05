@@ -1,6 +1,8 @@
-//! The `eventtrace` command: tools that read EventTrace traces, each given the design's manifest. Each subcommand is a
-//! module with its arguments, `Args`, and its entry point, `run`.
+//! The `eventtrace` command: tools that read EventTrace traces, each given a bundle, a run's folder holding its
+//! design's manifest and its trace, or the manifest and the trace. Each subcommand is a module with its arguments,
+//! `Args`, and its entry point, `run`.
 
+mod bundle;
 mod disasm;
 mod dump;
 mod output;
@@ -24,12 +26,17 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Prints a trace as text, one line per event, with absent fields left out.
+    #[command(override_usage = "eventtrace dump <BUNDLE>\n       eventtrace dump <MANIFEST> <TRACE>")]
     Dump(dump::Args),
     /// Converts a trace into a Perfetto trace of resources, for https://ui.perfetto.dev: one track per value of an
     /// object field, with a slice for each object while it holds that value.
+    #[command(override_usage = "eventtrace perfetto <VIEW> <BUNDLE> <OUTPUT>\n       \
+                                eventtrace perfetto <VIEW> <MANIFEST> <TRACE> <OUTPUT>")]
     Perfetto(perfetto::Args),
     /// Converts a trace into a waterfall file for the illilouette viewer: one row per object, with its stages,
     /// label, how it ended, and its events, all already derived.
+    #[command(override_usage = "eventtrace waterfall <VIEW> <BUNDLE> <OUTPUT>\n       \
+                                eventtrace waterfall <VIEW> <MANIFEST> <TRACE> <OUTPUT>")]
     Waterfall(waterfall::Args),
 }
 

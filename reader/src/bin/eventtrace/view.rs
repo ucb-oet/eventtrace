@@ -15,9 +15,10 @@
 //!   variants' order.
 //! - label, optional: the field, or list of fields, labelling each object; by default, in Perfetto, its ID.
 //! - hide, optional: in Perfetto, events of the object neither marked nor drawing arrows.
-//! - disassemble, optional: the fields holding a RISC-V instruction and its PC, and the core's ISA string, of which
-//!   only XLEN and the C extension change decoding. Each object's label is followed by the instruction, with a
-//!   PC-relative target made absolute, as in "0x80000000  j 0x80000050".
+//! - disassemble, optional: the fields holding an instruction and its PC, and either `isa`, a RISC-V core's ISA string,
+//!   of which only XLEN and the C extension change decoding, or `command`, a program and its arguments that
+//!   disassemble another instruction set, as described in docs/reader.md. Each object's label is followed by the
+//!   instruction, a RISC-V one with a PC-relative target made absolute, as in "0x80000000  j 0x80000050".
 //! - created_in, optional: for create events of the object, the stage it is in during the cycle the event fires, a
 //!   variant of the tracks field's enum, as in {"decode": "Decode"}. A stage set at cycle c holds from c+1, so without
 //!   it an object's create cycle is drawn in no stage.
@@ -82,13 +83,15 @@ impl Labels {
     }
 }
 
-/// The `disassemble` entry: the fields holding an instruction's bits and its PC, and the core's ISA string.
+/// The `disassemble` entry: the fields holding an instruction's bits and its PC, and what decodes them: a RISC-V
+/// core's ISA string, or a command. A view gives one of the two.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Disassemble {
     pub bits: String,
     pub pc: String,
-    pub isa: String,
+    pub isa: Option<String>,
+    pub command: Option<Vec<String>>,
 }
 
 /// Loads a view file's views, each with its object type, in the file's order.
