@@ -162,5 +162,5 @@ object Main extends App {
     firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info")
   )
   // The manifest describes the design for tools outside the simulator, so the flow writes it after elaborating.
-  Files.writeString(Paths.get(targetDir, "eventtrace_manifest.json"), EventTrace.manifest)
+  Files.writeString(Paths.get(targetDir, "Structures.eventtrace.json"), EventTrace.manifest)
 }

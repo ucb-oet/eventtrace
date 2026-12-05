@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -16,6 +17,8 @@
 
 extern "C" void oet_open(const char* path, const char* start, const char* stop);
 extern "C" void oet_finish();
+
+OET_DESIGN("oet_test");
 
 OET_ENUM(Stage,
          Decode,      // waiting in decode
@@ -155,7 +158,7 @@ void expect_violation(const char* label, const char* error, F body) {
   const pid_t child = fork();
   if (child == 0) {
     dup2(err[1], 2);
-    oet_open((std::string("build/oet_violation_") + label + ".trace").c_str(), "", "");
+    oet_open((std::string("build/oet_violation_") + label + ".eventtrace").c_str(), "", "");
     body();
     oet_finish();
     std::_Exit(0);
@@ -280,7 +283,8 @@ int main(int argc, char** argv) {
   // oldest in Decode, and decodes C, blocked by A. Cycle 2 writes A back and ticks. Cycle 3 retires A, squashes the
   // younger B and C, and traps B, the oldest in Decode. Cycle 4 decodes D, 5 issues it, and 6 issues a request from
   // it and ticks.
-  oet_open("build/oet_test.trace", "", "");
+  std::filesystem::create_directories("build/oet_bundle");
+  oet_open("build/oet_bundle/oet_test.eventtrace", "", "");
   dpi_decode(0, 0, 0x100, false);
   dpi_decode(0, 1, 0x104, false);
   dpi_issue(1);
@@ -294,7 +298,7 @@ int main(int argc, char** argv) {
   dpi_tick(6, 9, 3, 6);
   oet_finish();
 
-  const std::string command = std::string(argv[1]) + " dump build/oet_test.trace.json build/oet_test.trace";
+  const std::string command = std::string(argv[1]) + " dump build/oet_bundle";
   std::FILE* pipe = popen(command.c_str(), "r");
   std::string dump;
   char buffer[4096];
@@ -320,7 +324,7 @@ int main(int argc, char** argv) {
   expect(dump == want, "the trace reads back as the pipeline's 14 records:\n" + dump);
 
   // The manifest, in ManifestGen's layout; some of its lines.
-  const std::string manifest = slurp("build/oet_test.trace.json");
+  const std::string manifest = slurp("build/oet_bundle/oet_test.eventtrace.json");
   for (const char* line : {
            "        {\"name\": \"by\", \"type\": \"Id\", \"object\": \"instruction\", \"optional\": true, \"role\": \"blocked_by\"},\n",
            "        {\"name\": \"by\", \"type\": \"Id\", \"object\": \"instruction\", \"optional\": true, \"role\": \"aborted_by\"}\n",
@@ -339,6 +343,7 @@ int main(int argc, char** argv) {
   if (failures) return 1;
   std::printf("PASS: calls without a trace open do nothing; 17 broken rules stop the run with their messages; the "
               "pipeline's records are written in site order with blocking sites, causes, values up to 64 bits wide, a "
-              "parent, and a subjectless event, and the reader reads them with the manifest the library wrote beside the trace\n");
+              "parent, and a subjectless event, and the reader reads them from the bundle the library wrote, the "
+              "trace and its manifest\n");
   return 0;
 }

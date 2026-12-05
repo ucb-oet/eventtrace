@@ -96,6 +96,7 @@ class SDKTests(unittest.TestCase):
     def writer(self, name="run.eventtrace", **kwargs):
         return Writer(
             self.root / name,
+            design="core",
             sources=[(Instruction, "core"), (Registers, "core")],
             **kwargs,
         )
@@ -459,9 +460,8 @@ class SDKTests(unittest.TestCase):
             self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
         bundle = self.root / "bundle"
         bundle.mkdir()
-        writer = self.fixture(
-            "bundle/run.eventtrace", manifest_path=bundle / "core.eventtrace.json"
-        )
+        writer = self.fixture("bundle/run.eventtrace")
+        self.assertEqual(writer.manifest_path, bundle / "core.eventtrace.json")
 
         def dump(*paths):
             return subprocess.run(

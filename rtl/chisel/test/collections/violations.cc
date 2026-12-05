@@ -58,10 +58,10 @@ std::string text_of(const std::string& path) {
   return text;
 }
 
-// Runs scenario `s` in a child process, writing its trace as violation<index>.trace in the trace directory, and
+// Runs scenario `s` in a child process, writing its trace as violation<index>.eventtrace in the trace directory, and
 // prints and returns whether it ended as expected.
 bool run(const Scenario& s, std::size_t index) {
-  const std::string trace = trace_dir + "/violation" + std::to_string(index) + ".trace";
+  const std::string trace = trace_dir + "/violation" + std::to_string(index) + ".eventtrace";
   int err[2];
   if (pipe(err) != 0) std::abort();
   std::fflush(stdout);  // a child would otherwise print what is still buffered again

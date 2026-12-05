@@ -44,27 +44,29 @@ It also writes the manifest, `<long name>.eventtrace.json`, next to the `.dts`, 
 sims/verilator/generated-src/chipyard.harness.TestHarness.TracedRocketConfig/chipyard.harness.TestHarness.TracedRocketConfig.eventtrace.json
 ```
 
-Keep the manifest with the traces you record: the reader needs it, and refuses a trace whose header names a
-different manifest.
+The reader needs it with each trace, and refuses a trace whose header names a different manifest, so each run's
+[bundle](../formats.md#bundles) holds a copy.
 
 ## Recording a trace
 
 A simulation records only when it is given `+eventtrace=<path>`. Without it, the sinks still call the runtime, which
-ignores them and checks no rules. With Chipyard's make targets, pass the plusarg through `EXTRA_SIM_FLAGS`, with an
-absolute path, since the simulator runs in `sims/verilator`:
+ignores them and checks no rules. Chipyard's make targets pass it when `EVENTTRACE_OUT` names a folder: each run then
+records its bundle in `<folder>/<program>/`, with the config's manifest, copied as `<config>.eventtrace.json`, and the
+trace, `<program>.eventtrace`. A relative folder is taken from `sims/verilator`, where the simulator runs.
 
 ```sh
-make -C sims/verilator CONFIG=TracedRocketConfig run-binary BINARY=<elf> \
-  EXTRA_SIM_FLAGS=+eventtrace=$PWD/dhrystone.eventtrace
+make -C sims/verilator CONFIG=TracedRocketConfig run-binary BINARY=<elf> EVENTTRACE_OUT=$PWD/traces
+tools/eventtrace/reader/target/release/eventtrace waterfall <view> traces/dhrystone traces/dhrystone/dhrystone.waterfall
 ```
 
-The path may also be a named pipe that the reader reads from as the simulation runs, so that a long run never stores
-the whole trace:
+The trace may also go to a named pipe that the reader reads from as the simulation runs, so that a long run never
+stores the whole trace. The reader then takes the manifest and the pipe apart, and the run takes the plusarg through
+`EXTRA_SIM_FLAGS`, with an absolute path:
 
 ```sh
-mkfifo run.eventtrace
-tools/eventtrace/reader/target/release/eventtrace waterfall <view> <manifest> run.eventtrace run.waterfall &
-make -C sims/verilator ... EXTRA_SIM_FLAGS=+eventtrace=$PWD/run.eventtrace
+mkfifo dhrystone.eventtrace
+tools/eventtrace/reader/target/release/eventtrace waterfall <view> <manifest> dhrystone.eventtrace dhrystone.waterfall &
+make -C sims/verilator ... EXTRA_SIM_FLAGS=+eventtrace=$PWD/dhrystone.eventtrace
 ```
 
 ### Recording a window
@@ -105,8 +107,10 @@ Outside Chipyard, a flow does what Chipyard's harness does:
 2. Elaborate into a target directory, for example with `ChiselStage.emitSystemVerilogFile`, and pass firtool
    `--split-verilog`, as the examples do, so that it writes each file separately. With the RTL, firtool writes the
    sinks' SystemVerilog, the runtime's C++, and the generated `eventtrace_sites.h`.
-3. Write `EventTrace.manifest` to a file after elaborating.
+3. Write `EventTrace.manifest` to a file after elaborating, as `<design>.eventtrace.json`.
 4. Build the simulator from every `.sv` and `.cc` file in the target directory, with the directory on the C++ include
    path.
+5. Give each run a folder of its own as its [bundle](../formats.md#bundles): copy the manifest into it, and record
+   with `+eventtrace=<folder>/<program>.eventtrace`. `rtl/examples/common.mk` does this.
 
 The examples do exactly this with Verilator; see `rtl/examples/common.mk` and any example's `Main`.

@@ -71,11 +71,12 @@ write the trace format directly.
 
 EventTrace is a submodule of Chipyard at `tools/eventtrace`, and Chipyard builds `rtl/chisel/` as its `eventtrace`
 project. To trace a design, add `chipyard.config.WithEventTrace` to its config. Elaboration then also writes
-`<long name>.eventtrace.json`, the manifest that describes the traced events, next to the `.dts`. A simulation run
-with `+eventtrace=<path>` writes the trace to that path:
+`<long name>.eventtrace.json`, the manifest that describes the traced events, next to the `.dts`. A run with
+`EVENTTRACE_OUT` set records its [bundle](docs/formats.md#bundles), the manifest and the trace, in
+`<folder>/<program>/`:
 
 ```sh
-make -C sims/verilator CONFIG=TracedRocketConfig run-binary BINARY=<elf> EXTRA_SIM_FLAGS=+eventtrace=$PWD/run.eventtrace
+make -C sims/verilator CONFIG=TracedRocketConfig run-binary BINARY=<elf> EVENTTRACE_OUT=$PWD/traces
 ```
 
 The traced configs so far are `TracedRocketConfig` and `TracedMINV128D64RocketConfig` (Rocket with Saturn) in
@@ -84,13 +85,13 @@ Chipyard, and `TracedSodor5StageConfig` in riscv-sodor. Their annotations are on
 
 ## Reading traces
 
-To read a trace, from any producer, build the reader and pass it the manifest:
+To read a trace, from any producer, build the reader and pass it the run's bundle:
 
 ```sh
 cargo build --release --manifest-path reader/Cargo.toml
-reader/target/release/eventtrace dump <manifest> <trace>
-reader/target/release/eventtrace waterfall <view> <manifest> <trace> run.waterfall
-reader/target/release/eventtrace perfetto <view> <manifest> <trace> run.perfetto-trace
+reader/target/release/eventtrace dump <bundle>
+reader/target/release/eventtrace waterfall <view> <bundle> run.waterfall
+reader/target/release/eventtrace perfetto <view> <bundle> run.perfetto-trace
 ```
 
 A [view file](docs/reader.md#view-files) tells the converters how to draw each object type. Chipyard keeps its

@@ -76,9 +76,13 @@ with the wrong signature fails to compile, and `oet.h`:
 ```cpp
 #include "VTestTop__Dpi.h"
 #include "oet.h"
+
+OET_DESIGN("vroom");
 ```
 
-It declares the enums, object types, collections, events, and calls, and defines the DPI functions. Each DPI
+`OET_DESIGN` names the design, once in all its C++, for its manifest's file, here `vroom.eventtrace.json` (see
+[The manifest](#the-manifest)). The file then declares the enums, object types, collections, events, and calls, and
+defines the DPI functions. Each DPI
 function queues a handler, which runs once the cycle is complete and does what a Chisel event block does.
 
 ### Values
@@ -315,16 +319,18 @@ from a Chisel build of the same design, and an event that never blocks has a blo
 
 Within one file, the calls are declared top to bottom. Across files, C++ leaves the order unspecified, and in practice
 it follows the order the files are linked. So a design whose calls are spread over several files may number its sites,
-and order a cycle's handlers, differently from one build to the next. Each trace still reads correctly with the
-manifest written beside it. To keep the numbering the same across builds, keep all the calls in one file. Failing that,
-keep every call that creates objects of one type in the same file, so that the type's object IDs stay the same.
+and order a cycle's handlers, differently from one build to the next. Each trace still reads correctly in its bundle,
+with the manifest its run wrote. To keep the numbering the same across builds, keep all the calls in one file.
+Failing that, keep every call that creates objects of one type in the same file, so that the type's object IDs stay
+the same.
 
 ## The manifest
 
 When the trace opens, the library checks the declarations and writes the manifest beside the trace, as
-`<path>.json`, in the layout of a Chisel build's. Its sites have no `instance` or `source`, since a C++ site has no
-single place in the design, and every `by` field is `optional`. The trace's header carries its SHA-256, as for any
-trace.
+`<design>.eventtrace.json`, where `OET_DESIGN` gives `<design>`, so that the trace's folder is the run's
+[bundle](../formats.md#bundles). A run stops when the trace opens unless exactly one `OET_DESIGN` names the design. The
+manifest is in the layout of a Chisel build's. Its sites have no `instance` or `source`, since a C++ site has no single
+place in the design, and every `by` field is `optional`. The trace's header carries its SHA-256, as for any trace.
 
 ## What is checked
 
@@ -369,11 +375,12 @@ A traced build adds to its Verilator command, where `$EVENTTRACE` is this reposi
   `$EVENTTRACE/rtl/runtime/src/eventtrace_runtime.cc`, as absolute paths, since the makefile Verilator generates runs in
   its own directory.
 
-A run then records with `+eventtrace=<path>`, and the manifest is beside the trace:
+A run then records with `+eventtrace=<path>`, in a folder of its own, which becomes the run's bundle:
 
 ```
-./obj_dir/V<top> +eventtrace=run.trace
-eventtrace dump run.trace.json run.trace
+mkdir dhrystone
+./obj_dir/V<top> +eventtrace=dhrystone/dhrystone.eventtrace
+eventtrace dump dhrystone
 ```
 
 A build that does not trace leaves out `OET_ENABLE` and the C++ files. `rtl/examples/sv.mk` builds the examples both
@@ -394,3 +401,5 @@ checks that the other build compiles nothing of the trace.
   `rollback`, or `dropYoungest` holds exactly one event on its member.
 - A key is checked when the handler runs, where Chisel checks a literal key at elaboration.
 - `oet::fail` lets the design's C++ add checks of its own; a Chisel design has no code that runs with the trace.
+- Each run writes the manifest into its bundle, named by `OET_DESIGN`. Chisel writes it once, at elaboration, and the
+  build flow copies it into each bundle.

@@ -56,14 +56,16 @@ class Instruction(TracedObject):
     @event(lifecycle=Lifecycle.COMPLETE)
     def complete(self, cycle: int): ...
 
-with Writer("run.eventtrace", sources=[(Instruction, "core")]) as writer:
+with Writer("run/run.eventtrace", design="model", sources=[(Instruction, "core")]) as writer:
     i = Instruction(42, 0x100, writer)
     i.fetch(1)
     i.issue(2)
     i.complete(5)
 ```
 
-The writer streams the trace, holding only the chunk being built; a `.gz` path compresses it with gzip.
+The writer streams the trace, holding only the chunk being built; a `.gz` path compresses it with gzip. Beside the
+trace it writes the model's manifest, `model.eventtrace.json`, so that `run/` is the run's bundle, which the reader
+takes as a whole.
 
 ## More
 

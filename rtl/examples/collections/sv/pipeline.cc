@@ -3,6 +3,9 @@
 #include "VTestTop__Dpi.h"  // Verilator's prototypes of the design's imports, so a mismatch fails to compile
 #include "oet.h"
 
+// The design, for its manifest's name, Pipeline.eventtrace.json, as the Chisel version's.
+OET_DESIGN("Pipeline");
+
 // The stage an instruction is in, as Pipeline.scala's Stage.
 OET_ENUM(Stage,
          Decode,

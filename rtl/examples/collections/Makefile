@@ -7,16 +7,18 @@ include ../common.mk
 
 # A recording window writes the full run's events from the cycle where its start trigger fires through the cycle where
 # its stop trigger fires, which counts only events from the start. Event IDs count from the window's first event, so
-# they are left out of the comparison.
+# they are left out of the comparison. The window's run is a bundle of its own.
 WINDOW_START := event:instruction.writeback,result=7,stage=Writeback
 WINDOW_STOP  := event:instruction.squash
-$(BUILD_DIR)/window.trace: $(SIM)
+$(BUILD_DIR)/window/window.eventtrace: $(SIM)
+	mkdir -p $(BUILD_DIR)/window
+	cp $(RTL_DIR)/$(DUT).eventtrace.json $(BUILD_DIR)/window/
 	$(SIM) +eventtrace=$@ +eventtrace_start=$(WINDOW_START) +eventtrace_stop=$(WINDOW_STOP)
 
 .PHONY: check-window
 check: check-window
-check-window: $(BUILD_DIR)/run.log $(BUILD_DIR)/window.trace $(EVENTTRACE)
-	$(DUMP) $(RTL_DIR)/eventtrace_manifest.json $(BUILD_DIR)/window.trace | sed 's/ event_id=[0-9]*//' > $(BUILD_DIR)/window.log
+check-window: $(BUILD_DIR)/run.log $(BUILD_DIR)/window/window.eventtrace $(EVENTTRACE)
+	$(DUMP) $(BUILD_DIR)/window | sed 's/ event_id=[0-9]*//' > $(BUILD_DIR)/window.log
 	awk 'NR == FNR { c = substr($$2, 7) + 0; if (!s && / instruction.writeback .*result=7 /) s = c; \
 	                 if (s && !t && / instruction.squash /) t = c; next } \
 	     { c = substr($$2, 7) + 0 } s && t && c >= s && c <= t' $(BUILD_DIR)/run.log $(BUILD_DIR)/run.log \

@@ -5,8 +5,9 @@
 // state from before the clock edge, and an event's effects hold from the next cycle. The library writes the trace
 // through the shared runtime and builds the manifest from the declarations. See docs/rtl/systemverilog.md.
 //
-// This header defines the declaring macros, OET_ENUM, OET_OBJECT, and OET_FIELDS. The rest is in oet/, where each part
-// includes the one before: values.h, objects.h, events.h, collections.h, and library.h. src/ holds the implementation.
+// This header defines the declaring macros, OET_DESIGN, OET_ENUM, OET_OBJECT, and OET_FIELDS. The rest is in oet/,
+// where each part includes the one before: values.h, objects.h, events.h, collections.h, and library.h. src/ holds the
+// implementation.
 #pragma once
 
 #if __cplusplus < 202002L
@@ -14,6 +15,11 @@
 #endif
 
 #include "oet/library.h"
+
+// Names the design, once in its C++: OET_DESIGN("vroom"). The library writes the manifest as vroom.eventtrace.json in
+// the trace's folder, so that the folder is the run's bundle. The run stops when the trace opens unless exactly one
+// OET_DESIGN names the design.
+#define OET_DESIGN(Name) [[maybe_unused]] static const ::oet::detail::DesignName oet_detail_design{Name}
 
 // OET_DETAIL_FOR_EACH(m, d, a, b, ...) expands to m(d, a), m(d, b), ...: for up to 256 arguments, more than the 64
 // fields an object type or event may have. OET_DETAIL_EXPAND rescans its argument 256 times, and each rescan applies m

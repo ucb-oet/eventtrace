@@ -7,6 +7,10 @@
 
 extern "C" void oet_open(const char* path, const char* start, const char* stop);
 
+#if CASE != 19
+OET_DESIGN("rejects");
+#endif
+
 struct Cell : oet::Object {
   oet::Const<oet::UInt<4>> key;
   oet::Mutable<oet::UInt<4>> value;
@@ -107,11 +111,16 @@ oet::Rob<Cell> r{"r", 8, 4};
 #elif CASE == 18
 #define WANT "map m has 0 entries; a map has at least 1"
 oet::Map<Cell> m{"m", 0};
+#elif CASE == 19
+#define WANT "the design's C++ names no design: add OET_DESIGN(\"<name>\") to name its manifest, <name>.eventtrace.json"
+#elif CASE == 20
+#define WANT "the design's C++ names its design more than once, as rejects, again: keep one OET_DESIGN"
+namespace other_file { OET_DESIGN("again"); }  // as another C++ file of the design would
 #endif
 
 int main() {
   std::fprintf(stderr, "expect: %s\n", WANT);
-  oet_open("build/oet_rejects.trace", "", "");
+  oet_open("build/oet_rejects.eventtrace", "", "");
   std::fprintf(stderr, "the declarations were accepted\n");
   return 0;
 }

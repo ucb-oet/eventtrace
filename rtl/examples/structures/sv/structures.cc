@@ -3,6 +3,9 @@
 #include "VTestTop__Dpi.h"  // Verilator's prototypes of the design's imports, so a mismatch fails to compile
 #include "oet.h"
 
+// The design, for its manifest's name, Structures.eventtrace.json, as the Chisel version's.
+OET_DESIGN("Structures");
+
 // An instruction, from fetch until it commits or is squashed.
 struct Insn : oet::Object {
   oet::Const<oet::UInt<8>> pc;
