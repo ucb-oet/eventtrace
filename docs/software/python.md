@@ -168,16 +168,11 @@ fields, so a run that does not trace binds its instances to `None`.
 ## Timing
 
 The model passes each event's cycle, an unsigned 64-bit value, as it is. A site may record any number of events in one
-cycle. The writer writes each cycle, its events in site order, once it knows that no more events will come for it:
+cycle. The writer follows the [timing rules](producers.md#timing) that every software producer shares:
 
-- By default, the writer is `ordered`: the model records its events in cycle order, so an event at a later cycle
-  completes the cycles before it, which the writer then writes, and the trace is written as the model runs. An event
-  at an earlier cycle than the last raises.
-- A model that records events ahead of the cycle it is simulating, such as a planned instruction's whole life when it
-  issues, opens the writer with `ordered=False`. `writer.advance(cycle)` then says that no event will be recorded
-  before `cycle`: the writer writes the cycles before it and keeps holding the rest. An event before the last cycle
-  given to `advance` raises, as does an `advance` to an earlier cycle. Without `advance`, the writer holds every event
-  until the trace closes.
+- The writer is ordered by default. A model that records events ahead of the cycle it simulates opens it with
+  `ordered=False`, and calls `writer.advance(cycle)`.
+- A call the rules reject raises `ValueError`.
 
 The timing is the RTL implementations': an event's effects, such as assignments and its subject's creation or end,
 hold from the next cycle, while a blocked event describes its own cycle (see [Timing](../overview.md#timing)).

@@ -10,7 +10,8 @@ to every change.
 
 - `rtl/` holds the implementations for RTL designs, Chisel OET and SystemVerilog OET, which follow the rules below.
   `software/` holds the producers for software models, which own their time and object identity. They record events and
-  objects without the model's collections, queries, and checks, and answer only to [docs/formats.md](docs/formats.md).
+  objects without the model's collections, queries, and checks, and answer only to [docs/formats.md](docs/formats.md)
+  and to the rules every producer shares, in [docs/software/producers.md](docs/software/producers.md).
 - Chisel OET (`rtl/chisel/`) defines the model: events, objects, fields, collections, queries, and the rules elaboration
   and the runtime check. Add a new structure there first, such as a kind of collection, a query, a field property, or an
   event role, with its checks, documentation, and tests. Port it to SystemVerilog OET (`rtl/systemverilog/`) and any
