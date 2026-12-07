@@ -3,7 +3,7 @@
 use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::PathBuf;
 
-use eventtrace::{Events, Manifest, Result, text};
+use eventtrace_reader::{Events, Manifest, Result, text};
 
 use crate::{bundle, output};
 

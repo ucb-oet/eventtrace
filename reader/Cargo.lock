@@ -213,8 +213,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "eventtrace"
-version = "2.0.0"
+name = "eventtrace-reader"
+version = "3.0.0"
 dependencies = [
  "clap",
  "flate2",

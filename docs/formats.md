@@ -8,8 +8,9 @@ A trace is meaningful only with its design's manifest. The trace format, describ
 design. The manifest, written at elaboration, names what the trace's numbers refer to: each site's event, each
 event's fields, the object types, and the enums.
 
-To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace` crate in
-`reader/`: `Manifest::load` reads a manifest, and `Events::open` reads a trace with it, one decoded event at a time.
+To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace-reader`
+crate in `reader/`, imported as `eventtrace_reader`: `Manifest::load` reads a manifest, and `Events::open` reads a trace
+with it, one decoded event at a time.
 
 ## Bundles
 

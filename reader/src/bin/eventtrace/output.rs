@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::Path;
 
-use eventtrace::{Error, Result};
+use eventtrace_reader::{Error, Result};
 
 /// The file at `path`, created or emptied, to write through a buffer.
 pub fn create(path: &Path) -> Result<BufWriter<File>> {

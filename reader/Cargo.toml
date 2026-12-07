@@ -1,7 +1,7 @@
-# The reader: the eventtrace library and command, which read traces with their manifest.
+# The reader: the eventtrace-reader library and the eventtrace command, which read traces with their manifest.
 [package]
-name = "eventtrace"
-version = "2.0.0"
+name = "eventtrace-reader"
+version = "3.0.0"
 edition = "2024"
 description = "Reads EventTrace traces, and the tools built on reading them"
 publish = false

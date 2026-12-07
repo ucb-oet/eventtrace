@@ -17,10 +17,10 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 
-use eventtrace::manifest::{FieldSchema, FieldType, Lifecycle, Property, Role};
-use eventtrace::objects::Key;
-use eventtrace::text;
-use eventtrace::{Error, Event, Events, Manifest, Result, Value};
+use eventtrace_reader::manifest::{FieldSchema, FieldType, Lifecycle, Property, Role};
+use eventtrace_reader::objects::Key;
+use eventtrace_reader::text;
+use eventtrace_reader::{Error, Event, Events, Manifest, Result, Value};
 use indexmap::IndexMap;
 use prost::Message;
 
