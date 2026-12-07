@@ -60,8 +60,9 @@ The manifest is a JSON object with four lists.
   width). A field that some site leaves `Absent` has `"optional": true`. The field `by` of `abort` or `blocked` has
   `"role": "aborted_by"` or `"role": "blocked_by"`.
 
-`objects`: one entry per object type, sorted by name, with its fields in declaration order. Each field also has its
-`property`: `const`, `setOnce`, or `mutable`. A field declared with `parent` has `"role": "parent"`.
+`objects`: one entry per object type, sorted by name, with its fields in declaration order. In an RTL manifest, each
+field also has its `property`: `const`, `setOnce`, or `mutable`, which the RTL runtime enforces; a software producer's
+manifest leaves `property` out, since nothing checks it there. A field declared with `parent` has `"role": "parent"`.
 
 `enums`: each enum that some field uses, by its simple name, with its variants' values:
 

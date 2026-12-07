@@ -117,7 +117,8 @@ same time get separate lanes.
 order: each object is followed by its children, the objects that name it as their parent. The file is illilouette's
 `waterfall.proto`, of which `proto/waterfall.proto` is a copy. Open it in illilouette.
 
-A row's fields are the object's `const` fields, as its create event set them.
+A row's fields are the object's `const` fields, as its create event set them. For a manifest that gives no properties,
+as a software producer's does, they are all of the create event's fields but the stage.
 
 Software producers may declare counters in the manifest; `perfetto` exports them on separate tracks. See
 [the format](formats.md#optional-metadata-from-software-producers).
