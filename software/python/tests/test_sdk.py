@@ -14,7 +14,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Annotated
 
-from eventtrace import (
+from eventtrace_py import (
     I64,
     U32,
     U64,

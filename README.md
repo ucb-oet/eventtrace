@@ -118,8 +118,9 @@ launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by defaul
 
 ## Versions
 
-The Python producer and the reader each have their own version, in `software/python/pyproject.toml` and
-`reader/Cargo.toml`, and a release of one is a tag on `main` named for it, such as `python/v1.0.0` or `reader/v1.0.0`.
+The Python producer, `eventtrace-py`, and the reader each have their own version, in
+`software/python/pyproject.toml` and `reader/Cargo.toml`, and a release of one is a tag on `main` named for it, such
+as `python/v1.0.0` or `reader/v1.0.0`.
 A change that keeps compatibility moves only the changed package's minor or patch version. A breaking change, such as
 a new trace format, moves every package's major version together, so packages that share a major version read and
 write the same traces.

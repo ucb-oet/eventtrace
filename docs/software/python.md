@@ -3,10 +3,11 @@
 
 # Recording from Python
 
-The Python producer, the `eventtrace` package in `software/python/`, records a Python model's events. A software
-model already owns its time and its objects, so the producer only declares them and records what the model reports:
-it keeps no copy of the objects' state and has no collections or queries. It writes the same trace and manifest as
-the RTL implementations, so the reader and viewers read the recording as they read an RTL design's (see
+The Python producer, the `eventtrace-py` package in `software/python/`, imported as `eventtrace_py`, records a Python
+model's events. A software model already owns its time and its objects, so the producer only declares them and
+records what the model reports: it keeps no copy of the objects' state and has no collections or queries. It writes
+the same trace and manifest as the RTL implementations, so the reader and viewers read the recording as they read an
+RTL design's (see
 [Overview](../overview.md)).
 
 ## Installing
@@ -16,9 +17,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v3.0.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
+uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v3.0.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -33,7 +34,7 @@ The model declares its object types and events on its own classes, and calls the
 
 ```python
 from enum import IntEnum
-from eventtrace import (
+from eventtrace_py import (
     Const, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
     Writer, event, object_type,
 )

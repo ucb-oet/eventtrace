@@ -3,10 +3,10 @@
 
 # EventTrace Python producer
 
-The `eventtrace` package records a Python model's events as an EventTrace trace and its JSON manifest. A software
-model already owns its time and object identity, so the package only declares the model's object types and events
-and records what the model reports: each call gives the cycle and the object's ID. It needs Python 3.11 or newer and
-has no dependencies: no Chipyard, Chisel, or Rust toolchain.
+The `eventtrace-py` package, imported as `eventtrace_py`, records a Python model's events as an EventTrace trace and
+its JSON manifest. A software model already owns its time and object identity, so the package only declares the
+model's object types and events and records what the model reports: each call gives the cycle and the object's ID. It
+needs Python 3.11 or newer and has no dependencies: no Chipyard, Chisel, or Rust toolchain.
 
 ## Installing
 
@@ -14,7 +14,7 @@ Install a release from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace @ git+https://github.com/ucb-oet/eventtrace@python/v2.0.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v3.0.0#subdirectory=software/python"
 ```
 
 [Installing](https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md#installing) also gives the uv
@@ -28,7 +28,7 @@ empty.
 
 ```python
 from enum import IntEnum
-from eventtrace import (
+from eventtrace_py import (
     Const, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
     Writer, event, object_type,
 )
