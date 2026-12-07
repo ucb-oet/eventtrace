@@ -7,7 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .schema import U64, Lifecycle, TracedObject, field
+from .schema import U64, TracedObject, field
 
 
 MAGIC = b"UCBOET"
@@ -109,10 +109,7 @@ class Writer:
                 event_name = name + "." + method_name
                 schema = {
                     "name": event_name,
-                    "fields": [
-                        {k: v for k, v in f.schema.items() if k != "property"}
-                        for f in fields
-                    ],
+                    "fields": [f.schema for f in fields],
                 }
                 if is_object:
                     schema["subject"] = name
@@ -215,10 +212,6 @@ class Writer:
                 f"unregistered trace source {type(source).__name__} in scope {key[1]!r}"
             )
         site, fields = self._sites[key]
-        if descriptor.lifecycle is Lifecycle.CREATE:
-            for f in source.__eventtrace_fields__:
-                if f.schema.get("property") == "const":
-                    values[f.name] = getattr(source, f.name)
         # The code, the subject if the event has one, the mask of absent optional
         # fields if it has any, where bit j stands for its j-th optional field, and
         # the present values.

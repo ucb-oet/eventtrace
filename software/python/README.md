@@ -29,7 +29,7 @@ as it runs. Event methods are declarations that the package replaces with record
 ```python
 from enum import IntEnum
 from eventtrace_py import (
-    Const, Events, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
+    Events, Extra, Field, Identity, Lifecycle, TracedObject, U32, U64,
     Writer, event, object_type,
 )
 
@@ -40,8 +40,8 @@ class Stage(IntEnum):
 @object_type(name="instruction")
 class Instruction(TracedObject):
     id: Identity[U64]
-    pc: Const[U32]
-    stage: Mutable[Stage]
+    pc: Field[U32]          # the instruction holds it, so events read it
+    stage: Extra[Stage]     # trace-only, so events take it or set it
 
     def __init__(self, id, pc, writer):
         self.id, self.pc = id, pc
@@ -49,7 +49,7 @@ class Instruction(TracedObject):
 
     class et(Events):
         @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
-        def fetch(self, cycle: int): ...
+        def fetch(self, cycle: int, pc: U32): ...
 
         @event
         def issue(self, cycle: int, stage: Stage = Stage.Execute): ...

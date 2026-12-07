@@ -65,20 +65,20 @@ class _Marker:
         return Annotated[ty, cls]
 
 
-class Const(_Marker):
-    """Marks a const object field: the create event carries it, read from the object."""
+class Field(_Marker):
+    """Marks an object field the object holds, as an attribute or a property.
+
+    An event parameter of its name is read from the object rather than passed.
+    """
 
     pass
 
 
-class SetOnce(_Marker):
-    """Marks a setOnce object field: unset at first, then assigned at most once."""
+class Extra(_Marker):
+    """Marks a trace-only object field, which the object does not hold.
 
-    pass
-
-
-class Mutable(_Marker):
-    """Marks a mutable object field, which events may assign any number of times."""
+    Events record it as a parameter, or set it by a constant given to `@event`.
+    """
 
     pass
 
@@ -115,8 +115,11 @@ class Id:
 
 
 @dataclass
-class Field:
-    """A declared field: its manifest entry, and what encoding a value of it needs."""
+class FieldSpec:
+    """A declared field: its manifest entry, what encoding a value of it needs, and its marker.
+
+    `held` is a `Field` the object holds, `extra` a trace-only `Extra` field.
+    """
 
     name: str
     schema: dict
@@ -125,6 +128,8 @@ class Field:
     optional: bool = False
     counter: bool = False
     identity: bool = False
+    held: bool = False
+    extra: bool = False
 
     def encode(self, value):
         """Checks `value` against the field and returns the integer the trace carries.
@@ -160,11 +165,11 @@ class Field:
 
 
 def field(name, annotation):
-    """Builds the Field that a type annotation declares.
+    """Builds the FieldSpec that a type annotation declares.
 
     Unwraps Annotated metadata and Optional, which makes the field optional, and takes
     the type from Id[T], bool, an IntEnum, or an int with a UInt or SInt width, and the
-    property, role, counter, and identity from the markers. Raises TypeError for an
+    role, counter, identity, held, and extra from the markers. Raises TypeError for an
     annotation it cannot encode.
     """
     metadata = []
@@ -207,13 +212,6 @@ def field(name, annotation):
         raise TypeError(
             f"{name}: use an explicit integer width, bool, IntEnum, or Id[T]"
         )
-    for marker, property_ in (
-        (Const, "const"),
-        (SetOnce, "setOnce"),
-        (Mutable, "mutable"),
-    ):
-        if marker in metadata:
-            schema["property"] = property_
     role = next((m for m in metadata if isinstance(m, Role)), None)
     if role:
         if not ref:
@@ -221,7 +219,7 @@ def field(name, annotation):
         schema["role"] = role.value
     if optional:
         schema["optional"] = True
-    return Field(
+    return FieldSpec(
         name,
         schema,
         enum,
@@ -229,13 +227,15 @@ def field(name, annotation):
         optional,
         Counter in metadata,
         Identity in metadata,
+        Field in metadata,
+        Extra in metadata,
     )
 
 
 def object_fields(cls):
     """An object class's fields, from its annotations and its properties' return types.
 
-    Keeps the identity field and the fields with a property marker.
+    Keeps the Identity field and the Field and Extra ones; other annotations are the model's own.
     """
     hints = get_type_hints(cls, localns={cls.__name__: cls}, include_extras=True)
     for name, member in inspect.getmembers(cls):
@@ -249,7 +249,7 @@ def object_fields(cls):
     for name, annotation in hints.items():
         if get_origin(annotation) is Annotated:
             f = field(name, annotation)
-            if f.identity or "property" in f.schema:
+            if f.identity or f.held or f.extra:
                 fields.append(f)
     return fields
 
@@ -339,16 +339,20 @@ def object_type(*, name):
     """Class decorator declaring a TracedObject subclass as the object type `name`."""
 
     def decorate(cls):
-        """Records `cls`'s name and fields, checking it has one unsigned identity."""
+        """Records `cls`'s name and fields, checking it has one unsigned identity and gives each field one marker."""
         if not issubclass(cls, TracedObject):
             raise TypeError("traced objects must inherit TracedObject")
         cls.__eventtrace_name__ = name
         fields = object_fields(cls)
+        for f in fields:
+            if f.identity + f.held + f.extra > 1:
+                raise TypeError(f"{name}.{f.name}: mark a field Identity, Field, or Extra, one of them")
         ids = [f for f in fields if f.identity]
         if len(ids) != 1 or ids[0].schema["type"] != "UInt":
             raise TypeError(f"{name}: declare exactly one unsigned Identity field")
         cls.__eventtrace_identity__ = ids[0]
         cls.__eventtrace_fields__ = [f for f in fields if not f.identity]
+        cls.__eventtrace_held__ = frozenset(f.name for f in fields if f.held)
         return cls
 
     return decorate
@@ -382,11 +386,11 @@ class Event:
             raise TypeError("lifecycle must be a Lifecycle value")
 
     def fields(self, cls):
-        """The event's fields on source class `cls`, sorted by name.
+        """The event's fields on source class `cls`, sorted by name: its parameters after cycle, and its constants.
 
-        They are its parameters after cycle, its constants, and, for a create event,
-        every const field of the object. Raises TypeError for a field that disagrees
-        with the object's declaration of it.
+        A constant sets one of the object's Extra fields. A parameter named after one of the object's fields must
+        have its type, and a create event must record the object's parent, if it has one. Raises TypeError
+        otherwise.
         """
         hints = get_type_hints(self.function, include_extras=True)
         result = {
@@ -396,32 +400,28 @@ class Event:
         }
         declared = {f.name: f for f in getattr(cls, "__eventtrace_fields__", [])}
         for name in self.constants:
-            if name not in declared:
-                raise TypeError(
-                    f"{name}: event constants must name a declared object field"
-                )
+            if name not in declared or not declared[name].extra:
+                raise TypeError(f"{name}: an event constant sets one of the object's Extra fields")
             if name in result:
                 raise TypeError(f"{name}: declared as both a parameter and a constant")
             result[name] = declared[name]
+        for f in result.values():
+            if f.name in declared and f.schema != declared[f.name].schema:
+                raise TypeError(f"{f.name}: event field disagrees with its object field")
         if self.lifecycle is Lifecycle.CREATE:
             for f in declared.values():
-                if f.schema.get("property") == "const":
-                    if f.name in result:
-                        raise TypeError(
-                            f"{f.name}: const fields are extracted from the object"
-                        )
-                    result[f.name] = f
-        for f in result.values():
-            if f.name in declared:
-                expected = {
-                    k: v for k, v in declared[f.name].schema.items() if k != "property"
-                }
-                actual = {k: v for k, v in f.schema.items() if k != "property"}
-                if expected != actual:
-                    raise TypeError(
-                        f"{f.name}: event field disagrees with its object field"
-                    )
+                if f.schema.get("role") == Role.PARENT.value and f.name not in result:
+                    raise TypeError(f"{f.name}: the create event records the object's parent")
         return sorted(result.values(), key=lambda f: f.name)
+
+    def call_signature(self, cls):
+        """The signature a call on an object of `cls` binds: the method's, without the fields the object holds."""
+        held = getattr(cls, "__eventtrace_held__", frozenset())
+        cached = self.__dict__.setdefault("_call_signatures", {})
+        if cls not in cached:
+            parameters = [p for p in self.signature.parameters.values() if p.name not in held]
+            cached[cls] = self.signature.replace(parameters=parameters)
+        return cached[cls]
 
 
 def event(function=None, *, lifecycle=None, blocks=False, **constants):
@@ -433,21 +433,24 @@ def event(function=None, *, lifecycle=None, blocks=False, **constants):
 
         @wraps(fn)
         def emit(self, *args, **kwargs):
-            """Records the call, with the constants, as one event at `cycle`.
+            """Records the call, with the constants and the fields the source holds, as one event at `cycle`.
 
-            `self` is the Events bound to the source, which records the event. Does nothing while the source is
-            unbound.
+            `self` is the Events bound to the source, which records the event. A parameter named after a Field of
+            the source is read from it, and passing it raises TypeError. Does nothing while the source is unbound.
             """
             source = self._source
             writer = getattr(source, "_eventtrace_writer", None)
             if writer is None:
                 return
-            bound = descriptor.signature.bind(self, *args, **kwargs)
+            bound = descriptor.call_signature(type(source)).bind(self, *args, **kwargs)
             bound.apply_defaults()
             values = dict(bound.arguments)
             del values["self"]
             cycle = values.pop("cycle")
             values.update(descriptor.constants)
+            held = getattr(type(source), "__eventtrace_held__", frozenset())
+            for name in held.intersection(descriptor.signature.parameters):
+                values[name] = getattr(source, name)
             writer._emit(source, descriptor, cycle, values)
 
         emit.__eventtrace_event__ = descriptor

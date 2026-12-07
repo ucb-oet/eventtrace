@@ -36,7 +36,7 @@ the events through that name as it runs:
 ```python
 from enum import IntEnum
 from eventtrace_py import (
-    Const, Events, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
+    Events, Extra, Field, Identity, Lifecycle, TracedObject, U32, U64,
     Writer, event, object_type,
 )
 
@@ -47,8 +47,8 @@ class Stage(IntEnum):
 @object_type(name="instruction")
 class Instruction(TracedObject):
     id: Identity[U64]
-    pc: Const[U32]
-    stage: Mutable[Stage]
+    pc: Field[U32]          # the instruction holds it
+    stage: Extra[Stage]     # trace-only: the instruction does not hold it
 
     def __init__(self, id, pc, writer):
         self.id, self.pc = id, pc
@@ -56,7 +56,7 @@ class Instruction(TracedObject):
 
     class et(Events):
         @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
-        def fetch(self, cycle: int): ...
+        def fetch(self, cycle: int, pc: U32): ...
 
         @event
         def issue(self, cycle: int, stage: Stage = Stage.Execute): ...
@@ -66,14 +66,14 @@ class Instruction(TracedObject):
 
 with Writer("run/run.eventtrace", design="model", sources=[(Instruction, "core")]) as writer:
     i = Instruction(42, 0x100, writer)
-    i.et.fetch(1)
+    i.et.fetch(1)       # pc read from the instruction
     i.et.issue(2)
     i.et.complete(5)
 ```
 
 This writes the run's [bundle](../formats.md#bundles), `run/`: the trace, `run.eventtrace`, and beside it the model's
-manifest, `model.eventtrace.json`. Instruction 42 is created at cycle 1 in `Fetch`, moves to `Execute` at cycle 2, and
-completes at cycle 5.
+manifest, `model.eventtrace.json`. Instruction 42 is created at cycle 1 in `Fetch` at PC 0x100, moves to `Execute` at
+cycle 2, and completes at cycle 5.
 
 ## Object types
 
@@ -82,13 +82,16 @@ fields are its annotations, and the return annotations of its properties, that c
 
 - `Identity[T]`: the object's ID. Every object type has exactly one, of an unsigned type. The model chooses the IDs;
   they must be unique within the type for the recording, and may be sparse.
-- `Const[T]`: set when the object is created. The create event reads it from the object, so it may be a property,
-  such as a `bits` property that returns the instruction's encoding.
-- `SetOnce[T]`: unset at first, then assigned at most once.
-- `Mutable[T]`: assigned by any number of events.
+- `Field[T]`: a field the object holds, as an attribute or a property, such as a `bits` property that returns the
+  instruction's encoding. An event parameter of its name is read from the object: the call leaves it out, and passing
+  it raises.
+- `Extra[T]`: a trace-only field, which the object does not hold, such as the stage of a model that knows where an
+  instruction is from the structure holding it. Events record it as a parameter, or set it by a constant.
 
-Annotations without a marker are the model's own and are not traced. An `Id` field with `Role.PARENT` names the
-object's parent, as `parent: Const[Annotated[Id[Packet], Role.PARENT]]`.
+Annotations without a marker are the model's own and are not traced. A `Field` that is an `Id` with `Role.PARENT`
+names the object's parent, as `parent: Field[Annotated[Id[Packet], Role.PARENT]]`, and the create event must record
+it, as a parameter of its name. The manifest lists the fields without the RTL's properties (see
+[the manifest](../formats.md#the-manifest)).
 
 ## Values
 
@@ -122,11 +125,10 @@ records the event instead. Its first parameters are `self` and `cycle`, and each
 with its type. `*args` and `**kwargs` are not allowed. The event's name is the object type's name and the method's, as
 `instruction.issue`.
 
-- `lifecycle=Lifecycle.CREATE`, `COMPLETE`, or `ABORT` makes the event create or end its subject. A create event
-  also carries every `const` field of the object, read from it, so it cannot declare those as parameters.
-- A field with the name of one of the subject's fields assigns it, from the next cycle. Its type must be the object
-  field's. The field may be a parameter, with or without a default, as `stage` in `issue`, or a constant given to
-  `@event`, as `stage=Stage.Fetch` in `fetch`.
+- `lifecycle=Lifecycle.CREATE`, `COMPLETE`, or `ABORT` makes the event create or end its subject.
+- A field with the name of one of the subject's fields records it, from the next cycle, and has its type. A `Field`
+  is read from the object, as `pc` in `fetch`. An `Extra` field is a parameter, with or without a default, as `stage`
+  in `issue`, or a constant given to `@event`, as `stage=Stage.Fetch` in `fetch`.
 - `blocks=True` says that the event finds its subject blocked, waiting rather than making progress. Record it when the
   wait begins, and again only if its cause changes; the subject's next change of the stage that the view draws, or its
   end, ends the wait. A field with `Role.BLOCKED_BY` names what it waits on:
@@ -206,8 +208,8 @@ When a class is declared:
 When the writer opens:
 
 - each event field's type and role;
-- that an event's constants name its subject's fields, that event fields named after an object field have its type,
-  and that a create event does not take its `const` fields as parameters;
+- that an event's constants name its subject's `Extra` fields, that event fields named after an object field have
+  its type, and that a create event records the object's parent, if it has one;
 - that an event has at most 64 optional fields;
 - that every `Id` field's type is registered;
 - that declarations of one object type, event, or enum name agree;
@@ -219,9 +221,8 @@ When an event is recorded: that its source is registered with its scope, that th
 writer advanced to, that the writer is open, and that every value has its field's type and fits its width, or is absent
 only where the field is optional. A call that fails raises before recording anything, so the trace stays as it was.
 
-The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, that
-an object is created before its other events and has none after it ends, and that a `setOnce` field is assigned at
-most once.
+The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, and
+that an object is created before its other events and has none after it ends.
 
 ## Converting a recording
 
@@ -249,6 +250,7 @@ PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace 
 - The model owns its objects: it chooses their IDs, and nothing tracks their lifetimes or fields, so the model must
   keep the rules the RTL runtime checks.
 - There are no collections or queries. The model calls an event on the object it acts on.
+- An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
 - Declarations are checked when the class is declared and when the writer opens, and values when they are recorded,
   rather than at elaboration.
 - Counters exist only here.

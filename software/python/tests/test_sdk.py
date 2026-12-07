@@ -18,13 +18,13 @@ from eventtrace_py import (
     I64,
     U32,
     U64,
-    Const,
     Counter,
     Events,
+    Extra,
+    Field,
     Id,
     Identity,
     Lifecycle,
-    Mutable,
     Role,
     TracedObject,
     TraceSource,
@@ -43,8 +43,8 @@ class Location(IntEnum):
 @object_type(name="instruction")
 class Instruction(TracedObject):
     id: Identity[U64]
-    pc: Const[U32]
-    location: Mutable[Location]
+    pc: Field[U32]
+    location: Extra[Location]
 
     def __init__(self, id, pc, writer=None, scope="core"):
         self.id, self.pc = id, pc
@@ -52,13 +52,13 @@ class Instruction(TracedObject):
         self.extractions = 0
 
     @property
-    def bits(self) -> Const[U32]:
+    def bits(self) -> Field[U32]:
         self.extractions += 1
         return 0x13
 
     class et(Events):
         @event(lifecycle=Lifecycle.CREATE, location=Location.Fetch)
-        def fetch(self, cycle: int): ...
+        def fetch(self, cycle: int, pc: U32, bits: U32): ...
 
         @event(location=Location.S1)
         def enter_s1(self, cycle: int): ...
@@ -91,6 +91,47 @@ class Registers(TraceSource):
     class et(Events):
         @event
         def write(self, cycle: int, index: U32, value: Counter[U64]): ...
+
+
+@object_type(name="packet")
+class Packet(TracedObject):
+    id: Identity[U64]
+
+    def __init__(self, id):
+        self.id = id
+
+
+@object_type(name="child")
+class Child(TracedObject):
+    id: Identity[U64]
+    packet: Field[Annotated[Id[Packet], Role.PARENT]]
+
+    def __init__(self, id, packet):
+        self.id, self.packet = id, packet
+
+    class et(Events):
+        @event(lifecycle=Lifecycle.CREATE)
+        def make(self, cycle: int, packet: Annotated[Id[Packet], Role.PARENT]): ...
+
+
+@object_type(name="orphan")
+class Orphan(TracedObject):
+    id: Identity[U64]
+    packet: Field[Annotated[Id[Packet], Role.PARENT]]
+
+    class et(Events):
+        @event(lifecycle=Lifecycle.CREATE)
+        def make(self, cycle: int): ...
+
+
+@object_type(name="fixed")
+class Fixed(TracedObject):
+    id: Identity[U64]
+    pc: Field[U32]
+
+    class et(Events):
+        @event(pc=4)
+        def go(self, cycle: int): ...
 
 
 class SDKTests(unittest.TestCase):
@@ -232,6 +273,37 @@ class SDKTests(unittest.TestCase):
                 class et(Events):
                     @event
                     def write(self, cycle: int, index): ...
+
+    def test_held_fields_are_read_and_extra_fields_passed(self):
+        with self.writer() as writer:
+            a = Instruction(1, 0x100, writer)
+            with self.assertRaises(TypeError):
+                a.et.fetch(1, pc=0x104)  # a field the object holds is read, not passed
+            a.et.fetch(1)
+            a.et.issue(2, location=Location.Execute)  # an Extra field is passed
+        manifest = json.loads(writer.manifest_path.read_bytes())
+        instruction = next(o for o in manifest["objects"] if o["name"] == "instruction")
+        self.assertEqual([f["name"] for f in instruction["fields"]], ["pc", "location", "bits"])
+        self.assertTrue(all("property" not in f for f in instruction["fields"]))
+        if self.binary:
+            dump = subprocess.check_output(
+                [self.binary, "dump", str(writer.manifest_path), str(writer.path)], text=True
+            )
+            self.assertIn("bits=0x00000013 location=Fetch pc=0x00000100", dump)
+
+    def test_the_parent_is_read_at_create(self):
+        sources = [(Packet, "core"), (Child, "core")]
+        with Writer(self.root / "run.eventtrace", design="core", sources=sources) as writer:
+            Child(5, 3).bind_trace(writer, scope="core").et.make(1)
+        if self.binary:
+            dump = subprocess.check_output(
+                [self.binary, "dump", str(writer.manifest_path), str(writer.path)], text=True
+            )
+            self.assertIn("child.make subject=child#5 packet=packet#3", dump)
+        with self.assertRaisesRegex(TypeError, "records the object's parent"):
+            Writer(self.root / "orphan.eventtrace", design="core", sources=[(Packet, "core"), (Orphan, "core")])
+        with self.assertRaisesRegex(TypeError, "sets one of the object's Extra fields"):
+            Writer(self.root / "fixed.eventtrace", design="core", sources=[(Fixed, "core")])
 
     def test_events_have_their_own_namespace(self):
         with self.writer() as writer:
