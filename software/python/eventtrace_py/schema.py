@@ -254,8 +254,66 @@ def object_fields(cls):
     return fields
 
 
+class Events:
+    """The base of the class that holds a source's events, nested in the source class.
+
+    A source class declares its events in one nested subclass, by convention `class et(Events)`, so that they do not
+    share a namespace with the model's own methods. On an instance of the source, the nested class's attribute is an
+    instance of it bound to that source, whose event methods record with the source as their subject: `uop.et.fetch(c)`.
+    """
+
+    __slots__ = ("_source",)
+
+    def __init__(self, source):
+        """Binds the events to `source`, the instance they record for."""
+        self._source = source
+
+
+class _EventsAttribute:
+    """Stands in a source class for its nested Events class.
+
+    Read from an instance, it gives the Events bound to that instance; read from the class, the Events class itself,
+    so that a subclass can extend it as `class et(Base.et)`.
+    """
+
+    def __init__(self, events):
+        """Holds `events`, the nested Events class."""
+        self.events = events
+
+    def __get__(self, source, owner=None):
+        """Returns the events bound to `source`, or the Events class when read from the class."""
+        return self.events if source is None else self.events(source)
+
+
 class TraceSource:
-    """A model component connected to a shared writer; no simulation state."""
+    """A model component connected to a shared writer; no simulation state.
+
+    Its events are declared in a nested Events class (see `Events`), which a subclass inherits.
+    """
+
+    def __init_subclass__(cls, **kwargs):
+        """Finds the class's nested Events class, and replaces it with an attribute that binds it.
+
+        Raises TypeError for an event method declared on the class itself, or for more than one nested Events class.
+        A class without one inherits its base's.
+        """
+        super().__init_subclass__(**kwargs)
+        for name, member in vars(cls).items():
+            if hasattr(member, "__eventtrace_event__"):
+                raise TypeError(
+                    f"{cls.__name__}.{name}: declare events in a nested Events class, as `class et(Events)`"
+                )
+        nested = [
+            (name, member)
+            for name, member in vars(cls).items()
+            if inspect.isclass(member) and issubclass(member, Events)
+        ]
+        if len(nested) > 1:
+            names = ", ".join(name for name, _ in nested)
+            raise TypeError(f"{cls.__name__}: declare its events in one nested Events class, not {names}")
+        for name, events in nested:
+            setattr(cls, name, _EventsAttribute(events))
+            cls.__eventtrace_events__ = events
 
     def bind_trace(self, writer, *, scope=""):
         """Sends this source's events to `writer`, under `scope`; returns self.
@@ -377,9 +435,11 @@ def event(function=None, *, lifecycle=None, blocks=False, **constants):
         def emit(self, *args, **kwargs):
             """Records the call, with the constants, as one event at `cycle`.
 
-            Does nothing while the source is unbound.
+            `self` is the Events bound to the source, which records the event. Does nothing while the source is
+            unbound.
             """
-            writer = getattr(self, "_eventtrace_writer", None)
+            source = self._source
+            writer = getattr(source, "_eventtrace_writer", None)
             if writer is None:
                 return
             bound = descriptor.signature.bind(self, *args, **kwargs)
@@ -388,7 +448,7 @@ def event(function=None, *, lifecycle=None, blocks=False, **constants):
             del values["self"]
             cycle = values.pop("cycle")
             values.update(descriptor.constants)
-            writer._emit(self, descriptor, cycle, values)
+            writer._emit(source, descriptor, cycle, values)
 
         emit.__eventtrace_event__ = descriptor
         return emit

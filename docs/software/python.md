@@ -30,12 +30,13 @@ python3 -m pip install -e ./software/python
 
 ## An example
 
-The model declares its object types and events on its own classes, and calls the events as it runs:
+The model declares its object types on its own classes, and each one's events in a class nested in it, `et`. It calls
+the events through that name as it runs:
 
 ```python
 from enum import IntEnum
 from eventtrace_py import (
-    Const, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
+    Const, Events, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
     Writer, event, object_type,
 )
 
@@ -53,20 +54,21 @@ class Instruction(TracedObject):
         self.id, self.pc = id, pc
         self.bind_trace(writer, scope="core")
 
-    @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
-    def fetch(self, cycle: int): ...
+    class et(Events):
+        @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
+        def fetch(self, cycle: int): ...
 
-    @event
-    def issue(self, cycle: int, stage: Stage = Stage.Execute): ...
+        @event
+        def issue(self, cycle: int, stage: Stage = Stage.Execute): ...
 
-    @event(lifecycle=Lifecycle.COMPLETE)
-    def complete(self, cycle: int): ...
+        @event(lifecycle=Lifecycle.COMPLETE)
+        def complete(self, cycle: int): ...
 
 with Writer("run/run.eventtrace", design="model", sources=[(Instruction, "core")]) as writer:
     i = Instruction(42, 0x100, writer)
-    i.fetch(1)
-    i.issue(2)
-    i.complete(5)
+    i.et.fetch(1)
+    i.et.issue(2)
+    i.et.complete(5)
 ```
 
 This writes the run's [bundle](../formats.md#bundles), `run/`: the trace, `run.eventtrace`, and beside it the model's
@@ -106,9 +108,18 @@ the object a blocked subject waits on, `Role.ABORTED_BY` for the object that abo
 
 ## Events
 
-`@event` turns a method into an event. Its body is never run, so it holds only `...`; the method records the event
-instead. Its first parameters are `self` and `cycle`, and each other parameter is a field, annotated with its type.
-`*args` and `**kwargs` are not allowed. The event's name is the object type's name and the method's, as
+A source class declares its events in one class nested in it, a subclass of `Events`, named `et` by convention. The
+nested class gives the events a namespace of their own, so an event may share its name with one of the model's own
+methods: `uop.et.fetch(cycle)` records the event, and `uop.fetch()` is the model's. Read from an instance, `et` is the
+events bound to that instance, which they record for; read from the class, it is the nested class itself.
+
+- An `@event` method declared on the source class itself, or a second nested `Events` class, is an error.
+- A subclass that declares no nested class inherits its base's events. One that adds events extends its base's class,
+  as `class et(Base.et)`, and has its base's events as well.
+
+`@event` turns a method of the nested class into an event. Its body is never run, so it holds only `...`; the method
+records the event instead. Its first parameters are `self` and `cycle`, and each other parameter is a field, annotated
+with its type. `*args` and `**kwargs` are not allowed. The event's name is the object type's name and the method's, as
 `instruction.issue`.
 
 - `lifecycle=Lifecycle.CREATE`, `COMPLETE`, or `ABORT` makes the event create or end its subject. A create event
@@ -137,8 +148,12 @@ fields, the counter's keys, within its source's scope, and plots the counter's v
 
 ```python
 class Registers(TraceSource):
-    @event
-    def write(self, cycle: int, index: U32, value: Counter[U64]): ...
+    class et(Events):
+        @event
+        def write(self, cycle: int, index: U32, value: Counter[U64]): ...
+
+registers = Registers().bind_trace(writer, scope="core")
+registers.et.write(7, 3, 0x2a)  # at cycle 7, register 3 holds 0x2a
 ```
 
 ## The writer
@@ -151,7 +166,7 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
 
 - The manifest has every declared event, recorded or not, and one site for each event method of each registered
   pair. A site's `instance` is its scope and its `source` the method's file and line. Sites are numbered in
-  registration order, and within a class in definition order, base classes first.
+  registration order, and within a class in the definition order of its nested `Events` class, base classes first.
 - The manifest goes beside the trace, as `<design>.eventtrace.json`, so that the trace's folder is the run's
   bundle; the writer creates the folder if it does not exist. Give each run a folder of its own. The trace is gzipped
   when its path ends in `.gz`, and the reader detects that.
@@ -184,6 +199,7 @@ When a class is declared:
 
 - each object field's type, its marker, and its role, which needs an `Id`;
 - one unsigned `Identity` per object type;
+- that a source class declares its events in one nested `Events` class, and none on itself;
 - that each event method starts with `self` and `cycle`, annotates every other parameter, has no `*args` or
   `**kwargs`, and has a `Lifecycle`, if any.
 

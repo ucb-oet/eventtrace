@@ -22,14 +22,14 @@ form, and how to install from a checkout to work on the package.
 
 ## An example
 
-The model declares its object types and events on its own classes, binds each object to a `Writer`, and calls the
-events as it runs. Event methods are declarations that the package replaces with recorders, so their bodies stay
-empty.
+The model declares its object types on its own classes, and each one's events in a class nested in it, `et`, so that
+they never clash with the model's own methods. It binds each object to a `Writer`, and calls the events through `et`
+as it runs. Event methods are declarations that the package replaces with recorders, so their bodies stay empty.
 
 ```python
 from enum import IntEnum
 from eventtrace_py import (
-    Const, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
+    Const, Events, Identity, Lifecycle, Mutable, TracedObject, U32, U64,
     Writer, event, object_type,
 )
 
@@ -47,20 +47,21 @@ class Instruction(TracedObject):
         self.id, self.pc = id, pc
         self.bind_trace(writer, scope="core")
 
-    @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
-    def fetch(self, cycle: int): ...
+    class et(Events):
+        @event(lifecycle=Lifecycle.CREATE, stage=Stage.Fetch)
+        def fetch(self, cycle: int): ...
 
-    @event
-    def issue(self, cycle: int, stage: Stage = Stage.Execute): ...
+        @event
+        def issue(self, cycle: int, stage: Stage = Stage.Execute): ...
 
-    @event(lifecycle=Lifecycle.COMPLETE)
-    def complete(self, cycle: int): ...
+        @event(lifecycle=Lifecycle.COMPLETE)
+        def complete(self, cycle: int): ...
 
 with Writer("run/run.eventtrace", design="model", sources=[(Instruction, "core")]) as writer:
     i = Instruction(42, 0x100, writer)
-    i.fetch(1)
-    i.issue(2)
-    i.complete(5)
+    i.et.fetch(1)
+    i.et.issue(2)
+    i.et.complete(5)
 ```
 
 The writer streams the trace, holding only the chunk being built; a `.gz` path compresses it with gzip. Beside the

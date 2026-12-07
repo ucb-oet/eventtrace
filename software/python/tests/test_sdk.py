@@ -20,6 +20,7 @@ from eventtrace_py import (
     U64,
     Const,
     Counter,
+    Events,
     Id,
     Identity,
     Lifecycle,
@@ -55,33 +56,41 @@ class Instruction(TracedObject):
         self.extractions += 1
         return 0x13
 
-    @event(lifecycle=Lifecycle.CREATE, location=Location.Fetch)
-    def fetch(self, cycle: int): ...
+    class et(Events):
+        @event(lifecycle=Lifecycle.CREATE, location=Location.Fetch)
+        def fetch(self, cycle: int): ...
 
-    @event(location=Location.S1)
-    def enter_s1(self, cycle: int): ...
+        @event(location=Location.S1)
+        def enter_s1(self, cycle: int): ...
 
-    @event
-    def issue(self, cycle: int, location: Location = Location.Execute): ...
+        @event
+        def issue(self, cycle: int, location: Location = Location.Execute): ...
 
-    @event(blocks=True)
-    def blocked(
-        self, cycle: int, by: Annotated[Id[Instruction] | None, Role.BLOCKED_BY] = None
-    ): ...
+        @event(blocks=True)
+        def blocked(
+            self,
+            cycle: int,
+            by: Annotated[Id[Instruction] | None, Role.BLOCKED_BY] = None,
+        ): ...
 
-    @event
-    def sample(self, cycle: int, value: I64, flag: bool): ...
+        @event
+        def sample(self, cycle: int, value: I64, flag: bool): ...
 
-    @event(lifecycle=Lifecycle.COMPLETE)
-    def complete(self, cycle: int): ...
+        @event(lifecycle=Lifecycle.COMPLETE)
+        def complete(self, cycle: int): ...
 
-    @event(lifecycle=Lifecycle.ABORT)
-    def abort(self, cycle: int): ...
+        @event(lifecycle=Lifecycle.ABORT)
+        def abort(self, cycle: int): ...
+
+    def fetch(self):
+        """The model's own fetch, beside the fetch event."""
+        return "fetched"
 
 
 class Registers(TraceSource):
-    @event
-    def write(self, cycle: int, index: U32, value: Counter[U64]): ...
+    class et(Events):
+        @event
+        def write(self, cycle: int, index: U32, value: Counter[U64]): ...
 
 
 class SDKTests(unittest.TestCase):
@@ -104,17 +113,17 @@ class SDKTests(unittest.TestCase):
     def fixture(self, name="run.eventtrace", **kwargs):
         writer = self.writer(name, **kwargs)
         a, b = Instruction(42, 0x100, writer), Instruction(900, 0x104, writer)
-        a.fetch(1)
-        b.fetch(1)  # same site and cycle, distinct caller-owned IDs
-        a.enter_s1(2)
-        a.issue(2)  # last transition defines the next cycle's interval
-        b.blocked(2, by=a)
-        a.sample(2, -(1 << 63), True)
-        b.sample(2, (1 << 63) - 1, False)
-        b.blocked(3)  # optional reference absent
-        Registers().bind_trace(writer, scope="core").write(3, 7, 123)
-        a.complete(4)
-        b.abort(4)
+        a.et.fetch(1)
+        b.et.fetch(1)  # same site and cycle, distinct caller-owned IDs
+        a.et.enter_s1(2)
+        a.et.issue(2)  # last transition defines the next cycle's interval
+        b.et.blocked(2, by=a)
+        a.et.sample(2, -(1 << 63), True)
+        b.et.sample(2, (1 << 63) - 1, False)
+        b.et.blocked(3)  # optional reference absent
+        Registers().bind_trace(writer, scope="core").et.write(3, 7, 123)
+        a.et.complete(4)
+        b.et.abort(4)
         writer.close()
         self.assertEqual(a.extractions, 1)
         self.assertEqual(b.extractions, 1)
@@ -142,37 +151,37 @@ class SDKTests(unittest.TestCase):
 
     def test_disabled_methods_do_not_extract_fields(self):
         a = Instruction(42, 0x100)
-        a.fetch(1)
-        a.issue(2)
+        a.et.fetch(1)
+        a.et.issue(2)
         self.assertEqual(a.extractions, 0)
 
     def test_invalid_calls_do_not_advance_writer(self):
         with self.writer() as writer:
             a = Instruction(1, 0x100, writer)
-            a.fetch(1)
+            a.et.fetch(1)
             with self.assertRaises(TypeError):
-                a.issue(99, location=2)
+                a.et.issue(99, location=2)
             with self.assertRaises(ValueError):
-                a.sample(99, 1 << 63, False)
+                a.et.sample(99, 1 << 63, False)
             with self.assertRaises(TypeError):
-                a.sample(99, 0, 1)
+                a.et.sample(99, 0, 1)
             with self.assertRaises(ValueError):
-                a.issue(-1)
-            a.issue(2)
+                a.et.issue(-1)
+            a.et.issue(2)
             with self.assertRaises(ValueError):
-                a.issue(1)
+                a.et.issue(1)
             with self.assertRaises(ValueError):
                 writer.advance(1)
         with self.assertRaises(ValueError):
-            a.complete(3)
+            a.et.complete(3)
         writer.close()
 
     def test_ordered_writer_writes_each_cycle_once_a_later_one_arrives(self):
         writer = self.writer(chunk_bytes=1)
         a = Instruction(1, 0x100, writer)
-        a.fetch(1)
+        a.et.fetch(1)
         header = len(writer.path.read_bytes())
-        a.issue(2)  # cycle 1 is complete, and its one-event chunk is written
+        a.et.issue(2)  # cycle 1 is complete, and its one-event chunk is written
         writer.flush()
         self.assertGreater(len(writer.path.read_bytes()), header)
         writer.close()
@@ -185,20 +194,20 @@ class SDKTests(unittest.TestCase):
             writer = self.writer(name, chunk_bytes=8, ordered=not ahead)
             a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
             if ahead:  # each instruction's whole life at once, as a model that plans it
-                a.fetch(1)
-                a.issue(3)
-                a.complete(6)
+                a.et.fetch(1)
+                a.et.issue(3)
+                a.et.complete(6)
                 writer.advance(2)
-                b.fetch(2)
-                b.issue(4)
-                b.complete(5)
+                b.et.fetch(2)
+                b.et.issue(4)
+                b.et.complete(5)
             else:
-                a.fetch(1)
-                b.fetch(2)
-                a.issue(3)
-                b.issue(4)
-                b.complete(5)
-                a.complete(6)
+                a.et.fetch(1)
+                b.et.fetch(2)
+                a.et.issue(3)
+                b.et.issue(4)
+                b.et.complete(5)
+                a.et.complete(6)
             writer.close()
             command = [self.binary, "dump", str(writer.manifest_path), str(writer.path)]
             return subprocess.check_output(command, text=True)
@@ -209,19 +218,69 @@ class SDKTests(unittest.TestCase):
     def test_scope_and_id_validation(self):
         with self.writer() as writer:
             with self.assertRaises(ValueError):
-                Instruction(-1, 4, writer).fetch(1)
+                Instruction(-1, 4, writer).et.fetch(1)
             with self.assertRaises(ValueError):
-                Instruction(1, 1 << 32, writer).fetch(1)
+                Instruction(1, 1 << 32, writer).et.fetch(1)
             with self.assertRaises(ValueError):
-                Instruction(1, 4, writer, scope="other").fetch(1)
+                Instruction(1, 4, writer, scope="other").et.fetch(1)
 
     def test_event_fields_need_annotations(self):
         message = "^index: event fields need a type annotation$"
         with self.assertRaisesRegex(TypeError, message):
 
             class Unannotated(TraceSource):
+                class et(Events):
+                    @event
+                    def write(self, cycle: int, index): ...
+
+    def test_events_have_their_own_namespace(self):
+        with self.writer() as writer:
+            a = Instruction(1, 0x100, writer)
+            self.assertEqual(a.fetch(), "fetched")  # the model's own method
+            a.et.fetch(1)  # the event of the same name
+        self.assertIs(Instruction.et, Instruction.__eventtrace_events__)
+        names = [e["name"] for e in json.loads(writer.manifest_path.read_bytes())["events"]]
+        self.assertIn("instruction.fetch", names)
+
+    def test_events_are_declared_in_one_nested_class(self):
+        with self.assertRaisesRegex(TypeError, r"^Direct\.write: declare events in a nested"):
+
+            class Direct(TraceSource):
                 @event
-                def write(self, cycle: int, index): ...
+                def write(self, cycle: int, index: U32): ...
+
+        with self.assertRaisesRegex(TypeError, r"^Twice: .* not et, more$"):
+
+            class Twice(TraceSource):
+                class et(Events):
+                    pass
+
+                class more(Events):
+                    pass
+
+    def test_subclasses_inherit_and_extend_events(self):
+        class Base(TraceSource):
+            class et(Events):
+                @event
+                def first(self, cycle: int, index: U32): ...
+
+        class Same(Base):
+            pass
+
+        class Extended(Base):
+            class et(Base.et):
+                @event
+                def second(self, cycle: int, index: U32): ...
+
+        sources = [(Same, "core"), (Extended, "core")]
+        with Writer(self.root / "run.eventtrace", design="core", sources=sources) as writer:
+            Same().bind_trace(writer, scope="core").et.first(1, 0)
+            Extended().bind_trace(writer, scope="core").et.second(1, 0)
+        sites = json.loads(writer.manifest_path.read_bytes())["sites"]
+        self.assertEqual(
+            [s["event_name"] for s in sites],
+            ["Same.first", "Extended.first", "Extended.second"],
+        )
 
     def test_gzip_has_identical_payload(self):
         plain = self.fixture()
@@ -236,20 +295,20 @@ class SDKTests(unittest.TestCase):
         writer = self.writer()
         a, b, c, fast = [Instruction(i, i * 4, writer) for i in range(1, 5)]
         for obj in (a, b, c, fast):
-            obj.fetch(1)
-        a.issue(2)
-        c.issue(2)
-        fast.enter_s1(2)
-        fast.complete(2)  # its next stage would start after its life ends
-        b.blocked(2)
-        a.blocked(4)
-        c.blocked(4)
-        b.abort(4)
-        a.blocked(5)  # repeated observations coalesce into the same interval
-        a.issue(6)  # assigning Execute again must not clear the stall
-        a.enter_s1(8)  # actual stage change clears it at 9
-        a.issue(10)
-        a.complete(20)  # long execution has no inferred blocking
+            obj.et.fetch(1)
+        a.et.issue(2)
+        c.et.issue(2)
+        fast.et.enter_s1(2)
+        fast.et.complete(2)  # its next stage would start after its life ends
+        b.et.blocked(2)
+        a.et.blocked(4)
+        c.et.blocked(4)
+        b.et.abort(4)
+        a.et.blocked(5)  # repeated observations coalesce into the same interval
+        a.et.issue(6)  # assigning Execute again must not clear the stall
+        a.et.enter_s1(8)  # actual stage change clears it at 9
+        a.et.issue(10)
+        a.et.complete(20)  # long execution has no inferred blocking
         writer.close()
         view = self.root / "view.json"
         view.write_text(
@@ -393,10 +452,10 @@ class SDKTests(unittest.TestCase):
             self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
         writer = self.writer()
         a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
-        a.fetch(1)
-        b.fetch(2)
-        a.complete(3)
-        b.complete(4)
+        a.et.fetch(1)
+        b.et.fetch(2)
+        a.et.complete(3)
+        b.et.complete(4)
         writer.close()
         # Answers every instruction but the one at 0x104, which it leaves undecoded.
         stub = self.root / "dasm.py"

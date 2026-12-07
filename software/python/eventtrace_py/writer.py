@@ -74,9 +74,11 @@ class Writer:
                 if name in objects and objects[name] != entry:
                     raise ValueError(f"conflicting object schema {name}")
                 objects[name] = entry
-            # Class definition order gives the site's ordering; instances share sites.
+            # The nested Events class's definition order, its bases first, gives the
+            # sites' order; instances share sites.
+            events = getattr(cls, "__eventtrace_events__", None)
             methods = {}
-            for base in reversed(cls.__mro__):
+            for base in reversed(events.__mro__ if events else ()):
                 methods.update(
                     {
                         n: v
