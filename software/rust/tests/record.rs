@@ -1,0 +1,465 @@
+// Records with eventtrace-rs and reads the recordings back with the reader's library.
+
+use std::io::Read;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+
+use eventtrace_reader::{Events, Manifest, text};
+use eventtrace_rs::{Enum, Id, OpenError, Writer, events, object};
+
+#[derive(Enum, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Stage {
+    Fetch = 0,
+    Decode = 1,
+    Execute = 4,
+}
+
+#[derive(Enum, Clone, Copy, Debug, PartialEq, Eq)]
+#[enum_name = "TrapCause"]
+pub enum Cause {
+    Misaligned = 0,
+    Illegal = 2,
+}
+
+/// A fetch packet, the parent of the instructions it holds.
+#[object(name = "fetch")]
+pub struct Packet {
+    #[id]
+    id: u64,
+    #[field]
+    #[width(40)]
+    pc: u64,
+}
+
+#[events(Packet)]
+pub trait PacketEvents {
+    #[event(create)]
+    fn lookup(&self, cycle: u64, pc: u64);
+    #[event(complete)]
+    fn take(&self, cycle: u64);
+}
+
+/// A model's instruction: it holds its ID, its packet's, and its PC; its stage is trace-only.
+#[object(name = "instruction", extra_fields(stage: Stage))]
+pub struct Inst {
+    #[id]
+    id: u64,
+    #[parent(Packet)]
+    packet: u64,
+    #[field]
+    #[width(40)]
+    pc: u64,
+    word: u32,
+}
+
+/// An instruction's events.
+#[events(Inst)]
+pub trait InstEvents {
+    #[event(create, stage = Stage::Fetch)]
+    fn fetch(&self, cycle: u64, packet: Id<Packet>, pc: u64, bits: u32);
+    #[event(stage = Stage::Decode)]
+    fn decode(&self, cycle: u64);
+    #[event]
+    fn issue(&self, cycle: u64, stage: Stage);
+    #[event(blocks)]
+    fn stall(&self, cycle: u64, #[blocked_by] by: Option<Id<Inst>>);
+    #[event]
+    fn sample(&self, cycle: u64, value: i64, flag: bool);
+    #[event(complete)]
+    fn retire(&self, cycle: u64);
+    #[event(abort)]
+    fn flush(&self, cycle: u64, #[aborted_by] by: Id<Inst>);
+    #[event(abort)]
+    fn trap(&self, cycle: u64, cause: Cause);
+}
+
+#[events(name = "Registers")]
+pub trait RegisterEvents {
+    #[event]
+    fn write(&self, cycle: u64, index: u8, #[counter] value: u64);
+}
+
+#[events(name = "Waits")]
+pub trait WaitEvents {
+    #[event]
+    fn wait(&self, cycle: u64, on: Id<Inst>);
+}
+
+fn temp(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.join(format!("{name}.eventtrace"))
+}
+
+fn open(path: &Path) -> eventtrace_rs::Builder {
+    Writer::builder(path, "core")
+        .register::<PacketEvents>("core")
+        .register::<InstEvents>("core")
+        .register::<RegisterEvents>("core")
+}
+
+/// The fixture's events through the plain handles, every field passed.
+fn record_plain(path: &Path) -> Writer {
+    let writer = open(path).open().unwrap();
+    let packets: PacketEvents = writer.events("core");
+    let et: InstEvents = writer.events("core");
+    let regs: RegisterEvents = writer.events("core");
+    packets.lookup(1, 7, 0x100);
+    et.fetch(1, 42, Id::new(7), 0x100, 0x13);
+    et.fetch(1, 900, Id::new(7), 0x104, 0x13); // same site and cycle, distinct IDs
+    packets.take(2, 7);
+    et.decode(2, 42);
+    et.stall(2, 900, Some(Id::new(42)));
+    et.sample(2, 42, i64::MIN, true);
+    et.sample(2, 900, i64::MAX, false);
+    et.stall(3, 900, None); // the optional reference absent
+    regs.write(3, 7, 123);
+    et.issue(3, 42, Stage::Execute);
+    et.retire(4, 42);
+    et.flush(4, 900, Id::new(42));
+    writer.close().unwrap();
+    writer
+}
+
+/// The text the reader prints for the trace at `path`, one line per event.
+fn dump(manifest: &Path, path: &Path) -> String {
+    let manifest = Manifest::load(manifest).unwrap();
+    let mut out = Vec::new();
+    for event in Events::open(&manifest, path).unwrap() {
+        text::write_line(&manifest, &event.unwrap(), &mut out).unwrap();
+    }
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn the_reader_reads_every_event_back() {
+    let path = temp("round");
+    let writer = record_plain(&path);
+    let text = dump(writer.manifest_path(), &path);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 13, "{text}");
+    assert!(
+        lines[0].contains("cycle=1") && lines[0].contains("fetch.lookup subject=fetch#7"),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].contains("instruction.fetch subject=instruction#42"),
+        "{}",
+        lines[1]
+    );
+    assert!(
+        lines[1].contains("packet=fetch#7") && lines[1].contains("stage=Fetch"),
+        "{}",
+        lines[1]
+    );
+    assert!(lines[2].contains("subject=instruction#900"));
+    assert!(text.contains("instruction.decode subject=instruction#42 stage=Decode"));
+    assert!(text.contains("by=instruction#42"));
+    assert!(text.contains("value=-9223372036854775808") && text.contains("value=9223372036854775807"));
+    assert!(text.contains("flag=1") && text.contains("flag=0"));
+    assert!(text.contains("Registers.write index=7 value=0x000000000000007b"));
+    assert!(text.contains("instruction.issue subject=instruction#42 stage=Execute"));
+    assert!(lines[12].contains("instruction.flush") && lines[12].contains("cycle=4"));
+}
+
+#[test]
+fn the_manifest_declares_objects_without_properties() {
+    let path = temp("manifest");
+    let writer = record_plain(&path);
+    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(writer.manifest_path()).unwrap()).unwrap();
+    assert_eq!(
+        writer.manifest_path(),
+        path.parent().unwrap().join("core.eventtrace.json")
+    );
+    let event = |name: &str| {
+        manifest["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let fetch = event("instruction.fetch");
+    assert_eq!(fetch["lifecycle"], "create");
+    let names: Vec<&str> = fetch["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["bits", "packet", "pc", "stage"]); // the trace's order, by name
+    assert_eq!(fetch["fields"][1]["role"], "parent");
+    assert_eq!(fetch["fields"][2]["width"], 40); // the held field's width
+    assert_eq!(fetch["fields"][3]["width"], 3); // Execute = 4
+    let stall = event("instruction.stall");
+    assert_eq!(stall["fields"][0]["role"], "blocked_by");
+    assert_eq!(stall["fields"][0]["optional"], true);
+    let site = manifest["sites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["event_name"] == "instruction.stall")
+        .unwrap();
+    assert_eq!(site["blocks"], true);
+    assert_eq!(site["instance"], "core");
+    assert!(site["source"].as_str().unwrap().contains("tests/record.rs:"));
+    let object = manifest["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["name"] == "instruction")
+        .unwrap();
+    let fields: Vec<&str> = object["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(fields, ["packet", "pc", "stage"]);
+    assert_eq!(object["fields"][0]["role"], "parent");
+    assert!(
+        object["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f.get("property").is_none())
+    );
+    let stage = manifest["enums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "Stage")
+        .unwrap();
+    assert_eq!(
+        serde_json::to_string(&stage["values"]).unwrap(),
+        r#"{"Fetch":0,"Decode":1,"Execute":4}"#
+    );
+    assert!(
+        manifest["enums"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "TrapCause")
+    );
+    assert_eq!(manifest["counters"][0]["keys"][0], "index");
+    let header = std::fs::read(&path).unwrap();
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(writer.manifest_path()).unwrap());
+    assert_eq!(&header[..8], b"UCBOET\x02\x00");
+    assert_eq!(&header[8..40], &digest[..]);
+}
+
+#[test]
+fn objects_record_what_the_plain_handles_record() {
+    let plain = temp("plain");
+    record_plain(&plain);
+    let traced = temp("traced");
+    let writer = open(&traced).open().unwrap();
+    let p = Packet { id: 7, pc: 0x100 };
+    let a = Inst {
+        id: 42,
+        packet: 7,
+        pc: 0x100,
+        word: 0x13,
+    };
+    let b = Inst {
+        id: 900,
+        packet: 7,
+        pc: 0x104,
+        word: 0x13,
+    };
+    writer.enable();
+    p.et().lookup(1); // pc read from the packet
+    a.et().fetch(1, a.word); // packet and pc read from the instruction, bits passed
+    b.et().fetch(1, b.word);
+    p.et().take(2);
+    a.et().decode(2);
+    b.et().stall(2, Some(Id::new(a.id)));
+    a.et().sample(2, i64::MIN, true);
+    b.et().sample(2, i64::MAX, false);
+    b.et().stall(3, None);
+    RegisterEvents::enabled().write(3, 7, 123);
+    a.et().issue(3, Stage::Execute);
+    a.et().retire(4);
+    b.et().flush(4, Id::new(a.id));
+    writer.close().unwrap();
+    assert_eq!(std::fs::read(&traced).unwrap(), std::fs::read(&plain).unwrap());
+}
+
+#[test]
+fn without_an_enabled_writer_objects_record_nothing() {
+    let a = Inst {
+        id: 1,
+        packet: 0,
+        pc: 0,
+        word: 0,
+    };
+    a.et().fetch(1, 0);
+    a.et().retire(2);
+    let path = temp("disabled");
+    let writer = open(&path).open().unwrap();
+    writer.enable();
+    writer.close().unwrap(); // closing turns tracing off
+    a.et().fetch(3, 0);
+}
+
+#[test]
+fn an_unordered_writer_writes_what_an_ordered_one_does() {
+    let record = |name: &str, ahead: bool| {
+        let path = temp(name);
+        let builder = open(&path).chunk_bytes(8);
+        let writer = if ahead {
+            builder.unordered().open().unwrap()
+        } else {
+            builder.open().unwrap()
+        };
+        let et: InstEvents = writer.events("core");
+        if ahead {
+            // Each instruction's whole life at once, as a model that plans it.
+            et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+            et.issue(3, 1, Stage::Execute);
+            et.retire(6, 1);
+            writer.advance(2);
+            et.fetch(2, 2, Id::new(0), 0x104, 0x13);
+            et.issue(4, 2, Stage::Execute);
+            et.retire(5, 2);
+        } else {
+            et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+            et.fetch(2, 2, Id::new(0), 0x104, 0x13);
+            et.issue(3, 1, Stage::Execute);
+            et.issue(4, 2, Stage::Execute);
+            et.retire(5, 2);
+            et.retire(6, 1);
+        }
+        writer.close().unwrap();
+        dump(writer.manifest_path(), &path)
+    };
+    assert_eq!(record("ahead", true), record("in-order", false));
+}
+
+#[test]
+fn small_chunks_and_gzip_read_back_the_same() {
+    let whole = temp("whole");
+    let writer = record_plain(&whole);
+    let expected = dump(writer.manifest_path(), &whole);
+    for name in ["small", "zipped"] {
+        let mut path = temp(name);
+        if name == "zipped" {
+            path.set_extension("eventtrace.gz");
+        }
+        let builder = open(&path);
+        let writer = if name == "small" {
+            builder.chunk_bytes(1)
+        } else {
+            builder
+        }
+        .open()
+        .unwrap();
+        let packets: PacketEvents = writer.events("core");
+        let et: InstEvents = writer.events("core");
+        let regs: RegisterEvents = writer.events("core");
+        packets.lookup(1, 7, 0x100);
+        et.fetch(1, 42, Id::new(7), 0x100, 0x13);
+        et.fetch(1, 900, Id::new(7), 0x104, 0x13);
+        packets.take(2, 7);
+        et.decode(2, 42);
+        et.stall(2, 900, Some(Id::new(42)));
+        et.sample(2, 42, i64::MIN, true);
+        et.sample(2, 900, i64::MAX, false);
+        et.stall(3, 900, None);
+        regs.write(3, 7, 123);
+        et.issue(3, 42, Stage::Execute);
+        et.retire(4, 42);
+        et.flush(4, 900, Id::new(42));
+        writer.close().unwrap();
+        assert_eq!(dump(writer.manifest_path(), &path), expected, "{name}");
+        if name == "zipped" {
+            let mut plain = Vec::new();
+            flate2::read::GzDecoder::new(std::fs::File::open(&path).unwrap())
+                .read_to_end(&mut plain)
+                .unwrap();
+            assert_eq!(plain, std::fs::read(&whole).unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_rejected_call_leaves_the_trace_as_it_was() {
+    let good = temp("good");
+    let writer = open(&good).open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    et.retire(5, 1);
+    writer.close().unwrap();
+
+    let path = temp("rejected");
+    let writer = open(&path).open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    let wide = catch_unwind(AssertUnwindSafe(|| et.fetch(9, 2, Id::new(0), 1 << 40, 0x13)));
+    assert!(wide.is_err(), "a pc wider than 40 bits panics");
+    et.retire(5, 1); // the panic neither recorded nor advanced to cycle 9
+    let early = catch_unwind(AssertUnwindSafe(|| et.retire(4, 1)));
+    assert!(early.is_err(), "an event before the last event's cycle panics");
+    writer.close().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&good).unwrap());
+    let late = catch_unwind(AssertUnwindSafe(|| et.retire(6, 1)));
+    assert!(late.is_err(), "recording after close panics");
+}
+
+#[test]
+#[should_panic(expected = "which advance() was given")]
+fn an_unordered_writer_rejects_events_before_advance() {
+    let path = temp("advance");
+    let writer = open(&path).unordered().open().unwrap();
+    let et: InstEvents = writer.events("core");
+    writer.advance(5);
+    et.retire(4, 1);
+}
+
+#[test]
+#[should_panic(expected = "another EventTrace writer is already enabled")]
+fn one_writer_is_enabled_per_thread() {
+    let (a, b) = (temp("first"), temp("second"));
+    let (first, second) = (open(&a).open().unwrap(), open(&b).open().unwrap());
+    first.enable();
+    second.enable();
+}
+
+#[test]
+fn events_in_several_scopes_name_their_scope() {
+    let path = temp("scopes");
+    let writer = Writer::builder(&path, "core")
+        .register::<PacketEvents>("core")
+        .register::<InstEvents>("mxu0")
+        .register::<InstEvents>("mxu1")
+        .open()
+        .unwrap();
+    writer.enable();
+    let a = Inst {
+        id: 1,
+        packet: 0,
+        pc: 0,
+        word: 0,
+    };
+    a.et_in("mxu1").fetch(1, 0);
+    let ambiguous = catch_unwind(AssertUnwindSafe(|| a.et().retire(2)));
+    assert!(ambiguous.is_err(), "et() without a scope panics when there are several");
+    writer.close().unwrap();
+    assert!(dump(writer.manifest_path(), &path).contains("site_id=10 instruction.fetch"));
+}
+
+#[test]
+fn open_rejects_what_the_manifest_cannot_hold() {
+    let path = temp("rejects");
+    let twice = open(&path).register::<RegisterEvents>("core").open();
+    assert!(matches!(twice, Err(OpenError::Declaration(m)) if m.contains("registered twice")));
+    let unregistered = Writer::builder(&path, "core").register::<WaitEvents>("core").open();
+    assert!(
+        matches!(unregistered, Err(OpenError::Declaration(m)) if m.contains("no registered events trait declares"))
+    );
+    let design = Writer::builder(&path, "a/b").open();
+    assert!(matches!(design, Err(OpenError::Declaration(m)) if m.contains("must name a file")));
+}

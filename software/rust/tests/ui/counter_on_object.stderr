@@ -1,0 +1,5 @@
+error: a counter has no subject: declare it in #[events(name = "...")]
+  --> tests/ui/counter_on_object.rs:13:45
+   |
+13 |     fn sample(&self, cycle: u64, #[counter] value: u64);
+   |                                             ^^^^^

@@ -5,7 +5,7 @@
 
 EventTrace records the events of a hardware design or a performance model, such as each instruction's pass through a
 pipeline, and turns the recordings into views. RTL designs are annotated, in Chisel or SystemVerilog; software models
-in Python call a producer. Both write the same trace format, which one reader prints or converts.
+in Python or Rust call a producer. Both write the same trace format, which one reader prints or converts.
 
 You annotate a generator with events. An event can create an object, such as an instruction, which later events move
 through stages and finally end, by completing its work or by aborting; collections and queries find the object an
@@ -46,6 +46,7 @@ when (retire) {
 - SystemVerilog designs: [Annotating SystemVerilog](docs/rtl/systemverilog.md), with SystemVerilog OET, a C++ library,
   `oet`, that a design calls from its own C++ through DPI. It implements Chisel OET's model and shares its runtime.
 - Python models: the [Python producer](software/python/README.md).
+- Rust models: [Recording from Rust](docs/software/rust.md), with the Rust producer.
 - Reading traces: [Reading traces](docs/reader.md), and [below](#reading-traces).
 
 The [documentation](docs/README.md) lists every page, including the trace and manifest formats.
@@ -63,6 +64,7 @@ write the trace format directly.
 | `rtl/runtime/` | The runtime's C++, in `src/`, which Chisel OET and SystemVerilog OET share, and its tests, which need no simulator. |
 | `rtl/examples/` | Small RTL designs that elaborate, simulate, and check their traces. `collections` and `structures` also have SystemVerilog versions in `sv/`. |
 | `software/python/` | The standalone Python producer package and its interoperability tests. |
+| `software/rust/` | The Rust producer crate, its macros in `macros/`, and its tests, which read recordings back with the reader's library. |
 | `proto/` | Copies of the formats the reader writes: Perfetto's and illilouette's waterfall. [docs/formats.md](docs/formats.md) gives the trace's own format. |
 | `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. |
 | `docs/` | The documentation. |
@@ -110,6 +112,7 @@ make -C rtl/examples/collections check    # likewise stage0, stage1, objects, an
 cargo build --release --manifest-path reader/Cargo.toml
 PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover \
   -s software/python/tests
+cargo test --manifest-path software/rust/Cargo.toml
 ```
 
 This directory's `build.sbt` builds Chisel OET, its tests, and the examples on their own. It uses Chipyard's sbt
@@ -118,9 +121,10 @@ launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by defaul
 
 ## Versions
 
-The Python producer, `eventtrace-py`, and the reader, `eventtrace-reader`, each have their own version, in
-`software/python/pyproject.toml` and `reader/Cargo.toml`, and a release of one is a tag on `main` named for it, such
-as `python/v1.0.0` or `reader/v1.0.0`.
+The Python producer, `eventtrace-py`, the Rust producer, `eventtrace-rs`, and the reader, `eventtrace-reader`, each
+have their own version, in `software/python/pyproject.toml`, `software/rust/Cargo.toml`, and `reader/Cargo.toml`, and a
+release of one is a tag on `main` named for it, such as `python/v1.0.0`, `rust/v3.0.0`, or `reader/v1.0.0`. The Rust
+producer's macros, `eventtrace-rs-macros`, share its version.
 A change that keeps compatibility moves only the changed package's minor or patch version. A breaking change, such as
 a new trace format, moves every package's major version together, so packages that share a major version read and
 write the same traces.

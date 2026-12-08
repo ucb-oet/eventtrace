@@ -65,8 +65,9 @@ These apply to trace code in the designs EventTrace annotates, such as Rocket, S
   | `rtl/runtime/` | `make -C rtl/runtime test` |
   | `rtl/systemverilog/` | `make -C rtl/systemverilog test`, and `make -C rtl/examples/<example> check-sv check-sv-off` |
   | `rtl/chisel/` | `make -C rtl/chisel/test check`, and `make -C rtl/examples/<example> check` for `stage0`, `stage1`, `objects`, `collections`, and `structures` |
-  | `reader/` | the examples' `check`, `make -C rtl/systemverilog test`, and the Python tests, which all read traces back with it |
+  | `reader/` | the examples' `check`, `make -C rtl/systemverilog test`, and the Python and Rust tests, which all read traces back with it |
   | `software/python/` | `PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover -s software/python/tests` |
+  | `software/rust/` | `cargo test --manifest-path software/rust/Cargo.toml` |
 
 - A check kept in the repository must give independent evidence about something general. A comparison that only
   confirms one change, such as identical output before and after, is run once while making the change and not kept.

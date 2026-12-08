@@ -1,0 +1,16 @@
+# The Rust producer's macros, eventtrace-rs-macros: #[object], #[events], and #[derive(Enum)].
+# Models use them through eventtrace-rs, which re-exports them.
+[package]
+name = "eventtrace-rs-macros"
+version = "3.0.0"
+edition = "2024"
+description = "The declaration macros of eventtrace-rs"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }

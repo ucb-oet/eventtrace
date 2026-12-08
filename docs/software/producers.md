@@ -8,6 +8,7 @@ its time and its objects. This page holds the rules that every producer follows,
 producer's page gives its own names for the calls below:
 
 - [Recording from Python](python.md)
+- [Recording from Rust](rust.md)
 
 ## Timing
 

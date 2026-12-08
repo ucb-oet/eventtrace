@@ -1,0 +1,36 @@
+error[E0308]: mismatched types
+  --> tests/ui/field_type_differs.rs:4:1
+   |
+ 4 | #[object(name = "inst")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ expected `u32`, found `u64`
+...
+12 | #[events(Inst)]
+   | --------------- in this attribute macro expansion
+...
+15 |     fn fetch(&self, cycle: u64, pc: u32);
+   |        ----- arguments to this method are incorrect
+   |
+note: method defined here
+  --> tests/ui/field_type_differs.rs:15:8
+   |
+15 |     fn fetch(&self, cycle: u64, pc: u32);
+   |        ^^^^^                    -------
+   = note: this error originates in the macro `::eventtrace_rs::__events` which comes from the expansion of the attribute macro `events` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: you can convert a `u64` to a `u32` and panic if the converted value doesn't fit
+   |
+ 4 | #[object(name = "inst")].try_into().unwrap()
+   |                         ++++++++++++++++++++
+
+error[E0308]: mismatched types
+  --> tests/ui/field_type_differs.rs:15:37
+   |
+ 9 |     pc: u64,
+   |         --- expected `u64` because of return type
+...
+15 |     fn fetch(&self, cycle: u64, pc: u32);
+   |                                     ^^^ expected `u64`, found `u32`
+   |
+help: you can convert a `u32` to a `u64`
+   |
+15 |     fn fetch(&self, cycle: u64, pc: u32.into());
+   |                                        +++++++

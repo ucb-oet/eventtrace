@@ -1,0 +1,5 @@
+error: a traced enum's variants hold no fields
+ --> tests/ui/enum_variant_with_fields.rs:7:5
+  |
+7 |     Miss(u8),
+  |     ^^^^^^^^

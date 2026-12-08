@@ -1,0 +1,5 @@
+error: an object has one ID: one #[id] field, or id = Self::method
+ --> tests/ui/object_with_two_ids.rs:7:5
+  |
+7 |     id: u64,
+  |     ^^

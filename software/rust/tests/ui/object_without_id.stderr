@@ -1,0 +1,5 @@
+error: mark the field holding the object's ID #[id], or give id = Self::method
+ --> tests/ui/object_without_id.rs:5:8
+  |
+5 | struct Inst {
+  |        ^^^^
