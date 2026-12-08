@@ -1,0 +1,5 @@
+error: a constant in #[event(...)] sets one of the object's extra_fields
+  --> tests/ui/constant_without_extra_field.rs:17:21
+   |
+17 |     #[event(create, stage = Stage::Fetch)]
+   |                     ^^^^^

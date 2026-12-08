@@ -19,10 +19,10 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 
-use eventtrace::manifest::{EventSchema, FieldSchema, FieldType, Lifecycle};
-use eventtrace::objects::{Cycles, Key, Objects};
-use eventtrace::text;
-use eventtrace::{Error, Event, Events, Manifest, Result, Value};
+use eventtrace_reader::manifest::{EventSchema, FieldSchema, FieldType, Lifecycle};
+use eventtrace_reader::objects::{Cycles, Key, Objects};
+use eventtrace_reader::text;
+use eventtrace_reader::{Error, Event, Events, Manifest, Result, Value};
 use indexmap::IndexMap;
 use prost::Message;
 

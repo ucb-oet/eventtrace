@@ -8,8 +8,9 @@ A trace is meaningful only with its design's manifest. The trace format, describ
 design. The manifest, written at elaboration, names what the trace's numbers refer to: each site's event, each
 event's fields, the object types, and the enums.
 
-To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace` crate in
-`reader/`: `Manifest::load` reads a manifest, and `Events::open` reads a trace with it, one decoded event at a time.
+To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace-reader`
+crate in `reader/`, imported as `eventtrace_reader`: `Manifest::load` reads a manifest, and `Events::open` reads a trace
+with it, one decoded event at a time.
 
 ## Bundles
 
@@ -59,8 +60,9 @@ The manifest is a JSON object with four lists.
   width). A field that some site leaves `Absent` has `"optional": true`. The field `by` of `abort` or `blocked` has
   `"role": "aborted_by"` or `"role": "blocked_by"`.
 
-`objects`: one entry per object type, sorted by name, with its fields in declaration order. Each field also has its
-`property`: `const`, `setOnce`, or `mutable`. A field declared with `parent` has `"role": "parent"`.
+`objects`: one entry per object type, sorted by name, with its fields in declaration order. In an RTL manifest, each
+field also has its `property`: `const`, `setOnce`, or `mutable`, which the RTL runtime enforces; a software producer's
+manifest leaves `property` out, since nothing checks it there. A field declared with `parent` has `"role": "parent"`.
 
 `enums`: each enum that some field uses, by its simple name, with its variants' values:
 

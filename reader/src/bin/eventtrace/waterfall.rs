@@ -17,10 +17,10 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 
-use eventtrace::manifest::{FieldSchema, FieldType, Lifecycle, Property, Role};
-use eventtrace::objects::Key;
-use eventtrace::text;
-use eventtrace::{Error, Event, Events, Manifest, Result, Value};
+use eventtrace_reader::manifest::{FieldSchema, FieldType, Lifecycle, Property, Role};
+use eventtrace_reader::objects::Key;
+use eventtrace_reader::text;
+use eventtrace_reader::{Error, Event, Events, Manifest, Result, Value};
 use indexmap::IndexMap;
 use prost::Message;
 
@@ -96,7 +96,8 @@ struct Drawn<'a> {
     /// Its index in the file's types.
     index: u32,
     stage_of: HashMap<Value, u32>,
-    /// The object's const fields, if the manifest lists its type.
+    /// The object's const fields, if the manifest gives its type's fields properties, as an RTL manifest does; a row
+    /// shows those of its create event's fields, or all of them but the track when this is `None`.
     consts: Option<Vec<&'a str>>,
     /// By create event's short name, the stage its object is in during that event's cycle.
     created_in: HashMap<&'a str, u32>,
@@ -183,7 +184,7 @@ fn convert<W: Write>(
             file.focus = index as u32;
         }
         let dasm = view.disassemble.as_ref().map(Disassembler::new).transpose()?;
-        let consts = manifest.object(object).map(|o| {
+        let consts = manifest.object(object).filter(|o| o.fields.iter().any(|f| f.property.is_some())).map(|o| {
             let consts = o.fields.iter().filter(|f| f.property == Some(Property::Const));
             consts.map(|f| f.name.as_str()).collect()
         });
@@ -255,7 +256,7 @@ fn convert<W: Write>(
                 });
             }
             // Whether the row shows a field of the create event: not the stage, and a const field if the manifest
-            // lists the type's fields.
+            // gives the type's fields properties.
             let shown = |name: &str| name != track && d.consts.as_ref().is_none_or(|consts| consts.contains(&name));
             for &(field, value) in fields.iter().filter(|(f, _)| shown(&f.name)) {
                 let name_text = texts.get(&field.name);

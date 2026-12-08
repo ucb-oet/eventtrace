@@ -1,0 +1,16 @@
+error[E0061]: this method takes 1 argument but 2 arguments were supplied
+  --> tests/ui/held_field_passed.rs:20:15
+   |
+20 |     inst.et().fetch(1, 0x100);
+   |               ^^^^^    ----- unexpected argument #2 of type `{integer}`
+   |
+note: method defined here
+  --> tests/ui/held_field_passed.rs:15:8
+   |
+15 |     fn fetch(&self, cycle: u64, pc: u64);
+   |        ^^^^^
+help: remove the extra argument
+   |
+20 -     inst.et().fetch(1, 0x100);
+20 +     inst.et().fetch(1);
+   |

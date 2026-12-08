@@ -1,0 +1,27 @@
+error[E0080]: evaluation panicked: #[width(n)] needs an integer field, and n from 1 to its type's width
+  --> tests/ui/width_on_bool.rs:13:40
+   |
+13 |     fn mark(&self, cycle: u64, #[width(4)] taken: bool);
+   |                                        ^ evaluation of `<InstEvents as eventtrace_rs::__private::Declared>::DECLARATION` failed inside this call
+   |
+note: inside `eventtrace_rs::__private::with_width`
+  --> $RUST/core/src/panic.rs
+   |
+   |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/decl.rs
+   |
+   |         _ => panic!("#[width(n)] needs an integer field, and n from 1 to its type's width"),
+   |              ------------------------------------------------------------------------------ in this macro invocation
+
+note: erroneous constant encountered
+  --> tests/ui/width_on_bool.rs:4:1
+   |
+ 4 | #[object(name = "inst")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+10 | #[events(Inst)]
+   | --------------- in this attribute macro expansion
+   |
+   = note: this note originates in the macro `::eventtrace_rs::__events` which comes from the expansion of the attribute macro `events` (in Nightly builds, run with -Z macro-backtrace for more info)

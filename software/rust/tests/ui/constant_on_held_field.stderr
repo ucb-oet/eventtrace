@@ -1,0 +1,5 @@
+error: a field the object holds is read from it, not set by a constant
+  --> tests/ui/constant_on_held_field.rs:14:21
+   |
+14 |     #[event(create, pc = 0)]
+   |                     ^^

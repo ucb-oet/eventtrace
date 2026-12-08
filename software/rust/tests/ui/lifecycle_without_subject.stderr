@@ -1,0 +1,5 @@
+error: an event without a subject has no lifecycle
+ --> tests/ui/lifecycle_without_subject.rs:7:8
+  |
+7 |     fn write(&self, cycle: u64, index: u8);
+  |        ^^^^^

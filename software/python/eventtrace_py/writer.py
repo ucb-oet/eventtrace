@@ -7,7 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from .schema import U64, Lifecycle, TracedObject, field
+from .schema import U64, TracedObject, field
 
 
 MAGIC = b"UCBOET"
@@ -74,9 +74,11 @@ class Writer:
                 if name in objects and objects[name] != entry:
                     raise ValueError(f"conflicting object schema {name}")
                 objects[name] = entry
-            # Class definition order gives the site's ordering; instances share sites.
+            # The nested Events class's definition order, its bases first, gives the
+            # sites' order; instances share sites.
+            events = getattr(cls, "__eventtrace_events__", None)
             methods = {}
-            for base in reversed(cls.__mro__):
+            for base in reversed(events.__mro__ if events else ()):
                 methods.update(
                     {
                         n: v
@@ -107,10 +109,7 @@ class Writer:
                 event_name = name + "." + method_name
                 schema = {
                     "name": event_name,
-                    "fields": [
-                        {k: v for k, v in f.schema.items() if k != "property"}
-                        for f in fields
-                    ],
+                    "fields": [f.schema for f in fields],
                 }
                 if is_object:
                     schema["subject"] = name
@@ -213,10 +212,6 @@ class Writer:
                 f"unregistered trace source {type(source).__name__} in scope {key[1]!r}"
             )
         site, fields = self._sites[key]
-        if descriptor.lifecycle is Lifecycle.CREATE:
-            for f in source.__eventtrace_fields__:
-                if f.schema.get("property") == "const":
-                    values[f.name] = getattr(source, f.name)
         # The code, the subject if the event has one, the mask of absent optional
         # fields if it has any, where bit j stands for its j-th optional field, and
         # the present values.

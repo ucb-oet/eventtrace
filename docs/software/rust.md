@@ -1,0 +1,276 @@
+<!-- How to add the Rust producer to a model and record its events with it: object types on the model's own structs,
+     values, events, recording through the object or a plain handle, sources without a subject, the writer, timing,
+     what is checked, and what differs from the RTL implementations. -->
+
+# Recording from Rust
+
+The Rust producer, the `eventtrace-rs` crate in `software/rust/`, records a Rust model's events. A software model
+already owns its time and its objects, so the producer only declares them and records what the model reports: it keeps
+no copy of the objects' state and has no collections or queries. It writes the same trace and manifest as the RTL
+implementations, so the reader and viewers read the recording as they read an RTL design's (see
+[Overview](../overview.md)).
+
+## Installing
+
+The crate needs Rust 1.88 or newer, and no Chipyard, Chisel, or Python. Add a release from git,
+by its tag, to the model's `Cargo.toml`:
+
+```toml
+[dependencies]
+eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v3.0.0" }
+```
+
+To work on the crate itself, depend on an EventTrace checkout instead, as
+`eventtrace-rs = { path = "<checkout>/software/rust" }`.
+
+## An example
+
+The model marks its own struct as an object type, and declares the type's events in a trait beside it. It calls the
+events through the object's `et()` as it runs:
+
+```rust
+use eventtrace_rs::{Enum, Writer, events, object};
+
+#[derive(Enum, Clone, Copy)]
+enum Stage {
+    Fetch = 0,
+    Execute = 1,
+}
+
+#[object(name = "instruction", extra_fields(stage: Stage))]
+struct Instruction {
+    #[id]
+    id: u64,
+    #[field]
+    pc: u64,   // the instruction holds it, so events read it
+    word: u32, // the model's own: not traced
+}
+
+#[events(Instruction)]
+trait InstructionEvents {
+    #[event(create, stage = Stage::Fetch)]
+    fn fetch(&self, cycle: u64, pc: u64);
+    #[event]
+    fn issue(&self, cycle: u64, stage: Stage);
+    #[event(complete)]
+    fn complete(&self, cycle: u64);
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let writer = Writer::builder("run/run.eventtrace", "model")
+        .register::<InstructionEvents>("core")
+        .open()?;
+    writer.enable();
+    let i = Instruction { id: 42, pc: 0x100, word: 0x13 };
+    i.et().fetch(1); // pc read from the instruction
+    i.et().issue(2, Stage::Execute);
+    i.et().complete(5);
+    writer.close()?;
+    Ok(())
+}
+```
+
+This writes the run's [bundle](../formats.md#bundles), `run/`: the trace, `run.eventtrace`, and beside it the model's
+manifest, `model.eventtrace.json`. Instruction 42 is created at cycle 1 in `Fetch` at PC 0x100, moves to `Execute` at
+cycle 2, and completes at cycle 5.
+
+## Object types
+
+`#[object(name = "...")]` makes one of the model's structs an object type, named in the trace by `name`. The struct is
+otherwise unchanged: the model builds, stores, and passes it as before. It must have named fields and no generics.
+
+- Its ID is the field marked `#[id]`, or what a method returns, as `#[object(name = "uop", id = Self::trace_id)]` for
+  an object whose ID the model computes, such as from its instruction's ID and its index. Every object type has
+  exactly one. The model chooses the IDs; they must be unique within the type for the recording, and may be sparse.
+- A field marked `#[field]` is one the object holds. Events read it from the object.
+- A field marked `#[parent(Type)]` holds the ID of the object it came from, of the object type `Type`. It is a field
+  the object holds, and its create event must record it.
+- `extra_fields(name: Type, ...)` in the attribute declares trace-only fields, which the struct does not hold, such as
+  the stage of a model that knows where an object is from the register holding it. Events take them as parameters, or
+  set them by a constant.
+
+Fields without a marker are the model's own and are not traced. `#[width(n)]` narrows a held integer field to `n` bits.
+The manifest lists the fields without the RTL's properties (see [the manifest](../formats.md#the-manifest)).
+
+## Values
+
+A field's type is one of:
+
+- `bool`;
+- an unsigned integer, `u8` to `u64`, or a signed one, `i8` to `i64`, of its type's width, which `#[width(n)]`
+  narrows to `n` bits;
+- an enum that derives `Enum`;
+- `Id<T>`, the ID of an object of the object type `T`, made with `Id::new(id)` or `id.into()`. `T` must be registered
+  with the writer.
+
+`Option<T>` makes an event's field optional, and `None` records it as absent; an event may have at most 64 optional
+fields.
+
+`#[derive(Enum)]` makes a fieldless enum a field type. Its width is that of its largest value, and the manifest names it
+by its Rust name, or by `#[enum_name = "..."]`, so two enums of one name must have the same variants. A model that
+traces an enum of another of its crates derives `Enum` in that crate.
+
+## Events
+
+`#[events(Type)]` on a trait declares the events of the object type `Type`, an `#[object]` struct in scope. Each
+method is an event, marked `#[event]`, without a body. Its first parameters are `&self` and `cycle: u64`, and each other
+parameter is a field. The event's name is the object type's name and the method's, as `instruction.issue`.
+
+- `#[event(create)]`, `#[event(complete)]`, or `#[event(abort)]` makes the event create or end its subject.
+- A parameter with the name of one of the object's fields records it, from the next cycle, and must have its type. A
+  held field, `#[field]` or `#[parent]`, is read from the object, as `pc` in `fetch`. An extra field is a parameter,
+  as `stage` in `issue`, or a constant given to `#[event]`, as `stage = Stage::Fetch` in `fetch`.
+- Any other parameter is a field of the event alone. `#[width(n)]` narrows it.
+- `#[event(blocks)]` says that the event finds its subject blocked, waiting rather than making progress. Record it when
+  the wait begins, and again only if its cause changes; the subject's next change of the stage that the view draws, or
+  its end, ends the wait. A field marked `#[blocked_by]` names what it waits on:
+
+  ```rust
+  #[event(blocks)]
+  fn stall(&self, cycle: u64, #[blocked_by] by: Option<Id<Instruction>>);
+  ```
+
+  [The manifest's `blocks`](../formats.md#the-manifest) gives the exact rule, which every producer shares.
+- A field marked `#[aborted_by]` names the object that aborted the subject.
+
+The macro replaces the trait with a struct of its name, the plain handle, and gives the object `et()`, which the
+model records through.
+
+## Recording
+
+`obj.et().event(cycle, ...)` records an event of `obj`. It reads the object's ID and the held fields the event records,
+and takes the rest as arguments, in the order the trait declares them. It records through the writer enabled on the
+thread, and records nothing while none is.
+
+A trait registered under several scopes is recorded through `obj.et_in(scope)`, which names the scope.
+
+Where the model has an object's ID but not the object, it records through the plain handle, which the writer hands out:
+
+```rust
+let et: InstructionEvents = writer.events("core");
+et.fetch(1, 42, 0x100); // the cycle, the subject's ID, then every field, the held ones too
+```
+
+## Sources without a subject
+
+`#[events(name = "...")]` on a trait declares events without a subject, named after `name`, as `Registers.write`. They
+cannot have a lifecycle. They are recorded through the plain handle.
+
+Such an event with one field marked `#[counter]` is a counter: `perfetto` draws one track for each value of its other
+fields, the counter's keys, within its source's scope, and plots the counter's value on it. The value is a number, and
+cannot be optional.
+
+```rust
+#[events(name = "Registers")]
+trait RegisterEvents {
+    #[event]
+    fn write(&self, cycle: u64, index: u8, #[counter] value: u64);
+}
+
+let registers: RegisterEvents = writer.events("core");
+registers.write(7, 3, 0x2a); // at cycle 7, register 3 holds 0x2a
+```
+
+## The writer
+
+`Writer::builder(path, design)` starts opening a trace. `design` names the model, for its manifest's file.
+
+- `.register::<E>(scope)` registers the events trait `E` with a scope, a name for where its events are recorded, such
+  as `"core"`. A trait may be registered under several scopes, but not twice under one. The writer must know every
+  trait before the trace opens: the trace's header holds a hash of the manifest, so no declaration can be added during
+  the run.
+- `.unordered()` makes the writer unordered, as [Timing](#timing) describes.
+- `.chunk_bytes(n)` sets the chunk size, 1 MiB by default.
+- `.open()` writes the manifest and opens the trace. It returns an `OpenError`: `Declaration` for a declaration the
+  manifest cannot hold, and `Io` for a file that cannot be written.
+
+The manifest has every event of the registered traits, recorded or not, and one site for each event of each
+registration. A site's `instance` is its scope and its `source` the method's file and line. Sites are numbered in
+registration order, and within a trait in declaration order.
+
+The manifest goes beside the trace, as `<design>.eventtrace.json`, so that the trace's folder is the run's bundle; the
+writer creates the folder if it does not exist. Give each run a folder of its own. The trace is gzipped when its path
+ends in `.gz`, and the reader detects that. The writer holds only the chunk being built and the cycles it has not
+advanced past, so a run that ends without `close()` loses at most those.
+
+`writer.enable()` turns tracing on for the thread, so that `obj.et()` records through the writer, until
+`writer.disable()`, `close()`, or the writer is dropped. Enabling a second writer on the thread panics. A writer
+records on the thread that opened it; it cannot be sent to another.
+
+`writer.flush()` writes the cycles the writer has advanced past to the file, and keeps the others. `writer.close()`
+writes the last cycle and closes the trace. Both return the run's first write error, if any; once a write fails, the
+writer writes nothing more. Without `close()`, the trace closes when the writer and every plain handle taken from it
+are dropped, ignoring write errors.
+
+## Timing
+
+The model passes each event's cycle, a `u64`, as it is. A site may record any number of events in one cycle. The
+writer follows the [timing rules](producers.md#timing) that every software producer shares:
+
+- The writer is ordered by default. A model that records events ahead of the cycle it simulates opens it with
+  `.unordered()`, and calls `writer.advance(cycle)`.
+- A call the rules reject panics.
+
+The timing is the RTL implementations': an event's effects, such as assignments and its subject's creation or end,
+hold from the next cycle, while a blocked event describes its own cycle (see [Timing](../overview.md#timing)).
+
+## What is checked
+
+When the model compiles:
+
+- each field's type, its marker, and its role, which needs an `Id`, and that a counter's value is a number;
+- one ID per object type;
+- that each event method starts with `&self` and `cycle: u64`, has no body, names each parameter, and has at most one
+  lifecycle;
+- that an event's constants set its object's extra fields, that a parameter named after an object field has its type,
+  and that a create event records the object's parent, if it has one;
+- that an event has at most 64 optional fields, that a counter has no subject and one `#[counter]` field, and that an
+  event without a subject has no lifecycle;
+- that `obj.et()` is not given a field the object holds.
+
+When the writer opens:
+
+- that every `Id` field's object type is registered;
+- that declarations of one object type, event, or enum name agree;
+- that no trait is registered twice under one scope, that `design` names a file, without a `/`, and that the trace and
+  the manifest have different paths.
+
+When an event is recorded: that the writer is open, that the cycle is not before the last the writer advanced to, and
+that every value fits its width. A call that fails panics before recording anything, so the trace stays as it was. In
+debug builds, `obj.et()` also panics if the enabled writer did not register the object's events trait; in release
+builds it then records nothing.
+
+The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, and
+that an object is created before its other events and has none after it ends.
+
+## Converting a recording
+
+The model keeps its own [view file](../reader.md#view-files) with its declarations, and the reader converts the
+recording with it:
+
+```sh
+reader/target/release/eventtrace perfetto <view> run run/run.perfetto-trace
+reader/target/release/eventtrace waterfall <view> run run/run.waterfall
+```
+
+## Testing the crate
+
+From the EventTrace checkout:
+
+```sh
+cargo test --manifest-path software/rust/Cargo.toml
+```
+
+The tests record with the crate and read the recordings back with the reader's library. `tests/ui/` holds misuses
+that must not compile, each with the error it must give in its `.stderr` file; after changing a message, regenerate
+them with `TRYBUILD=overwrite` and review the difference.
+
+## What differs from the RTL implementations
+
+- The model owns its objects: it chooses their IDs, and nothing tracks their lifetimes or fields, so the model must
+  keep the rules the RTL runtime checks.
+- There are no collections or queries. The model calls an event on the object it acts on.
+- An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
+- Declarations are checked when the model compiles and when the writer opens, and values when they are recorded,
+  rather than at elaboration.
+- Counters exist only in the software producers.

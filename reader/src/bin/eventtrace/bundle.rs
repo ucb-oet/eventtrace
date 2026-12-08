@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use eventtrace::{Error, Result};
+use eventtrace_reader::{Error, Result};
 
 /// The manifest and the trace that `paths` name: a bundle's, if `paths` is one folder, or else the two paths
 /// themselves.

@@ -28,8 +28,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use eventtrace::manifest::{FieldType, Lifecycle};
-use eventtrace::{Error, Manifest, Result};
+use eventtrace_reader::manifest::{FieldType, Lifecycle};
+use eventtrace_reader::{Error, Manifest, Result};
 use serde::Deserialize;
 
 /// How to draw one object type.

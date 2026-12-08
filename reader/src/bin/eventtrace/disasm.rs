@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use eventtrace::{Error, Result};
+use eventtrace_reader::{Error, Result};
 use rvdasm::disassembler::{self, Xlen};
 
 use crate::view::Disassemble;

@@ -1,0 +1,5 @@
+error: the create event records the parent: add packet
+  --> tests/ui/create_without_parent.rs:21:8
+   |
+21 |     fn fetch(&self, cycle: u64);
+   |        ^^^^^

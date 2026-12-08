@@ -5,9 +5,9 @@
 
 EventTrace records what happens inside a design during a simulation as a list of events, such as "instruction 12 moved
 to Execute" or "fetch packet 5 missed in the I-cache". You describe the events where they happen: with annotations in an
-RTL design, through Chisel OET or SystemVerilog OET, or with declarations on a software model's classes, through a
-producer such as the Python one. A traced simulation writes every event to a trace file, and the reader prints the trace
-or converts it into views for [Perfetto](https://ui.perfetto.dev) or the
+RTL design, through Chisel OET or SystemVerilog OET, or with declarations on a software model's own types, through its
+language's producer, in Python or Rust. A traced simulation writes every event to a trace file, and the reader prints
+the trace or converts it into views for [Perfetto](https://ui.perfetto.dev) or the
 [illilouette](https://github.com/ucb-oet/illilouette) waterfall viewer.
 
 ## The model

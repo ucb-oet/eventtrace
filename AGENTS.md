@@ -10,7 +10,8 @@ to every change.
 
 - `rtl/` holds the implementations for RTL designs, Chisel OET and SystemVerilog OET, which follow the rules below.
   `software/` holds the producers for software models, which own their time and object identity. They record events and
-  objects without the model's collections, queries, and checks, and answer only to [docs/formats.md](docs/formats.md).
+  objects without the model's collections, queries, and checks, and answer only to [docs/formats.md](docs/formats.md)
+  and to the rules every producer shares, in [docs/software/producers.md](docs/software/producers.md).
 - Chisel OET (`rtl/chisel/`) defines the model: events, objects, fields, collections, queries, and the rules elaboration
   and the runtime check. Add a new structure there first, such as a kind of collection, a query, a field property, or an
   event role, with its checks, documentation, and tests. Port it to SystemVerilog OET (`rtl/systemverilog/`) and any
@@ -64,8 +65,9 @@ These apply to trace code in the designs EventTrace annotates, such as Rocket, S
   | `rtl/runtime/` | `make -C rtl/runtime test` |
   | `rtl/systemverilog/` | `make -C rtl/systemverilog test`, and `make -C rtl/examples/<example> check-sv check-sv-off` |
   | `rtl/chisel/` | `make -C rtl/chisel/test check`, and `make -C rtl/examples/<example> check` for `stage0`, `stage1`, `objects`, `collections`, and `structures` |
-  | `reader/` | the examples' `check`, `make -C rtl/systemverilog test`, and the Python tests, which all read traces back with it |
+  | `reader/` | the examples' `check`, `make -C rtl/systemverilog test`, and the Python and Rust tests, which all read traces back with it |
   | `software/python/` | `PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover -s software/python/tests` |
+  | `software/rust/` | `cargo test --manifest-path software/rust/Cargo.toml` |
 
 - A check kept in the repository must give independent evidence about something general. A comparison that only
   confirms one change, such as identical output before and after, is run once while making the change and not kept.

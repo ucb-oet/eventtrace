@@ -24,5 +24,9 @@ RTL designs:
 
 Software models:
 
+- [Software producers](software/producers.md): the rules every producer follows, whatever its language: when the
+  writer writes each cycle, in the ordered and unordered modes.
 - [Recording from Python](software/python.md): the Python producer's object types, events, sources without a subject,
   and writer, its timing, and what it checks.
+- [Recording from Rust](software/rust.md): the Rust producer's object types on the model's own structs, events,
+  recording through the object or a plain handle, the writer, its timing, and what it checks.

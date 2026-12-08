@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a role names an object: give the field an Id type
+  --> tests/ui/role_without_id.rs:13:51
+   |
+13 |     fn stall(&self, cycle: u64, #[blocked_by] by: u64);
+   |                                                   ^^^ evaluation of `_` failed here

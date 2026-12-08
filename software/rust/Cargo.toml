@@ -1,0 +1,19 @@
+# The Rust producer, eventtrace-rs: records a Rust model's events as an EventTrace trace and manifest.
+[package]
+name = "eventtrace-rs"
+version = "3.0.0"
+edition = "2024"
+description = "Records a Rust model's events as an EventTrace trace and manifest"
+publish = false
+
+[dependencies]
+eventtrace-rs-macros = { path = "macros", version = "3.0.0" }
+flate2 = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+
+[dev-dependencies]
+# Only to read recordings back in the tests.
+eventtrace-reader = { path = "../../reader" }
+# Only to check that the macros reject misuse at compile time, in tests/ui.
+trybuild = "1"

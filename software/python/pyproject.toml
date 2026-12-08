@@ -4,8 +4,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "eventtrace"
-version = "2.0.0"
+name = "eventtrace-py"
+version = "3.0.0"
 description = "Records Python models' events as EventTrace traces"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,4 +15,4 @@ Repository = "https://github.com/ucb-oet/eventtrace"
 Documentation = "https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md"
 
 [tool.setuptools.packages.find]
-include = ["eventtrace*"]
+include = ["eventtrace_py*"]
