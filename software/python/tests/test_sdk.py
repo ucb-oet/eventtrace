@@ -143,7 +143,7 @@ class SDKTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def writer(self, name="run.eventtrace", **kwargs):
+    def writer(self, name="run.etbf", **kwargs):
         return Writer(
             self.root / name,
             design="core",
@@ -151,7 +151,7 @@ class SDKTests(unittest.TestCase):
             **kwargs,
         )
 
-    def fixture(self, name="run.eventtrace", **kwargs):
+    def fixture(self, name="run.etbf", **kwargs):
         writer = self.writer(name, **kwargs)
         a, b = Instruction(42, 0x100, writer), Instruction(900, 0x104, writer)
         a.et.fetch(1)
@@ -253,7 +253,7 @@ class SDKTests(unittest.TestCase):
             command = [self.binary, "dump", str(writer.manifest_path), str(writer.path)]
             return subprocess.check_output(command, text=True)
 
-        ahead, in_order = record("ahead.eventtrace", True), record("in_order", False)
+        ahead, in_order = record("ahead.etbf", True), record("in_order", False)
         self.assertEqual(ahead, in_order)
 
     def test_scope_and_id_validation(self):
@@ -293,7 +293,7 @@ class SDKTests(unittest.TestCase):
 
     def test_the_parent_is_read_at_create(self):
         sources = [(Packet, "core"), (Child, "core")]
-        with Writer(self.root / "run.eventtrace", design="core", sources=sources) as writer:
+        with Writer(self.root / "run.etbf", design="core", sources=sources) as writer:
             Child(5, 3).bind_trace(writer, scope="core").et.make(1)
         if self.binary:
             dump = subprocess.check_output(
@@ -301,9 +301,9 @@ class SDKTests(unittest.TestCase):
             )
             self.assertIn("child.make subject=child#5 packet=packet#3", dump)
         with self.assertRaisesRegex(TypeError, "records the object's parent"):
-            Writer(self.root / "orphan.eventtrace", design="core", sources=[(Packet, "core"), (Orphan, "core")])
+            Writer(self.root / "orphan.etbf", design="core", sources=[(Packet, "core"), (Orphan, "core")])
         with self.assertRaisesRegex(TypeError, "sets one of the object's Extra fields"):
-            Writer(self.root / "fixed.eventtrace", design="core", sources=[(Fixed, "core")])
+            Writer(self.root / "fixed.etbf", design="core", sources=[(Fixed, "core")])
 
     def test_events_have_their_own_namespace(self):
         with self.writer() as writer:
@@ -345,7 +345,7 @@ class SDKTests(unittest.TestCase):
                 def second(self, cycle: int, index: U32): ...
 
         sources = [(Same, "core"), (Extended, "core")]
-        with Writer(self.root / "run.eventtrace", design="core", sources=sources) as writer:
+        with Writer(self.root / "run.etbf", design="core", sources=sources) as writer:
             Same().bind_trace(writer, scope="core").et.first(1, 0)
             Extended().bind_trace(writer, scope="core").et.second(1, 0)
         sites = json.loads(writer.manifest_path.read_bytes())["sites"]
@@ -356,7 +356,7 @@ class SDKTests(unittest.TestCase):
 
     def test_gzip_has_identical_payload(self):
         plain = self.fixture()
-        compressed = self.fixture("run.eventtrace.gz")
+        compressed = self.fixture("run.etbf.gz")
         self.assertEqual(
             gzip.decompress(compressed.path.read_bytes()), plain.path.read_bytes()
         )
@@ -443,7 +443,7 @@ class SDKTests(unittest.TestCase):
         if not self.binary:
             self.skipTest("set EVENTTRACE_BIN to read traces back")
         whole = self.fixture()
-        chunked = self.fixture("chunked.eventtrace", chunk_bytes=1)
+        chunked = self.fixture("chunked.etbf", chunk_bytes=1)
         self.assertGreater(len(chunked.path.read_bytes()), len(whole.path.read_bytes()))
 
         def dump(writer):
@@ -455,7 +455,7 @@ class SDKTests(unittest.TestCase):
     def test_rust_reader_and_exporters(self):
         if not self.binary:
             self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
-        for name in ("run.eventtrace", "run.eventtrace.gz"):
+        for name in ("run.etbf", "run.etbf.gz"):
             writer = self.fixture(name)
             dump = subprocess.check_output(
                 [self.binary, "dump", str(writer.manifest_path), str(writer.path)],
@@ -591,7 +591,7 @@ class SDKTests(unittest.TestCase):
             self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
         bundle = self.root / "bundle"
         bundle.mkdir()
-        writer = self.fixture("bundle/run.eventtrace")
+        writer = self.fixture("bundle/run.etbf")
         self.assertEqual(writer.manifest_path, bundle / "core.eventtrace.json")
 
         def dump(*paths):
@@ -604,11 +604,11 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(dump(bundle).stdout, whole.stdout)
         (bundle / "run.waterfall").write_bytes(b"")  # converted files may sit beside
         self.assertEqual(dump(bundle).stdout, whole.stdout)
-        shutil.copy(writer.path, bundle / "other.eventtrace.gz")
+        shutil.copy(writer.path, bundle / "other.etbf.gz")
         result = dump(bundle)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("traces: other.eventtrace.gz, run.eventtrace", result.stderr)
-        (bundle / "other.eventtrace.gz").unlink()
+        self.assertIn("traces: other.etbf.gz, run.etbf", result.stderr)
+        (bundle / "other.etbf.gz").unlink()
         writer.manifest_path.unlink()
         result = dump(bundle)
         self.assertNotEqual(result.returncode, 0)

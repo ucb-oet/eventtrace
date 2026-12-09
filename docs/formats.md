@@ -4,9 +4,9 @@
 
 # Trace and manifest formats
 
-A trace is meaningful only with its design's manifest. The trace format, described below, is the same for every
-design. The manifest, written at elaboration, names what the trace's numbers refer to: each site's event, each
-event's fields, the object types, and the enums.
+A trace is meaningful only with its design's manifest. The trace format, ETBF (EventTrace binary format), described
+below, is the same for every design. The manifest, written at elaboration, names what the trace's numbers refer to:
+each site's event, each event's fields, the object types, and the enums.
 
 To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace-reader`
 crate in `reader/`, imported as `eventtrace_reader`: `Manifest::load` reads a manifest, and `Events::open` reads a trace
@@ -19,17 +19,17 @@ A run's trace and its design's manifest travel together in a bundle, a folder ho
 ```
 dhrystone/
   TracedRocketConfig.eventtrace.json   the design's manifest
-  dhrystone.eventtrace                 the run's trace
+  dhrystone.etbf                       the run's trace
   dhrystone.waterfall                  converted from the trace
 ```
 
 - The manifest is `<design>.eventtrace.json`, named after the design, so that a copy still says what it describes.
-- The trace is `<workload>.eventtrace`, with `.gz` or `.zst` added when it is compressed. `<workload>` says what ran,
+- The trace is `<workload>.etbf`, with `.gz` or `.zst` added when it is compressed. `<workload>` says what ran,
   usually the program, since viewers title a recording by its file name.
 - A file converted from the trace keeps its name: `<workload>.waterfall` and `<workload>.perfetto-trace`.
 - A bundle holds one run, so that no two runs write one file, even when they run at the same time.
 
-A producer given the trace's path, as in `+eventtrace=dhrystone/dhrystone.eventtrace`, writes the bundle in the trace's
+A producer given the trace's path, as in `+eventtrace=dhrystone/dhrystone.etbf`, writes the bundle in the trace's
 folder. SystemVerilog OET and the software producers write the manifest there themselves when the trace opens, named
 as the design's C++ or the model names the design. Chisel OET writes the manifest once, at elaboration, so the build
 flow copies it into each run's bundle, as Chipyard's does.
@@ -92,7 +92,7 @@ shared by all producers.
 
 ## The trace
 
-A trace is a binary file, written as the simulation runs: a header, then chunks of records. Records carry no field
+A trace is an ETBF file, written as the simulation runs: a header, then chunks of records. Records carry no field
 names or tags, since the manifest gives each site's layout, and no cycle per event, since each cycle's events follow
 a cycle marker.
 

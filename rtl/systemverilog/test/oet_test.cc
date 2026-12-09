@@ -158,7 +158,7 @@ void expect_violation(const char* label, const char* error, F body) {
   const pid_t child = fork();
   if (child == 0) {
     dup2(err[1], 2);
-    oet_open((std::string("build/oet_violation_") + label + ".eventtrace").c_str(), "", "");
+    oet_open((std::string("build/oet_violation_") + label + ".etbf").c_str(), "", "");
     body();
     oet_finish();
     std::_Exit(0);
@@ -284,7 +284,7 @@ int main(int argc, char** argv) {
   // younger B and C, and traps B, the oldest in Decode. Cycle 4 decodes D, 5 issues it, and 6 issues a request from
   // it and ticks.
   std::filesystem::create_directories("build/oet_bundle");
-  oet_open("build/oet_bundle/oet_test.eventtrace", "", "");
+  oet_open("build/oet_bundle/oet_test.etbf", "", "");
   dpi_decode(0, 0, 0x100, false);
   dpi_decode(0, 1, 0x104, false);
   dpi_issue(1);

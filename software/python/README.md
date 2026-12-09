@@ -14,7 +14,7 @@ Install a release from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v3.0.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.0.0#subdirectory=software/python"
 ```
 
 [Installing](https://github.com/ucb-oet/eventtrace/blob/main/docs/software/python.md#installing) also gives the uv
@@ -57,7 +57,7 @@ class Instruction(TracedObject):
         @event(lifecycle=Lifecycle.COMPLETE)
         def complete(self, cycle: int): ...
 
-with Writer("run/run.eventtrace", design="model", sources=[(Instruction, "core")]) as writer:
+with Writer("run/run.etbf", design="model", sources=[(Instruction, "core")]) as writer:
     i = Instruction(42, 0x100, writer)
     i.et.fetch(1)
     i.et.issue(2)

@@ -16,7 +16,7 @@ pub fn inputs(paths: &[PathBuf]) -> Result<(PathBuf, PathBuf)> {
 }
 
 /// The manifest and the trace in the bundle `folder`: its one file named `*.eventtrace.json`, and its one named
-/// `*.eventtrace`, `*.eventtrace.gz`, or `*.eventtrace.zst`. Fails unless it holds exactly one of each.
+/// `*.etbf`, `*.etbf.gz`, or `*.etbf.zst`. Fails unless it holds exactly one of each.
 fn open(folder: &Path) -> Result<(PathBuf, PathBuf)> {
     // The error for a folder that cannot be listed.
     let unreadable = |e: std::io::Error| Error(format!("cannot read the bundle {}: {e}", folder.display()));
@@ -26,7 +26,7 @@ fn open(folder: &Path) -> Result<(PathBuf, PathBuf)> {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if name.ends_with(".eventtrace.json") {
             manifests.push(path);
-        } else if [".eventtrace", ".eventtrace.gz", ".eventtrace.zst"].iter().any(|s| name.ends_with(s)) {
+        } else if [".etbf", ".etbf.gz", ".etbf.zst"].iter().any(|s| name.ends_with(s)) {
             traces.push(path);
         }
     }
@@ -39,7 +39,7 @@ fn open(folder: &Path) -> Result<(PathBuf, PathBuf)> {
     match (manifests.len(), traces.len()) {
         (1, 1) => Ok((manifests.remove(0), traces.remove(0))),
         _ => Err(Error(format!(
-            "the bundle {} must hold one manifest, *.eventtrace.json, and one trace, *.eventtrace[.gz|.zst]; it holds \
+            "the bundle {} must hold one manifest, *.eventtrace.json, and one trace, *.etbf[.gz|.zst]; it holds \
              manifests: {}; traces: {}",
             folder.display(),
             names(&mut manifests),

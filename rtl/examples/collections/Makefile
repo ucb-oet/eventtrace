@@ -10,14 +10,14 @@ include ../common.mk
 # they are left out of the comparison. The window's run is a bundle of its own.
 WINDOW_START := event:instruction.writeback,result=7,stage=Writeback
 WINDOW_STOP  := event:instruction.squash
-$(BUILD_DIR)/window/window.eventtrace: $(SIM)
+$(BUILD_DIR)/window/window.etbf: $(SIM)
 	mkdir -p $(BUILD_DIR)/window
 	cp $(RTL_DIR)/$(DUT).eventtrace.json $(BUILD_DIR)/window/
 	$(SIM) +eventtrace=$@ +eventtrace_start=$(WINDOW_START) +eventtrace_stop=$(WINDOW_STOP)
 
 .PHONY: check-window
 check: check-window
-check-window: $(BUILD_DIR)/run.log $(BUILD_DIR)/window/window.eventtrace $(EVENTTRACE)
+check-window: $(BUILD_DIR)/run.log $(BUILD_DIR)/window/window.etbf $(EVENTTRACE)
 	$(DUMP) $(BUILD_DIR)/window | sed 's/ event_id=[0-9]*//' > $(BUILD_DIR)/window.log
 	awk 'NR == FNR { c = substr($$2, 7) + 0; if (!s && / instruction.writeback .*result=7 /) s = c; \
 	                 if (s && !t && / instruction.squash /) t = c; next } \

@@ -45,12 +45,12 @@ check: $(BUILD_DIR)/run.log
 run: $(BUILD_DIR)/run.log
 
 # The run's bundle: the manifest elaboration wrote, copied in, and the trace beside it.
-$(BUNDLE)/run.eventtrace: $(SIM)
+$(BUNDLE)/run.etbf: $(SIM)
 	mkdir -p $(BUNDLE)
 	cp $(RTL_DIR)/$(DUT).eventtrace.json $(BUNDLE)/
 	$(SIM) +eventtrace=$@
 
-$(BUILD_DIR)/run.log: $(BUNDLE)/run.eventtrace $(EVENTTRACE)
+$(BUILD_DIR)/run.log: $(BUNDLE)/run.etbf $(EVENTTRACE)
 	$(DUMP) $(BUNDLE) > $@
 
 $(EVENTTRACE): $(READER_SOURCES)

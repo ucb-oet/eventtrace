@@ -17,7 +17,7 @@ by its tag, to the model's `Cargo.toml`:
 
 ```toml
 [dependencies]
-eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v3.0.0" }
+eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v4.0.0" }
 ```
 
 To work on the crate itself, depend on an EventTrace checkout instead, as
@@ -57,7 +57,7 @@ trait InstructionEvents {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let writer = Writer::builder("run/run.eventtrace", "model")
+    let writer = Writer::builder("run/run.etbf", "model")
         .register::<InstructionEvents>("core")
         .open()?;
     writer.enable();
@@ -70,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-This writes the run's [bundle](../formats.md#bundles), `run/`: the trace, `run.eventtrace`, and beside it the model's
+This writes the run's [bundle](../formats.md#bundles), `run/`: the trace, `run.etbf`, and beside it the model's
 manifest, `model.eventtrace.json`. Instruction 42 is created at cycle 1 in `Fetch` at PC 0x100, moves to `Execute` at
 cycle 2, and completes at cycle 5.
 
