@@ -7,7 +7,7 @@ package eventtrace
   *  - `eventtrace::generated`: the events' types, with names exactly as written. One struct per event name, with
   *    fields sorted by name, and one enum class per `ChiselEnum` in `generated::enums`. The decoders return them and
   *    the encoders take them; consumers see the manifest and the trace instead.
-  *  - `eventtrace::proto`: one overloaded `encode` per event, which hands it to the runtime's trace writer: its
+  *  - `eventtrace::etbf`: one overloaded `encode` per event, which hands it to the runtime's ETBF trace writer: its
   *    subject, and its present fields' values in the manifest's order.
   *  - `eventtrace::sites`: runtime internals. Each site's payload word count, and its event's name, fields, and
   *    whether it has a subject, by which recording triggers name them and the trace writer lays out its events. A decoder per site, since a site's payload layout is internal and may differ
@@ -124,10 +124,10 @@ private[eventtrace] object CppGen {
        |
        |// ---- The trace writer: each event's subject, and its present fields' values in the manifest's order.
        |
-       |namespace proto {
+       |namespace etbf {
        |
        |${events.map(eventEncoder).mkString("\n")}
-       |}  // namespace proto
+       |}  // namespace etbf
        |
        |// ---- Runtime internals: each site's payload layout and handler, and the tracked objects.
        |
@@ -280,7 +280,7 @@ private[eventtrace] object CppGen {
   private def siteHandler(s: SiteLayout, e: EventSchema, stored: Map[String, ObjectTypeInfo]): String = {
     val signature = s"  void site${s.id}(Runtime& rt, [[maybe_unused]] const uint32_t* w) {"
     val comment = s"""  // Site ${s.id}: "${s.name}" in ${commentText(s.instance)} at ${commentText(s.location)}"""
-    val write = s"proto::encode(rt.writer(), ${s.id}, e);"
+    val write = s"etbf::encode(rt.writer(), ${s.id}, e);"
     val body = s.plan match {
       case None =>
         Seq("const auto e = decodeSite" + s.id + "(w);", "[[maybe_unused]] const unsigned long long event = rt.next_event_id();", write)

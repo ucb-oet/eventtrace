@@ -89,7 +89,7 @@ pub trait WaitEvents {
 fn temp(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
-    dir.join(format!("{name}.eventtrace"))
+    dir.join(format!("{name}.etbf"))
 }
 
 fn open(path: &Path) -> eventtrace_rs::Builder {
@@ -347,7 +347,7 @@ fn small_chunks_and_gzip_read_back_the_same() {
     for name in ["small", "zipped"] {
         let mut path = temp(name);
         if name == "zipped" {
-            path.set_extension("eventtrace.gz");
+            path.set_extension("etbf.gz");
         }
         let builder = open(&path);
         let writer = if name == "small" {

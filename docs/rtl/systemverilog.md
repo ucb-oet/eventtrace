@@ -379,7 +379,7 @@ A run then records with `+eventtrace=<path>`, in a folder of its own, which beco
 
 ```
 mkdir dhrystone
-./obj_dir/V<top> +eventtrace=dhrystone/dhrystone.eventtrace
+./obj_dir/V<top> +eventtrace=dhrystone/dhrystone.etbf
 eventtrace dump dhrystone
 ```
 

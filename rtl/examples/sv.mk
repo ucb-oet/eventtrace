@@ -28,11 +28,11 @@ $(SV_SIM): TestTop.sv $(SV_SOURCES) $(SV_CC) $(OET_CC) $(OET_HEADERS)
 
 # The run's bundle: the library writes the manifest beside the trace, as $(DUT).eventtrace.json, the name the design's
 # OET_DESIGN gives.
-$(SV_DIR)/run/run.eventtrace: $(SV_SIM)
+$(SV_DIR)/run/run.etbf: $(SV_SIM)
 	mkdir -p $(SV_DIR)/run
 	$(SV_SIM) +eventtrace=$@
 
-$(SV_DIR)/run.log: $(SV_DIR)/run/run.eventtrace $(EVENTTRACE)
+$(SV_DIR)/run.log: $(SV_DIR)/run/run.etbf $(EVENTTRACE)
 	$(DUMP) $(SV_DIR)/run > $@
 
 # Without OET_ENABLE, the build takes no C++ of the trace, and the verilated model mentions none of its names.
@@ -40,8 +40,8 @@ check-sv-off: TestTop.sv $(SV_SOURCES) $(OET_DIR)/oet.svh
 	rm -rf $(SV_OFF_DIR)
 	mkdir -p $(SV_OFF_DIR)
 	$(VERILATE) -Mdir $(SV_OFF_DIR)/obj_dir TestTop.sv $(SV_SOURCES) > $(SV_OFF_DIR).log 2>&1
-	$(SV_OFF_SIM) +eventtrace=$(SV_OFF_DIR)/run.eventtrace > /dev/null
+	$(SV_OFF_SIM) +eventtrace=$(SV_OFF_DIR)/run.etbf > /dev/null
 	@if grep -rl 'oet_\|eventtrace' $(SV_OFF_DIR)/obj_dir --include='*.h' --include='*.cpp' | grep . ; then \
 		echo "FAIL: the build without OET_ENABLE compiled trace code"; exit 1; fi
-	@if [ -e $(SV_OFF_DIR)/run.eventtrace ]; then echo "FAIL: the build without OET_ENABLE wrote a trace"; exit 1; fi
+	@if [ -e $(SV_OFF_DIR)/run.etbf ]; then echo "FAIL: the build without OET_ENABLE wrote a trace"; exit 1; fi
 	@echo "PASS: without OET_ENABLE, the model has no DPI import or code of the trace, and runs without writing one"

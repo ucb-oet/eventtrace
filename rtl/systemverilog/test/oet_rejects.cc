@@ -120,7 +120,7 @@ namespace other_file { OET_DESIGN("again"); }  // as another C++ file of the des
 
 int main() {
   std::fprintf(stderr, "expect: %s\n", WANT);
-  oet_open("build/oet_rejects.eventtrace", "", "");
+  oet_open("build/oet_rejects.etbf", "", "");
   std::fprintf(stderr, "the declarations were accepted\n");
   return 0;
 }

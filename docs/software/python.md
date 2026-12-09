@@ -17,9 +17,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v3.0.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.0.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v3.0.0#subdirectory=software/python"
+uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.0.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -64,14 +64,14 @@ class Instruction(TracedObject):
         @event(lifecycle=Lifecycle.COMPLETE)
         def complete(self, cycle: int): ...
 
-with Writer("run/run.eventtrace", design="model", sources=[(Instruction, "core")]) as writer:
+with Writer("run/run.etbf", design="model", sources=[(Instruction, "core")]) as writer:
     i = Instruction(42, 0x100, writer)
     i.et.fetch(1)       # pc read from the instruction
     i.et.issue(2)
     i.et.complete(5)
 ```
 
-This writes the run's [bundle](../formats.md#bundles), `run/`: the trace, `run.eventtrace`, and beside it the model's
+This writes the run's [bundle](../formats.md#bundles), `run/`: the trace, `run.etbf`, and beside it the model's
 manifest, `model.eventtrace.json`. Instruction 42 is created at cycle 1 in `Fetch` at PC 0x100, moves to `Execute` at
 cycle 2, and completes at cycle 5.
 
