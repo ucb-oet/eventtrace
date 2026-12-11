@@ -340,6 +340,66 @@ fn an_unordered_writer_writes_what_an_ordered_one_does() {
 }
 
 #[test]
+fn a_coalescing_writer_writes_each_wait_where_it_begins() {
+    let record = |name: &str, level: bool, builder: fn(eventtrace_rs::Builder) -> eventtrace_rs::Builder| {
+        // Each wait is (object, blocker, first cycle, last cycle). 2's two waits on 1 are apart by cycle 4, which has
+        // other events; 3's on 2 by cycle 7, which has none. From cycle 8, 3 waits on 1 and 2 at once.
+        let path = temp(name);
+        let writer = builder(open(&path)).open().unwrap();
+        let et: InstEvents = writer.events("core");
+        let waits = [(2, 1, 2, 3), (3, 1, 2, 4), (2, 1, 5, 5), (3, 2, 5, 6), (3, 2, 8, 10), (3, 1, 8, 10)];
+        for id in 1..=3 {
+            et.fetch(1, id, Id::new(0), 0x100 + 4 * id, 0x13);
+        }
+        for cycle in 2..=10 {
+            for &(id, by, first, last) in &waits {
+                // A level is reported in every cycle of the wait, and twice in each.
+                for _ in 0..if level { 2 } else { 1 } {
+                    if (first..=last).contains(&cycle) && (level || cycle == first) {
+                        et.stall(cycle, id, Some(Id::new(by)));
+                    }
+                }
+            }
+            if cycle >= 9 {
+                et.sample(cycle, 1, 5, true); // not blocking, so each one is kept
+            }
+        }
+        for id in 1..=3 {
+            et.retire(11, id);
+        }
+        writer.close().unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let edges = record("edges", false, |b| b);
+    assert_eq!(record("level", true, |b| b.coalesce_blocking()), edges);
+    assert_eq!(record("level-ahead", true, |b| b.coalesce_blocking().unordered()), edges);
+    assert_eq!(record("both", false, |b| b.coalesce_blocking()), edges);
+    assert_ne!(record("plain", true, |b| b), edges);
+}
+
+#[test]
+fn a_coalescing_writer_matches_a_wait_across_scopes() {
+    let record = |name: &str, again: bool| {
+        let path = temp(name);
+        let writer = Writer::builder(&path, "core")
+            .register::<PacketEvents>("core")
+            .register::<InstEvents>("mxu0")
+            .register::<InstEvents>("mxu1")
+            .coalesce_blocking()
+            .open()
+            .unwrap();
+        let (mxu0, mxu1): (InstEvents, InstEvents) = (writer.events("mxu0"), writer.events("mxu1"));
+        mxu0.stall(2, 2, Some(Id::new(1)));
+        if again {
+            mxu1.stall(3, 2, Some(Id::new(1))); // the same wait, seen from the other scope's site
+        }
+        writer.close().unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    assert_eq!(record("again", true), record("once", false));
+}
+
+#[test]
 fn small_chunks_and_gzip_read_back_the_same() {
     let whole = temp("whole");
     let writer = record_plain(&whole);
