@@ -41,6 +41,7 @@ class Writer:
         sources,
         chunk_bytes=1 << 20,
         ordered=True,
+        coalesce_blocking=False,
     ):
         """Writes the manifest of `sources`, (class, scope) pairs, and opens the trace.
 
@@ -49,7 +50,9 @@ class Writer:
         trace, gzipped if `path` ends in .gz, starts with its header. Its chunks are
         written once they reach `chunk_bytes`, at the end of a cycle. An `ordered` model records events in
         cycle order, so each event advances the writer to its cycle; one that is not
-        records events ahead and calls advance(). Raises for a declaration it cannot
+        records events ahead and calls advance(). With `coalesce_blocking`, a
+        blocking event identical to one recorded in its own cycle or the cycle
+        before is left out of the trace. Raises for a declaration it cannot
         record, such as a conflicting or duplicate one, or a design name that is no
         file name.
         """
@@ -139,7 +142,13 @@ class Writer:
                         f"duplicate source registration: {cls.__name__} {scope}"
                     )
                 site_id = len(sites)
-                self._sites[key] = site_id, fields
+                # A blocking site keeps its event's name, which, with the record's
+                # subject and values, says when two records are identical.
+                self._sites[key] = (
+                    site_id,
+                    fields,
+                    event_name if descriptor.blocks else None,
+                )
                 code = descriptor.function.__code__
                 site = {
                     "site_id": site_id,
@@ -188,6 +197,9 @@ class Writer:
         self._chunk_bytes = chunk_bytes
         self._closed = False
         self._cycle_field = field("cycle", U64)
+        self._coalesce = coalesce_blocking
+        self._blocking = set()  # the keys of the last appended cycle's blocking records
+        self._blocking_cycle = None  # that cycle
 
     def _emit(self, source, descriptor, cycle, values):
         """Encodes one event of `source` and holds it with the events of its cycle.
@@ -211,11 +223,12 @@ class Writer:
             raise ValueError(
                 f"unregistered trace source {type(source).__name__} in scope {key[1]!r}"
             )
-        site, fields = self._sites[key]
+        site, fields, blocking = self._sites[key]
         # The code, the subject if the event has one, the mask of absent optional
         # fields if it has any, where bit j stands for its j-th optional field, and
         # the present values.
-        data = bytearray(varint(site + FIRST_SITE_CODE))
+        code = varint(site + FIRST_SITE_CODE)
+        data = bytearray(code)
         if isinstance(source, TracedObject):
             data += varint(source.trace_identity())
         encoded, absent, optional = bytearray(), 0, 0
@@ -230,9 +243,13 @@ class Writer:
         if optional:
             data += varint(absent)
         data += encoded
+        # A blocking record's key: its event, then its subject, mask, and values.
+        same = None
+        if self._coalesce and blocking:
+            same = blocking, bytes(data[len(code) :])
         if self._ordered:
             self.advance(cycle)
-        self._pending.setdefault(cycle, []).append((site, bytes(data)))
+        self._pending.setdefault(cycle, []).append((site, bytes(data), same))
 
     def advance(self, cycle):
         """Declares that no event will be recorded before `cycle`.
@@ -256,17 +273,45 @@ class Writer:
 
         The chunk starts at its first cycle, and each later cycle follows a marker
         with its distance from the one before. A chunk that reaches its size is
-        written.
+        written. A coalescing writer first leaves out repeated blocking records, and
+        a cycle left with none is not added.
         """
+        events.sort(key=lambda e: e[0])
+        if self._coalesce:
+            events = self._coalesced(cycle, events)
+            if not events:
+                return
         if self._chunk_cycle is None:
             self._chunk_cycle = cycle
         else:
             self._chunk += varint(CYCLE_CODE) + varint(cycle - self._chunk_last)
         self._chunk_last = cycle
-        events.sort(key=lambda e: e[0])
-        self._chunk += b"".join(data for _, data in events)
+        self._chunk += b"".join(data for _, data, _ in events)
         if len(self._chunk) >= self._chunk_bytes:
             self._write_chunk()
+
+    def _coalesced(self, cycle, events):
+        """Returns `cycle`'s events, in site order, less its repeated blocking records.
+
+        A blocking record is repeated when an identical one, the same event, subject,
+        and values from any site, came earlier in this cycle or in the cycle before,
+        whether that one was written or itself left out. Cycles are appended in
+        increasing order, so the cycle before is the last one appended or, if that
+        is an earlier one, had no events.
+        """
+        before = self._blocking if self._blocking_cycle == cycle - 1 else set()
+        seen = set()
+        kept = []
+        for event in events:
+            same = event[2]
+            if same is not None:
+                repeated = same in before or same in seen
+                seen.add(same)
+                if repeated:
+                    continue
+            kept.append(event)
+        self._blocking, self._blocking_cycle = seen, cycle
+        return kept
 
     def _write_chunk(self):
         """Writes the chunk, if it has events: its first cycle, length, and payload."""

@@ -1,5 +1,6 @@
 <!-- The rules every software producer follows, whatever its language: when the writer writes each cycle, in the
-     ordered and unordered modes, and what its calls require. Each producer's page gives its own names for them. -->
+     ordered and unordered modes, what its calls require, and how it coalesces blocking events. Each producer's page
+     gives its own names for them. -->
 
 # Software producers
 
@@ -44,3 +45,28 @@ from W on, until the model advances past them.
 Record each event at the cycle in which the model observes it, never at the next cycle to express its effect: the
 format already makes an event's effects hold from the next cycle (see [Timing](../overview.md#timing)). An ordered
 writer given an event at c+1 during cycle c advances past c, so the rest of cycle c's events fail.
+
+## Coalescing blocking events
+
+A blocking event is meant to be recorded when a wait begins and again only when its cause changes (see
+[the manifest's `blocks`](../formats.md#the-manifest)). A model that finds its waits afresh each cycle would have to
+keep state of its own to do that. A writer opened to coalesce blocking events does it instead, so the model can record
+a wait in every cycle it holds.
+
+Such a writer leaves out a blocking event when an identical one, the same event with the same subject and field
+values, was recorded earlier in its cycle or in the cycle before, whether that one was written or itself left out.
+The site does not count, so the same wait recorded under two scopes is one wait. The writer does this as it appends
+each cycle, so ordered and unordered writers give the same trace.
+
+- A wait that holds for many cycles is written once, at its first cycle.
+- A wait whose cause changes is written again, since its blocker or another field differs. An object waiting on two
+  things at once has one event for each, written when that wait begins.
+- A wait that stops for a cycle and then resumes is written again.
+- Events that do not block are never left out.
+
+A model that records only where waits begin gets the same trace from either writer. Coalescing is off unless the model
+opens the writer with it.
+
+With a coalescing writer, do not record a wait in the cycle the object's stage changes. That cycle counts as progress,
+not as waiting, and the writer cannot see the stage: it would leave out the same wait in the next cycle, so the new
+stage would show none.

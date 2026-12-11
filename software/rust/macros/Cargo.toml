@@ -2,7 +2,7 @@
 # Models use them through eventtrace-rs, which re-exports them.
 [package]
 name = "eventtrace-rs-macros"
-version = "4.0.0"
+version = "4.1.0"
 edition = "2024"
 description = "The declaration macros of eventtrace-rs"
 publish = false

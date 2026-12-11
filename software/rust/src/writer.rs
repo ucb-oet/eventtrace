@@ -4,7 +4,7 @@
 
 use std::any::TypeId;
 use std::cell::{RefCell, RefMut};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -42,6 +42,7 @@ pub struct Builder {
     design: String,
     registered: Vec<Registration>,
     ordered: bool,
+    coalesce_blocking: bool,
     chunk_bytes: usize,
 }
 
@@ -72,6 +73,13 @@ impl Builder {
     /// Makes the writer unordered: recording never advances it, and the model calls `Writer::advance`.
     pub fn unordered(mut self) -> Self {
         self.ordered = false;
+        self
+    }
+
+    /// Makes the writer leave out a blocking event identical to one recorded in its own cycle or the cycle before, so
+    /// that the model may record a wait in every cycle it holds.
+    pub fn coalesce_blocking(mut self) -> Self {
+        self.coalesce_blocking = true;
         self
     }
 
@@ -116,7 +124,23 @@ impl Builder {
             .registered
             .iter()
             .flat_map(|r| r.decl.events.iter().map(move |e| format!("{}.{}", r.decl.name, e.name)))
-            .collect();
+            .collect::<Vec<_>>();
+        // Each blocking site's event, numbered by its first site, so that sites of one event in several scopes match.
+        let mut first_sites = HashMap::new();
+        let blocking_events = if self.coalesce_blocking {
+            self.registered
+                .iter()
+                .flat_map(|r| r.decl.events.iter())
+                .zip(&site_names)
+                .enumerate()
+                .map(|(site, (event, name))| {
+                    let first = *first_sites.entry(name.as_str()).or_insert(site as u32);
+                    event.blocks.then_some(first)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let inner = Inner {
             out: Some(out),
             error: None,
@@ -134,6 +158,10 @@ impl Builder {
             scratch: Vec::new(),
             registered: self.registered,
             site_names,
+            blocking_events,
+            blocking: HashSet::new(),
+            blocking_seen: HashSet::new(),
+            blocking_cycle: None,
         };
         Ok(Writer {
             shared: Rc::new(RefCell::new(inner)),
@@ -178,6 +206,7 @@ impl Writer {
             design: design.to_owned(),
             registered: Vec::new(),
             ordered: true,
+            coalesce_blocking: false,
             chunk_bytes: 1 << 20,
         }
     }
@@ -363,6 +392,15 @@ struct Inner {
     registered: Vec<Registration>,
     /// Each site's event name, as `instruction.fetch`, for messages.
     site_names: Vec<String>,
+    /// For a coalescing writer, each blocking site's event, numbered by its first site, and `None` for other sites;
+    /// empty for a writer that does not coalesce.
+    blocking_events: Vec<Option<u32>>,
+    /// The keys of the blocking records of `blocking_cycle`, the last cycle appended: each one's event, and its
+    /// encoding after the site's code.
+    blocking: HashSet<(u32, Vec<u8>)>,
+    /// The keys of the cycle being appended, kept to reuse its allocation.
+    blocking_seen: HashSet<(u32, Vec<u8>)>,
+    blocking_cycle: Option<u64>,
 }
 
 /// One cycle's events: their encodings back to back, and each one's site and place.
@@ -437,24 +475,32 @@ impl Inner {
     }
 
     /// Appends one cycle's events, in site order and one site's in recording order, to the chunk, and writes the
-    /// chunk once it reaches its size.
+    /// chunk once it reaches its size. A coalescing writer first leaves out repeated blocking records, and appends
+    /// nothing for a cycle left with none.
     fn append(&mut self, cycle: u64, mut held: CycleEvents) {
-        match self.chunk_cycle {
-            None => self.chunk_cycle = Some(cycle),
-            Some(_) => {
-                varint(&mut self.chunk, CYCLE_CODE);
-                varint(&mut self.chunk, cycle - self.chunk_last);
-            }
-        }
-        self.chunk_last = cycle;
-        if held.events.is_sorted_by_key(|&(site, _, _)| site) {
-            // Recorded in site order already, so the encodings are back to back in the trace's order.
-            self.chunk.extend_from_slice(&held.bytes);
-        } else {
+        // Recorded in site order already, the encodings are back to back in the trace's order.
+        let in_order = held.events.is_sorted_by_key(|&(site, _, _)| site);
+        if !in_order {
             held.events.sort_by_key(|&(site, _, _)| site);
-            for &(_, start, len) in &held.events {
-                self.chunk
-                    .extend_from_slice(&held.bytes[start as usize..(start + len) as usize]);
+        }
+        let recorded = held.events.len();
+        self.coalesce(cycle, &mut held);
+        if !held.events.is_empty() {
+            match self.chunk_cycle {
+                None => self.chunk_cycle = Some(cycle),
+                Some(_) => {
+                    varint(&mut self.chunk, CYCLE_CODE);
+                    varint(&mut self.chunk, cycle - self.chunk_last);
+                }
+            }
+            self.chunk_last = cycle;
+            if in_order && held.events.len() == recorded {
+                self.chunk.extend_from_slice(&held.bytes);
+            } else {
+                for &(_, start, len) in &held.events {
+                    self.chunk
+                        .extend_from_slice(&held.bytes[start as usize..(start + len) as usize]);
+                }
             }
         }
         held.bytes.clear();
@@ -463,6 +509,34 @@ impl Inner {
         if self.chunk.len() >= self.chunk_bytes {
             self.write_chunk();
         }
+    }
+
+    /// Removes `cycle`'s repeated blocking records from `held`, whose events are in site order. A blocking record is
+    /// repeated when an identical one, the same event, subject, and values from any site, came earlier in this cycle or
+    /// in the cycle before, whether that one was written or itself left out. Cycles are appended in increasing order,
+    /// so the cycle before is the last one appended or, if that is an earlier one, had no events. Does nothing for a
+    /// writer that does not coalesce.
+    fn coalesce(&mut self, cycle: u64, held: &mut CycleEvents) {
+        if self.blocking_events.is_empty() {
+            return;
+        }
+        if self.blocking_cycle.and_then(|c| c.checked_add(1)) != Some(cycle) {
+            self.blocking.clear();
+        }
+        self.blocking_seen.clear();
+        let (events, bytes) = (&mut held.events, &held.bytes);
+        events.retain(|&(site, start, len)| {
+            let Some(event) = self.blocking_events[site as usize] else {
+                return true;
+            };
+            let code = varint_len(u64::from(site) + FIRST_SITE_CODE);
+            let key = (event, bytes[start as usize + code..(start + len) as usize].to_vec());
+            let repeated = self.blocking.contains(&key) || self.blocking_seen.contains(&key);
+            self.blocking_seen.insert(key);
+            !repeated
+        });
+        std::mem::swap(&mut self.blocking, &mut self.blocking_seen);
+        self.blocking_cycle = Some(cycle);
     }
 
     /// Writes the chunk, if it has events: its first cycle, its length, and its payload.
@@ -573,4 +647,9 @@ fn varint(out: &mut Vec<u8>, mut value: u64) {
         value >>= 7;
     }
     out.push(value as u8);
+}
+
+/// The number of bytes `varint` writes for `value`.
+fn varint_len(value: u64) -> usize {
+    (64 - value.max(1).leading_zeros() as usize).div_ceil(7)
 }

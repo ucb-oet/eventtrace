@@ -17,9 +17,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.0.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.1.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.0.0#subdirectory=software/python"
+uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.1.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -130,8 +130,9 @@ with its type. `*args` and `**kwargs` are not allowed. The event's name is the o
   is read from the object, as `pc` in `fetch`. An `Extra` field is a parameter, with or without a default, as `stage`
   in `issue`, or a constant given to `@event`, as `stage=Stage.Fetch` in `fetch`.
 - `blocks=True` says that the event finds its subject blocked, waiting rather than making progress. Record it when the
-  wait begins, and again only if its cause changes; the subject's next change of the stage that the view draws, or its
-  end, ends the wait. A field with `Role.BLOCKED_BY` names what it waits on:
+  wait begins, and again only if its cause changes, or in every cycle of the wait with a writer opened with
+  `coalesce_blocking=True`; the subject's next change of the stage that the view draws, or its end, ends the wait. A
+  field with `Role.BLOCKED_BY` names what it waits on:
 
   ```python
   @event(blocks=True)
@@ -175,6 +176,9 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
 - The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default, at the end of a cycle. The
   writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends without `close()`
   loses at most those.
+- `coalesce_blocking=True` lets the model record a wait in every cycle it holds: the writer keeps only the blocking
+  events where each wait begins or changes, as [Coalescing blocking events](producers.md#coalescing-blocking-events)
+  describes. It is off by default.
 
 Each instance records through `bind_trace(writer, scope=...)`, which returns the instance. Its class must be registered
 with that scope. Until it is bound, or while it is bound to `None`, its events record nothing and do not read its

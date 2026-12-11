@@ -1,13 +1,13 @@
 # The Rust producer, eventtrace-rs: records a Rust model's events as an EventTrace trace and manifest.
 [package]
 name = "eventtrace-rs"
-version = "4.0.0"
+version = "4.1.0"
 edition = "2024"
 description = "Records a Rust model's events as an EventTrace trace and manifest"
 publish = false
 
 [dependencies]
-eventtrace-rs-macros = { path = "macros", version = "4.0.0" }
+eventtrace-rs-macros = { path = "macros", version = "4.1.0" }
 flate2 = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"

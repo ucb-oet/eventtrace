@@ -256,6 +256,57 @@ class SDKTests(unittest.TestCase):
         ahead, in_order = record("ahead.etbf", True), record("in_order", False)
         self.assertEqual(ahead, in_order)
 
+    def test_a_coalescing_writer_writes_each_wait_where_it_begins(self):
+        def record(name, level, **kwargs):
+            # Each wait is (object, blocker, first cycle, last cycle). b's two waits on a
+            # are apart by cycle 4, which has other events; c's on b by cycle 7, which has
+            # none. From cycle 8, c waits on a and b at once.
+            writer = self.writer(name, **kwargs)
+            a, b, c = (Instruction(i, 0x100 + 4 * i, writer) for i in (1, 2, 3))
+            waits = [(b, a, 2, 3), (c, a, 2, 4), (b, a, 5, 5), (c, b, 5, 6)]
+            waits += [(c, b, 8, 10), (c, a, 8, 10)]
+            for x in (a, b, c):
+                x.et.fetch(1)
+            for cycle in range(2, 11):
+                for x, by, first, last in waits:
+                    # A level is reported in every cycle of the wait, and twice in each.
+                    for _ in range(2 if level else 1):
+                        if first <= cycle <= last and (level or cycle == first):
+                            x.et.blocked(cycle, by=by)
+                if cycle >= 9:
+                    a.et.sample(cycle, 5, True)  # not blocking, so each one is kept
+            for x in (a, b, c):
+                x.et.complete(11)
+            writer.close()
+            return writer.path.read_bytes()
+
+        edges = record("edges/run.etbf", False)
+        self.assertEqual(record("level/run.etbf", True, coalesce_blocking=True), edges)
+        self.assertEqual(
+            record("ahead/run.etbf", True, coalesce_blocking=True, ordered=False), edges
+        )
+        self.assertEqual(record("both/run.etbf", False, coalesce_blocking=True), edges)
+        self.assertNotEqual(record("plain/run.etbf", True), edges)
+
+    def test_a_coalescing_writer_matches_a_wait_across_scopes(self):
+        def record(name, again):
+            writer = Writer(
+                self.root / name,
+                design="core",
+                sources=[(Instruction, "mxu0"), (Instruction, "mxu1")],
+                coalesce_blocking=True,
+            )
+            a = Instruction(1, 0x100, writer, scope="mxu0")
+            b = Instruction(2, 0x104, writer, scope="mxu0")
+            b.et.blocked(2, by=a)
+            if again:  # the same wait, seen from the other scope's site
+                b.bind_trace(writer, scope="mxu1")
+                b.et.blocked(3, by=a)
+            writer.close()
+            return writer.path.read_bytes()
+
+        self.assertEqual(record("again/run.etbf", True), record("once/run.etbf", False))
+
     def test_scope_and_id_validation(self):
         with self.writer() as writer:
             with self.assertRaises(ValueError):

@@ -17,7 +17,7 @@ by its tag, to the model's `Cargo.toml`:
 
 ```toml
 [dependencies]
-eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v4.0.0" }
+eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v4.1.0" }
 ```
 
 To work on the crate itself, depend on an EventTrace checkout instead, as
@@ -122,8 +122,9 @@ parameter is a field. The event's name is the object type's name and the method'
   as `stage` in `issue`, or a constant given to `#[event]`, as `stage = Stage::Fetch` in `fetch`.
 - Any other parameter is a field of the event alone. `#[width(n)]` narrows it.
 - `#[event(blocks)]` says that the event finds its subject blocked, waiting rather than making progress. Record it when
-  the wait begins, and again only if its cause changes; the subject's next change of the stage that the view draws, or
-  its end, ends the wait. A field marked `#[blocked_by]` names what it waits on:
+  the wait begins, and again only if its cause changes, or in every cycle of the wait with a writer opened with
+  `.coalesce_blocking()`; the subject's next change of the stage that the view draws, or its end, ends the wait. A
+  field marked `#[blocked_by]` names what it waits on:
 
   ```rust
   #[event(blocks)]
@@ -180,6 +181,9 @@ registers.write(7, 3, 0x2a); // at cycle 7, register 3 holds 0x2a
   trait before the trace opens: the trace's header holds a hash of the manifest, so no declaration can be added during
   the run.
 - `.unordered()` makes the writer unordered, as [Timing](#timing) describes.
+- `.coalesce_blocking()` lets the model record a wait in every cycle it holds: the writer keeps only the blocking
+  events where each wait begins or changes, as [Coalescing blocking events](producers.md#coalescing-blocking-events)
+  describes. It is off by default.
 - `.chunk_bytes(n)` sets the chunk size, 1 MiB by default.
 - `.open()` writes the manifest and opens the trace. It returns an `OpenError`: `Declaration` for a declaration the
   manifest cannot hold, and `Io` for a file that cannot be written.
