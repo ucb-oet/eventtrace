@@ -34,14 +34,21 @@ private[eventtrace] object CppGen {
     else None
 
   /** The generated header, [[FileName]], for one elaboration's sites with every field typed, its object types, and
-    * its collections. `manifestSha256` is the hash of its manifest, which the trace's header carries.
+    * its collections. `manifest` is the design's manifest, which the runtime writes beside the trace as
+    * `<design>.eventtrace.json`, and `manifestSha256` its hash, which the trace's header carries.
     */
   def header(
     sites:          Seq[SiteLayout],
     objectTypes:    Seq[ObjectTypeInfo],
     collections:    Seq[CollectionInfo],
-    manifestSha256: String
+    manifest:       String,
+    manifestSha256: String,
+    design:         String
   ): String = {
+    // The manifest goes in a raw string literal, which ends at the first `)<delimiter>"`; a delimiter has at most 16
+    // characters.
+    val delimiter = "etmanifest"
+    require(!manifest.contains(s")$delimiter\""), s"the manifest holds )$delimiter\", which ends its C++ literal")
     val events = EventSchema.fromSites(sites)
     val enumDefs = (sites.flatMap(_.fields.flatMap(_.enumDef)) ++ objectTypes.flatMap(_.fields.flatMap(_.tpe.enumDef)))
       .distinct.sortBy(_.name)
@@ -135,6 +142,10 @@ private[eventtrace] object CppGen {
        |
        |constexpr unsigned kSiteCount = ${ordered.length};
        |
+       |// This design's name, and its manifest, which the runtime writes beside the trace as <design>.eventtrace.json.
+       |constexpr const char* kDesign = "${cString(design)}";
+       |constexpr const char* kManifest = R"$delimiter($manifest)$delimiter";
+       |
        |// SHA-256 of this design's manifest, which the trace's header carries.
        |constexpr const char* kManifestSha256 = "$manifestSha256";
        |
@@ -170,7 +181,9 @@ private[eventtrace] object CppGen {
        |  unsigned payload_words(unsigned site) const override { return kPayloadWords[site]; }
        |  const EventInfo& event(unsigned site) const override { return kSiteEvents[site]; }
        |  unsigned object_type_count() const override { return kObjectTypeCount; }
+       |  const char* manifest() const override { return kManifest; }
        |  const char* manifest_sha256() const override { return kManifestSha256; }
+       |  const char* design() const override { return kDesign; }
        |
        |  void handle(Runtime& rt, unsigned site, [[maybe_unused]] const uint32_t* w) override {
        |    switch (site) {

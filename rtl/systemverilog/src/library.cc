@@ -4,8 +4,6 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
 
 namespace oet {
 namespace detail {
@@ -127,14 +125,9 @@ void Library::open(const char* path, const char* start, const char* stop, const 
   }
   if (designs[0].empty() || designs[0].find('/') != std::string::npos)
     fail("OET_DESIGN(\"" + designs[0] + "\") names no file: give the design's name, without a /");
-  const std::string manifest_path =
-      (std::filesystem::path(path).parent_path() / (designs[0] + ".eventtrace.json")).string();
-  if (std::filesystem::absolute(path).lexically_normal() == std::filesystem::absolute(manifest_path).lexically_normal())
-    fail(std::string("the trace, ") + path + ", would overwrite the manifest: give it another name");
+  // The runtime writes the manifest beside the trace, as it does for a Chisel design.
   runtime_.emplace(*this);
   runtime_->open(path, start, stop, chunk_bytes);
-  std::ofstream out(manifest_path, std::ios::binary);
-  if (!(out << manifest_)) fail("cannot write the manifest to " + manifest_path);
   // A simulation that ends through $stop or $fatal skips the final blocks, so the trace also finishes at exit.
   std::atexit([] { library().finish(); });
 }

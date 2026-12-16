@@ -3,8 +3,8 @@
 # Run after sourcing Chipyard's env.sh, which provides firtool and verilator, with cargo installed for the reader.
 #
 # Elaboration writes everything the simulator compiles into RTL_DIR, as Chipyard's flow would: the RTL, the sinks'
-# SystemVerilog, the runtime and DPI adapter, and the generated eventtrace_sites.h. Each example's main then writes
-# the manifest there too.
+# SystemVerilog, the runtime and DPI adapter, and the generated eventtrace_sites.h, which carries the manifest that
+# each run writes beside its trace. Each example's main also writes the manifest there, for tools outside a run.
 
 EVENTTRACE_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 CHIPYARD_DIR   ?= $(abspath $(EVENTTRACE_DIR)/../..)
@@ -44,10 +44,10 @@ check: $(BUILD_DIR)/run.log
 
 run: $(BUILD_DIR)/run.log
 
-# The run's bundle: the manifest elaboration wrote, copied in, and the trace beside it.
+# The run's bundle: the runtime creates the folder and writes the design's manifest beside the trace, as
+# $(DUT).eventtrace.json, since the design is named after its top module.
 $(BUNDLE)/run.etbf: $(SIM)
-	mkdir -p $(BUNDLE)
-	cp $(RTL_DIR)/$(DUT).eventtrace.json $(BUNDLE)/
+	rm -rf $(BUNDLE)
 	$(SIM) +eventtrace=$@
 
 $(BUILD_DIR)/run.log: $(BUNDLE)/run.etbf $(EVENTTRACE)

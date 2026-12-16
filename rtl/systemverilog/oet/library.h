@@ -86,15 +86,16 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   const eventtrace::EventInfo& event(unsigned site) const override { return infos_[site_events_[site].event]; }
   // The declared object types, each with its own ID counter.
   unsigned object_type_count() const override { return static_cast<unsigned>(types.size()); }
+  // The manifest's JSON, built when the trace opens, which the runtime writes beside the trace.
+  const char* manifest() const override { return manifest_.c_str(); }
   // SHA-256 of the manifest, computed when the trace opens.
   const char* manifest_sha256() const override { return sha256_.c_str(); }
+  // The name OET_DESIGN gives, which names the manifest's file; open() checks that there is exactly one.
+  const char* design() const override { return designs.empty() ? "" : designs[0].c_str(); }
   // Never called, as no record arrives with a payload; it stops the run.
   void handle(eventtrace::Runtime&, unsigned, const uint32_t*) override;
   // Writes the cycle's buffered records in site order, then applies the cycle's staged effects.
   void commit(eventtrace::Runtime& rt) override;
-
-  // The manifest's JSON, built when the trace opens.
-  const std::string& manifest() const { return manifest_; }
 
  private:
   // Only get() constructs it.

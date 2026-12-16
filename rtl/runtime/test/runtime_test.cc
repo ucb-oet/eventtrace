@@ -32,7 +32,9 @@ class FakeSites final : public eventtrace::Sites {
   unsigned payload_words(unsigned site) const override { return kWords[site]; }
   const eventtrace::EventInfo& event(unsigned site) const override { return kEvents[site]; }
   unsigned object_type_count() const override { return 2; }
+  const char* manifest() const override { return "{\"design\": \"fake\"}\n"; }
   const char* manifest_sha256() const override { return kSha256; }
+  const char* design() const override { return design_name; }
 
   void handle(eventtrace::Runtime& rt, unsigned site, const uint32_t* words) override {
     unsigned long long object_id = site == 2 ? rt.create(0) : site == 3 ? rt.create(1) : ~0ull;
@@ -53,6 +55,7 @@ class FakeSites final : public eventtrace::Sites {
 
   std::vector<Handled> handled;
   std::vector<uint64_t> commits;
+  const char* design_name = "fake";
 
  private:
   static constexpr unsigned kWords[] = {0, 1, 1, 2};
@@ -327,7 +330,23 @@ int main() {
     f.finish();
     expect(std::filesystem::exists("build/runtime_test_folder/run/trace.etbf"), "open() creates the trace's folder");
     expect(open_files() == before, "finish() closes the trace");
+    std::ifstream manifest("build/runtime_test_folder/run/fake.eventtrace.json", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(manifest), std::istreambuf_iterator<char>()};
+    expect(text == fsites.manifest(), "open() writes the design's manifest beside the trace, as fake.eventtrace.json");
   }
+
+  // The design names the manifest's file, so it names one, and the trace may not overwrite it.
+  expect_child("a design name with a /", "the design's name, \"a/b\", names no file", [] {
+    FakeSites nsites;
+    nsites.design_name = "a/b";
+    eventtrace::Runtime r(nsites);
+    r.open("build/runtime_test_named.etbf");
+  });
+  expect_child("a trace named as the manifest", "would overwrite the manifest", [] {
+    FakeSites msites;
+    eventtrace::Runtime r(msites);
+    r.open("build/./fake.eventtrace.json");
+  });
 
   // Cycles are unsigned 64-bit values, so the runtime takes cycles from 2^63 to the last one, 2^64 - 1.
   {
@@ -375,11 +394,14 @@ int main() {
   expect(cycles_in("build/runtime_test_abnormal.etbf") == std::vector<uint64_t>({5, 6}),
          "a run that stops keeps cycles 5 and 6, and drops the held cycle 7");
 
-  // The first write error stops the run at once, with the error.
-  expect_child("a full disk", "cannot write the trace /dev/full: No space left on device", [] {
+  // The first write error stops the run at once, with the error. The trace is a link to a full device.
+  std::filesystem::create_directories("build/runtime_test_full");
+  std::filesystem::remove("build/runtime_test_full/trace.etbf");
+  std::filesystem::create_symlink("/dev/full", "build/runtime_test_full/trace.etbf");
+  expect_child("a full disk", "cannot write the trace build/runtime_test_full/trace.etbf: No space left on device", [] {
     FakeSites dsites;
     eventtrace::Runtime r(dsites);
-    r.open("/dev/full");
+    r.open("build/runtime_test_full/trace.etbf");
     r.accept(5, 0, nullptr, 0);
     r.finish();
   });
@@ -390,8 +412,8 @@ int main() {
               "once, open() and finish() are idempotent, the trace is byte-exact, large traces split into chunks at cycle "
               "boundaries, the chunk size is settable, flush() writes the complete cycles, queued handlers run once their "
               "cycle is complete, by order, between its payload records and its commit, open() creates the trace's folder "
-              "and finish() closes the file, cycles take all 64 bits, recording windows open and close on "
-              "cycles and on events' fields, bad triggers and chunk sizes stop the run, a stopped run keeps exactly its "
-              "complete cycles, and a write error stops the run\n");
+              "and writes the manifest there, finish() closes the file, cycles take all 64 bits, recording windows open "
+              "and close on cycles and on events' fields, bad triggers and chunk sizes stop the run, a stopped run keeps "
+              "exactly its complete cycles, and a write error stops the run\n");
   return 0;
 }

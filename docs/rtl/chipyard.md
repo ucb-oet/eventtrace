@@ -38,21 +38,25 @@ make -C sims/verilator CONFIG=TracedRocketConfig
 Elaboration writes the runtime's C++, the DPI adapter, and the generated `eventtrace_sites.h` next to the RTL, as it
 does any black box's files, so the simulator build compiles them with nothing added.
 
-It also writes the manifest, `<long name>.eventtrace.json`, next to the `.dts`, for example:
+The generated C++ carries the design's manifest, and the runtime writes it beside each trace when the trace opens, as
+`<design>.eventtrace.json`, so that the trace's folder is the run's [bundle](../formats.md#bundles). `<design>` is the
+name given to `EventTrace.enable(design = ...)`, or the elaborated top module's name when none is given. The reader
+needs the manifest with each trace, and refuses a trace whose header names a different manifest.
+
+Chipyard's build also writes the manifest, `<long name>.eventtrace.json`, next to the `.dts`, for tools outside a run,
+for example:
 
 ```
 sims/verilator/generated-src/chipyard.harness.TestHarness.TracedRocketConfig/chipyard.harness.TestHarness.TracedRocketConfig.eventtrace.json
 ```
 
-The reader needs it with each trace, and refuses a trace whose header names a different manifest, so each run's
-[bundle](../formats.md#bundles) holds a copy.
-
 ## Recording a trace
 
 A simulation records only when it is given `+eventtrace=<path>`, and the runtime creates the path's folder if it is
-missing. Without it, the sinks still call the runtime, which ignores them and checks no rules. Chipyard's make targets pass it when `EVENTTRACE_OUT` names a folder: each run then
-records its bundle in `<folder>/<program>/`, with the config's manifest, copied as `<config>.eventtrace.json`, and the
-trace, `<program>.etbf`. A relative folder is taken from `sims/verilator`, where the simulator runs.
+missing. Without it, the sinks still call the runtime, which ignores them and checks no rules. Chipyard's make targets
+pass it when `EVENTTRACE_OUT` names a folder: each run then records its bundle in `<folder>/<program>/`, the trace,
+`<program>.etbf`, and the manifest the runtime writes beside it. A relative folder is taken from `sims/verilator`,
+where the simulator runs.
 
 ```sh
 make -C sims/verilator CONFIG=TracedRocketConfig run-binary BINARY=<elf> EVENTTRACE_OUT=$PWD/traces
@@ -120,14 +124,17 @@ trigger that never fired.
 
 Outside Chipyard, a flow does what Chipyard's harness does:
 
-1. Call `EventTrace.enable()` before elaborating the design.
+1. Call `EventTrace.enable()` before elaborating the design, with `design = "<name>"` to name its manifest other than
+   after the top module.
 2. Elaborate into a target directory, for example with `ChiselStage.emitSystemVerilogFile`, and pass firtool
    `--split-verilog`, as the examples do, so that it writes each file separately. With the RTL, firtool writes the
    sinks' SystemVerilog, the runtime's C++, and the generated `eventtrace_sites.h`.
-3. Write `EventTrace.manifest` to a file after elaborating, as `<design>.eventtrace.json`.
-4. Build the simulator from every `.sv` and `.cc` file in the target directory, with the directory on the C++ include
+3. Build the simulator from every `.sv` and `.cc` file in the target directory, with the directory on the C++ include
    path.
-5. Give each run a folder of its own as its [bundle](../formats.md#bundles): copy the manifest into it, and record
-   with `+eventtrace=<folder>/<program>.etbf`. `rtl/examples/common.mk` does this.
+4. Give each run a folder of its own as its [bundle](../formats.md#bundles), and record with
+   `+eventtrace=<folder>/<program>.etbf`; the runtime creates the folder and writes the manifest there.
+   `rtl/examples/common.mk` does this.
+
+For tools outside a run, a flow may also write `EventTrace.manifest` after elaborating; the examples' mains do.
 
 The examples do exactly this with Verilator; see `rtl/examples/common.mk` and any example's `Main`.

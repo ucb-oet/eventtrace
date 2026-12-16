@@ -11,8 +11,7 @@ include ../common.mk
 WINDOW_START := event:instruction.writeback,result=7,stage=Writeback
 WINDOW_STOP  := event:instruction.squash
 $(BUILD_DIR)/window/window.etbf: $(SIM)
-	mkdir -p $(BUILD_DIR)/window
-	cp $(RTL_DIR)/$(DUT).eventtrace.json $(BUILD_DIR)/window/
+	rm -rf $(BUILD_DIR)/window
 	$(SIM) +eventtrace=$@ +eventtrace_start=$(WINDOW_START) +eventtrace_stop=$(WINDOW_STOP)
 
 .PHONY: check-window

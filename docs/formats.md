@@ -31,9 +31,9 @@ dhrystone/
 - A bundle holds one run, so that no two runs write one file, even when they run at the same time.
 
 A producer given the trace's path, as in `+eventtrace=dhrystone/dhrystone.etbf`, writes the bundle in the trace's
-folder. SystemVerilog OET and the software producers write the manifest there themselves when the trace opens, named
-as the design's C++ or the model names the design. Chisel OET writes the manifest once, at elaboration, so the build
-flow copies it into each run's bundle, as Chipyard's does.
+folder, creating it if missing: every producer writes the manifest there when the trace opens, named as the design is
+named, by the Chisel flow, the design's C++ for SystemVerilog OET, or the model. Chisel OET's generated C++ carries
+the manifest from elaboration, so no flow copies it.
 
 ## The manifest
 
