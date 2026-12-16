@@ -200,14 +200,19 @@ class SDKTests(unittest.TestCase):
         with self.writer() as writer:
             a = Instruction(1, 0x100, writer)
             a.et.fetch(1)
-            with self.assertRaises(TypeError):
-                a.et.issue(99, location=2)
-            with self.assertRaises(ValueError):
-                a.et.sample(99, 1 << 63, False)
-            with self.assertRaises(TypeError):
-                a.et.sample(99, 0, 1)
+            if __debug__:  # the checks of values, which python -O skips
+                with self.assertRaises(TypeError):
+                    a.et.issue(99, location=2)
+                with self.assertRaises(ValueError):
+                    a.et.sample(99, 1 << 63, False)
+                with self.assertRaises(TypeError):
+                    a.et.sample(99, 0, 1)
             with self.assertRaises(ValueError):
                 a.et.issue(-1)
+            with self.assertRaises(ValueError):
+                a.et.issue(1 << 64)
+            with self.assertRaises(ValueError):
+                Instruction(1, 4, writer, scope="other").et.fetch(99)
             a.et.issue(2)
             with self.assertRaises(ValueError):
                 a.et.issue(1)
@@ -314,12 +319,107 @@ class SDKTests(unittest.TestCase):
 
     def test_scope_and_id_validation(self):
         with self.writer() as writer:
-            with self.assertRaises(ValueError):
-                Instruction(-1, 4, writer).et.fetch(1)
-            with self.assertRaises(ValueError):
-                Instruction(1, 1 << 32, writer).et.fetch(1)
+            if __debug__:  # the checks of values, which python -O skips
+                with self.assertRaises(ValueError):
+                    Instruction(-1, 4, writer).et.fetch(1)
+                with self.assertRaises(ValueError):
+                    Instruction(1, 1 << 32, writer).et.fetch(1)
             with self.assertRaises(ValueError):
                 Instruction(1, 4, writer, scope="other").et.fetch(1)
+
+    def test_an_exception_keeps_only_the_complete_cycles(self):
+        def record(name, fail, **kwargs):
+            writer = self.writer(name, **kwargs)
+            try:
+                with writer:
+                    a = Instruction(1, 0x100, writer)
+                    a.et.fetch(1)
+                    if kwargs.get("ordered", True):
+                        a.et.issue(2)  # completes cycle 1, and is held
+                    else:
+                        a.et.issue(5)  # held ahead
+                        writer.advance(3)  # completes cycle 1
+                    if fail:
+                        raise RuntimeError("the model failed")
+            except RuntimeError:
+                pass
+            return writer.path.read_bytes()
+
+        def only_cycle_1(name):
+            writer = self.writer(name)
+            Instruction(1, 0x100, writer).et.fetch(1)
+            writer.close()
+            return writer.path.read_bytes()
+
+        self.assertEqual(record("ordered.etbf", True), only_cycle_1("one.etbf"))
+        self.assertEqual(record("ahead.etbf", True, ordered=False), only_cycle_1("one.etbf"))
+        self.assertNotEqual(record("normal.etbf", False), only_cycle_1("one.etbf"))
+
+    def test_the_first_write_error_ends_the_trace(self):
+        # The trace's file may grow to 50 bytes once the writer has opened, so the
+        # 18-byte chunk of cycle 1 fails part way.
+        script = "\n".join(
+            [
+                "import resource, signal, sys",
+                f"sys.path.insert(0, {str(Path(__file__).parent)!r})",
+                "from test_sdk import Instruction, Registers",
+                "from eventtrace_py import Writer",
+                f"writer = Writer({str(self.root / 'full' / 'run.etbf')!r}, design='core',",
+                "                sources=[(Instruction, 'core'), (Registers, 'core')], chunk_bytes=1)",
+                "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)",
+                "resource.setrlimit(resource.RLIMIT_FSIZE, (50, resource.RLIM_INFINITY))",
+                "a = Instruction(1, 0x100, writer)",
+                "a.et.fetch(1)",
+                "try:",
+                "    a.et.issue(2)",
+                "except OSError as e:",
+                "    print('raised', e.errno)",
+                "for call in (lambda: a.et.complete(3), writer.flush):",
+                "    try:",
+                "        call()",
+                "    except ValueError as e:",
+                "        print(e)",
+                "writer.close()",
+                "print('closed')",
+            ]
+        )
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+        out = subprocess.run(
+            [sys.executable, "-c", script], env=env, capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+        self.assertEqual(out[0], "raised 27")  # EFBIG
+        self.assertEqual(len(out), 4)
+        for line in out[1:3]:
+            self.assertTrue(line.startswith("the trace ended at an error"), line)
+        self.assertEqual(out[3], "closed")
+        self.assertEqual(len((self.root / "full" / "run.etbf").read_bytes()), 50)
+
+    def test_a_chunk_past_4_gib_ends_the_trace(self):
+        import eventtrace_py.writer as module
+
+        limit, module.MAX_PAYLOAD = module.MAX_PAYLOAD, 30  # 4 GiB is too much to record here
+        try:
+            writer = self.writer()
+            cycle = 1
+            with self.assertRaisesRegex(ValueError, "pass 4 GiB"):
+                for cycle in range(1, 100):
+                    Instruction(cycle, 0x100, writer).et.fetch(cycle)
+            self.assertGreater(cycle, 2)
+            self.assertGreater(len(writer.path.read_bytes()), 40, "the cycles before it are written")
+            with self.assertRaisesRegex(ValueError, "ended at an error"):
+                Instruction(cycle, 0x100, writer).et.fetch(cycle + 1)
+            writer.close()
+        finally:
+            module.MAX_PAYLOAD = limit
+
+    @unittest.skipIf(__debug__, "run the tests with python -O to check what it skips")
+    def test_python_O_records_values_unchecked(self):
+        with self.writer() as writer:
+            a = Instruction(1, 0x100, writer)
+            a.et.fetch(1)
+            a.et.sample(2, 1 << 63, False)  # too wide for its I64, which only checks catch
+            a.et.issue(3, location=2)  # an int, not a Location
+        self.assertGreater(len(writer.path.read_bytes()), 40)
 
     def test_event_fields_need_annotations(self):
         message = "^index: event fields need a type annotation$"

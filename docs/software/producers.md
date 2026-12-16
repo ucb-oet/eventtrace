@@ -1,6 +1,6 @@
 <!-- The rules every software producer follows, whatever its language: when the writer writes each cycle, in the
-     ordered and unordered modes, what its calls require, its plain output and how to compress it, and how it
-     coalesces blocking events. Each producer's page gives its own names for them. -->
+     ordered and unordered modes, what its calls require and check, how a run ends, its plain output and how to
+     compress it, and how it coalesces blocking events. Each producer's page gives its own names for them. -->
 
 # Software producers
 
@@ -37,6 +37,18 @@ waterline W, which starts at 0: no event may be recorded before cycle W.
 7. **Close.** `close()` appends every cycle the writer holds, in increasing order, writes the last chunk, and closes
    the trace. After it, recording or advancing fails, and a second `close()` does nothing.
 8. **Failures.** A call that fails changes neither the trace nor the events the writer holds.
+9. **Checks.** A software model's values are host values, not fixed-width wires, so the writer checks each event
+   against its declaration: each value's type and width, that only an optional field is left absent, and the
+   subject's ID. A build or run without checks (each producer's page names the switch) skips these and guarantees
+   nothing: a wrong value makes a trace the reader refuses. The writer always checks the rules above, the cycle's
+   range, and that the event's source is registered. The RTL implementations differ: Chisel OET's generated C++
+   guarantees each value by construction, and SystemVerilog OET checks its records unless built with
+   `EVENTTRACE_UNCHECKED` (see [What is checked](../rtl/systemverilog.md#what-is-checked)).
+10. **Abnormal end.** When the model ends through an exception or a panic, the writer keeps exactly the cycles it has
+    appended, all those before W, and drops the cycles it holds. Only `close()` appends every held cycle.
+11. **Write errors.** The first error writing the trace ends it: the writer writes nothing more and retries nothing,
+    and reports the error at once. A cycle that would make a chunk's payload pass 4 GiB, the most a chunk's header
+    can give, ends the trace in the same way, after the chunk of the cycles before it.
 
 A cycle is appended only once it is before W, so no event can join it later. The trace's cycles therefore increase,
 and each appears once, as the format requires. An ordered writer holds one cycle; an unordered one holds every cycle

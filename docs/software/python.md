@@ -185,7 +185,13 @@ with that scope. Until it is bound, or while it is bound to `None`, its events r
 fields, so a run that does not trace binds its instances to `None`.
 
 `flush()` writes the cycles the writer has advanced past to the file, and keeps the others. `close()`, or the end of a
-`with` block, writes the last cycle and closes the trace. Both may be called again, and do nothing then.
+`with` block, writes the last cycle and closes the trace. Both may be called again, and do nothing then. A `with` block
+that ends with an exception instead keeps only the cycles the writer has advanced past, and drops the ones it holds
+(see [Abnormal end](producers.md#timing)).
+
+The first error writing the trace raises `OSError` from the call that wrote, and ends the trace: the writer writes
+nothing more, and later recording, advancing, or flushing raises `ValueError`, while `close()` only closes the file. A
+cycle that would make a chunk's payload pass 4 GiB ends the trace in the same way, with `ValueError`.
 
 ## Timing
 
@@ -221,9 +227,13 @@ When the writer opens:
 - that no class is registered twice under one scope, that `design` names a file, without a `/`, that the trace and
   the manifest have different paths, and that `chunk_bytes` is at least 1.
 
-When an event is recorded: that its source is registered with its scope, that the cycle is not before the last the
-writer advanced to, that the writer is open, and that every value has its field's type and fits its width, or is absent
-only where the field is optional. A call that fails raises before recording anything, so the trace stays as it was.
+When an event is recorded: that its source is registered with its scope, that the cycle is an unsigned 64-bit value
+not before the last the writer advanced to, that the writer is open, and that every value, and the subject's
+`Identity`, has its field's type and fits its width, or is absent only where the field is optional. A call that fails
+raises before recording anything, so the trace stays as it was.
+
+Under `python -O`, which clears `__debug__`, the writer skips the checks of values and identities, and a wrong one
+makes a trace the reader refuses. It still checks the rest.
 
 The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, and
 that an object is created before its other events and has none after it ends.
@@ -248,6 +258,8 @@ cargo build --release --manifest-path reader/Cargo.toml
 PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover \
   -s software/python/tests -v
 ```
+
+Run them again with `python3 -O`, which checks what the writer skips without checks.
 
 ## What differs from the RTL implementations
 

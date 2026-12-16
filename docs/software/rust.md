@@ -202,10 +202,15 @@ not advanced past, so a run that ends without `close()` loses at most those.
 records on the thread that opened it; it cannot be sent to another.
 
 `writer.flush()` writes the cycles the writer has advanced past to the file, and keeps the others. `writer.close()`
-writes the last cycle and closes the trace. Both may be called again, and do nothing then. Both return the run's
-first write error, if any; once a write fails, the
-writer writes nothing more. Without `close()`, the trace closes when the writer and every plain handle taken from it
-are dropped, ignoring write errors.
+writes the last cycle and closes the trace. Both may be called again, and do nothing then. Without `close()`, the
+trace closes when the writer and every plain handle taken from it are dropped, ignoring write errors; dropped while a
+panic unwinds, it instead keeps only the cycles the writer has advanced past, and drops the ones it holds (see
+[Abnormal end](producers.md#timing)). With `panic = "abort"`, nothing runs, and the trace keeps only the chunks
+already written.
+
+The first error writing the trace ends it: the writer writes nothing more and retries nothing, and the next `flush()`
+or `close()` returns the error. Recording calls return nothing, so they keep accepting events, which are not written.
+A cycle that would make a chunk's payload pass 4 GiB ends the trace in the same way, with an `InvalidData` error.
 
 ## Timing
 
@@ -245,6 +250,9 @@ that every value fits its width, and, through the plain handle, that the subject
 as 8 bits for an `#[id]` field of type `u8`. A call that fails panics before recording anything, so the trace stays as
 it was. `obj.et()` also panics if the enabled writer did not register the object's events trait.
 
+Release builds, without `debug_assertions`, skip the checks of values and subject IDs, and a wrong one makes a trace
+the reader refuses. They still check the rest.
+
 The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, and
 that an object is created before its other events and has none after it ends.
 
@@ -264,6 +272,7 @@ From the EventTrace checkout:
 
 ```sh
 cargo test --manifest-path software/rust/Cargo.toml
+cargo test --release --manifest-path software/rust/Cargo.toml   # what release builds skip
 ```
 
 The tests record with the crate and read the recordings back with the reader's library. `tests/ui/` holds misuses

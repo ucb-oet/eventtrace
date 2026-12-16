@@ -137,31 +137,34 @@ class FieldSpec:
         An object becomes its ID, an enum its value, and a bool 0 or 1; a signed value
         is zigzag-encoded. None, for an optional field, stays None, meaning absent.
         Raises for a missing required value, a wrong type, or a value outside the width.
+        Under `python -O`, which clears __debug__, it checks nothing, so a wrong value
+        makes a trace the reader refuses.
         """
         if value is None:
-            if self.optional:
-                return None
-            raise ValueError(f"{self.name} is required")
+            if __debug__ and not self.optional:
+                raise ValueError(f"{self.name} is required")
+            return None
         if self.reference is not None and isinstance(value, self.reference):
             value = value.trace_identity()
         if self.enum is not None:
-            if type(value) is not self.enum:
+            if __debug__ and type(value) is not self.enum:
                 raise TypeError(f"{self.name} must be {self.enum.__name__}")
-            value = value.value
+            value = int(value)
         if self.schema["type"] == "Bool":
-            if type(value) is not bool:
+            if __debug__ and type(value) is not bool:
                 raise TypeError(f"{self.name} must be bool")
             return int(value)
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise TypeError(f"{self.name} must be an integer")
-        width = self.schema.get("width", 64)
-        signed = self.schema["type"] == "SInt"
-        lower, upper = (
-            (-(1 << (width - 1)), 1 << (width - 1)) if signed else (0, 1 << width)
-        )
-        if not lower <= value < upper:
-            raise ValueError(f"{self.name}={value} is outside its {width}-bit range")
-        return ((value << 1) ^ (value >> 63)) if signed else value
+        if __debug__:
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise TypeError(f"{self.name} must be an integer")
+            width = self.schema.get("width", 64)
+            signed = self.schema["type"] == "SInt"
+            lower, upper = (
+                (-(1 << (width - 1)), 1 << (width - 1)) if signed else (0, 1 << width)
+            )
+            if not lower <= value < upper:
+                raise ValueError(f"{self.name}={value} is outside its {width}-bit range")
+        return ((value << 1) ^ (value >> 63)) if self.schema["type"] == "SInt" else value
 
 
 def field(name, annotation):
