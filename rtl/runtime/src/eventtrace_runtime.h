@@ -57,8 +57,14 @@ class Sites {
   // The number of object types; each type's index, below it, selects its own count of object IDs.
   virtual unsigned object_type_count() const = 0;
 
+  // The design's manifest, as JSON text, which the runtime writes beside the trace.
+  virtual const char* manifest() const = 0;
+
   // SHA-256 of the design's manifest, in hex, which the trace's header carries.
   virtual const char* manifest_sha256() const = 0;
+
+  // The design's name, which names its manifest's file, <design>.eventtrace.json.
+  virtual const char* design() const = 0;
 
   // Handles one record of the cycle being flushed: resolves its queries against the state before the clock edge,
   // stages its effects, and emits its events.
@@ -147,10 +153,12 @@ class Runtime {
   // A runtime for the design whose generated half is `sites`, which supplies the site table and handles each record.
   explicit Runtime(Sites& sites);
 
-  // Sends records to the file at `path`, creating its folder if missing. Each sink calls it at the start of the
-  // simulation with the path given as +eventtrace=<path>; the first call opens the file, and later calls do nothing.
-  // Until a file is open, the runtime ignores every record, so a simulation run without the plusarg pays only for the
-  // calls that deliver them.
+  // Sends records to the file at `path`, creating its folder if missing, and first writes the design's manifest in
+  // that folder as <design>.eventtrace.json, which makes the folder the run's bundle. Each sink calls it at the start
+  // of the simulation with the path given as +eventtrace=<path>; the first call opens the file, and later calls do
+  // nothing. Until a file is open, the runtime ignores every record, so a simulation run without the plusarg pays only
+  // for the calls that deliver them. The run stops for a design name that names no file, or a trace path that is the
+  // manifest's.
   //
   // `start` and `stop`, from +eventtrace_start and +eventtrace_stop, are the triggers of the recording window, or
   // empty to record from the first cycle or to the last. Records are handled from the first cycle either way; only

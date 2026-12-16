@@ -44,10 +44,11 @@ $(BUILD_DIR)/%/misuse/eventtrace_sites.h: $(SCALA_SOURCES) $(EVENTTRACE_DIR)/bui
 $(BUILD_DIR)/%/violations: %/violations.cc $(BUILD_DIR)/%/misuse/eventtrace_sites.h
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -I$(@D)/misuse -o $@ $< $(@D)/misuse/eventtrace_runtime.cc
 
-# Each runs its scenarios and reads their traces back with the reader.
+# Each runs its scenarios and reads their traces back with the reader, and with the manifest the runtime writes beside
+# them, as Misuse.eventtrace.json, named after the design's top module.
 check-violations: $(foreach d,$(VIOLATIONS),$(BUILD_DIR)/$(d)/violations) $(EVENTTRACE)
-	$(foreach d,$(VIOLATIONS),$(BUILD_DIR)/$(d)/violations "$(EVENTTRACE) dump" \
-		$(BUILD_DIR)/$(d)/misuse/Misuse.eventtrace.json $(BUILD_DIR)/$(d) &&) true
+	$(foreach d,$(VIOLATIONS),rm -f $(BUILD_DIR)/$(d)/Misuse.eventtrace.json && $(BUILD_DIR)/$(d)/violations \
+		"$(EVENTTRACE) dump" $(BUILD_DIR)/$(d)/Misuse.eventtrace.json $(BUILD_DIR)/$(d) &&) true
 
 $(EVENTTRACE): $(READER_SOURCES)
 	cargo build --release --quiet --manifest-path $(READER_DIR)/Cargo.toml

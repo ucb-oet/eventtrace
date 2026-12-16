@@ -409,5 +409,5 @@ checks that the other build compiles nothing of the trace.
   `rollback`, or `dropYoungest` holds exactly one event on its member.
 - A key is checked when the handler runs, where Chisel checks a literal key at elaboration.
 - `oet::fail` lets the design's C++ add checks of its own; a Chisel design has no code that runs with the trace.
-- Each run writes the manifest into its bundle, named by `OET_DESIGN`. Chisel writes it once, at elaboration, and the
-  build flow copies it into each bundle.
+- The manifest is named by `OET_DESIGN`, where Chisel names it by `EventTrace.enable(design = ...)` or the top
+  module. Either way, the runtime writes it into each run's bundle.

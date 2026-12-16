@@ -128,10 +128,21 @@ void Runtime::open(const char* path, const char* start, const char* stop, const 
   watch();
   const std::string header = TraceWriter::header(sites_.manifest_sha256());
   if (header.empty()) fail("the site table's manifest hash, %s, is not 64 hex digits", sites_.manifest_sha256());
+  const std::string design = sites_.design();
+  if (design.empty() || design.find('/') != std::string::npos)
+    fail("the design's name, \"%s\", names no file: give it without a /", design.c_str());
   const std::filesystem::path folder = std::filesystem::path(path).parent_path();
+  const std::filesystem::path manifest_path = folder / (design + ".eventtrace.json");
+  if (std::filesystem::absolute(path).lexically_normal() == std::filesystem::absolute(manifest_path).lexically_normal())
+    fail("the trace, %s, would overwrite the manifest: give it another name", path);
   std::error_code error;
   if (!folder.empty()) std::filesystem::create_directories(folder, error);
   if (error) fail("cannot create %s for the trace: %s", folder.string().c_str(), error.message().c_str());
+  // The manifest first, so that a reader that finds the trace finds its manifest too.
+  std::FILE* const manifest = std::fopen(manifest_path.string().c_str(), "wb");
+  const std::string text = sites_.manifest();
+  if (!manifest || std::fwrite(text.data(), 1, text.size(), manifest) != text.size() || std::fclose(manifest) != 0)
+    fail("cannot write the manifest %s: %s", manifest_path.string().c_str(), std::strerror(errno));
   path_ = path;
   out_ = std::fopen(path, "wb");
   if (!out_) fail("cannot open %s for the trace", path);

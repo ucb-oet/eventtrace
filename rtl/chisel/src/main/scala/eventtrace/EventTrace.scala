@@ -45,14 +45,24 @@ object EventTrace {
 
   private[eventtrace] var tracing = false
 
+  /** The design's name, which names its manifest's file, or `None` for the elaborated top module's name. */
+  private[eventtrace] var designName: Option[String] = None
+
   /** Turns tracing on, or off with `on = false`, for what is elaborated next.
     *
     * Tracing is off until a flow turns it on, so generators can carry annotations at no cost to builds that do not
     * trace: event and create blocks are not even run, and no sink is built, so mistakes inside them surface only in
     * traced builds. Collections, object types, and queries built outside an event block are still declared and
     * checked. In Chipyard, a config with `WithEventTrace` turns tracing on.
+    *
+    * `design` names the design: the runtime writes its manifest beside each trace as `<design>.eventtrace.json`. It
+    * must name a file, without a `/`. Left empty, it is the elaborated top module's name.
     */
-  def enable(on: Boolean = true): Unit = tracing = on
+  def enable(on: Boolean = true, design: String = ""): Unit = {
+    require(!design.contains('/'), s"""EventTrace.enable(design = "$design"): a design's name has no /""")
+    tracing = on
+    designName = Option.when(design.nonEmpty)(design)
+  }
 
   /** Emits a record on every clock edge at which the enclosing `when` conditions hold. */
   def event(name: String)(body: => Unit)(implicit sourceInfo: SourceInfo): Unit = if (tracing) {

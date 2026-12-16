@@ -151,15 +151,20 @@ private[eventtrace] object Sites {
     * run after elaboration, in Chipyard or elsewhere.
     *
     * The generated C++ must wait until elaboration has finished, for the same reasons as [[manifest]]. Chisel builds
-    * an annotation's contents only then, when it converts the finished circuit.
+    * an annotation's contents only then, when it converts the finished circuit. It carries the manifest and the
+    * design's name, the one `EventTrace.enable` gave or the circuit's top module's, so that the runtime writes the
+    * manifest beside each trace.
     */
   private[eventtrace] def carryFiles(sink: EventTraceSink, d: Declarations): Unit = {
     RuntimeSources.foreach(f => sink.addResource(s"/eventtrace/csrc/$f"))
+    val named = EventTrace.designName
     chisel3.experimental.annotate(sink) {
       val sites = resolvedSites(d)
       val manifest = ManifestGen.json(EventSchema.fromSites(sites), sites, d.objectTypes.values.toSeq)
       val manifestSha256 = ManifestGen.sha256(manifest)
-      val header = CppGen.header(sites, d.objectTypes.values.toSeq, d.collections.toSeq, manifestSha256)
+      val design = named.getOrElse(sink.toNamed.circuit.name)
+      val header =
+        CppGen.header(sites, d.objectTypes.values.toSeq, d.collections.toSeq, manifest, manifestSha256, design)
       Seq(BlackBoxInlineAnno(sink.toNamed, CppGen.FileName, header))
     }
   }
