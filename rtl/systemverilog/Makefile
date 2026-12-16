@@ -3,9 +3,12 @@
 BUILD_DIR   := build
 RUNTIME_SRC := ../runtime/src
 CXXFLAGS    := -std=c++20 -O2 -Wall -Wextra -Werror -I. -I$(RUNTIME_SRC)
-LIB_CC      := $(wildcard src/*.cc) $(RUNTIME_SRC)/eventtrace_runtime.cc
-LIB_DEPS    := $(LIB_CC) oet.h $(wildcard oet/*.h src/*.h) $(RUNTIME_SRC)/eventtrace_runtime.h \
-	$(RUNTIME_SRC)/eventtrace_tracker.h
+HEADERS     := oet.h $(wildcard oet/*.h src/*.h) $(RUNTIME_SRC)/eventtrace_runtime.h $(RUNTIME_SRC)/eventtrace_tracker.h
+
+# The library's objects, compiled once and linked into every test. Only emit.cc reads EVENTTRACE_UNCHECKED, so the
+# unchecked build swaps in its own emit object.
+LIB_O       := $(patsubst src/%.cc,$(BUILD_DIR)/%.o,$(wildcard src/*.cc)) $(BUILD_DIR)/eventtrace_runtime.o
+UNCHECKED_O := $(filter-out $(BUILD_DIR)/emit.o,$(LIB_O)) $(BUILD_DIR)/emit_unchecked.o
 
 # The reader, which the library's test reads its trace back with.
 READER_DIR := ../../reader
@@ -30,17 +33,26 @@ oet-rejects: $(addprefix $(BUILD_DIR)/oet_reject_,$(REJECT_CASES))
 	  if [ -z "$$got" ] || [ "$$got" != "$$want" ]; then echo "FAIL: case $$n: $$out"; exit 1; fi; \
 	done; echo "PASS: $(words $(REJECT_CASES)) declarations breaking a rule each stop the run with its message when the trace opens"
 
-$(BUILD_DIR)/oet_reject_%: test/oet_rejects.cc $(LIB_DEPS)
-	mkdir -p $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -DCASE=$* -o $@ test/oet_rejects.cc $(LIB_CC)
+$(BUILD_DIR)/%.o: src/%.cc $(HEADERS)
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/oet_test: test/oet_test.cc $(LIB_DEPS)
-	mkdir -p $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ test/oet_test.cc $(LIB_CC)
+$(BUILD_DIR)/emit_unchecked.o: src/emit.cc $(HEADERS)
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -DEVENTTRACE_UNCHECKED -c -o $@ $<
 
-$(BUILD_DIR)/oet_test_unchecked: test/oet_test.cc $(LIB_DEPS)
-	mkdir -p $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -DEVENTTRACE_UNCHECKED -o $@ test/oet_test.cc $(LIB_CC)
+$(BUILD_DIR)/eventtrace_runtime.o: $(RUNTIME_SRC)/eventtrace_runtime.cc $(HEADERS)
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/oet_reject_%: test/oet_rejects.cc $(LIB_O) $(HEADERS)
+	$(CXX) $(CXXFLAGS) -DCASE=$* -o $@ test/oet_rejects.cc $(LIB_O)
+
+$(BUILD_DIR)/oet_test: test/oet_test.cc $(LIB_O) $(HEADERS)
+	$(CXX) $(CXXFLAGS) -o $@ test/oet_test.cc $(LIB_O)
+
+$(BUILD_DIR)/oet_test_unchecked: test/oet_test.cc $(UNCHECKED_O) $(HEADERS)
+	$(CXX) $(CXXFLAGS) -DEVENTTRACE_UNCHECKED -o $@ test/oet_test.cc $(UNCHECKED_O)
 
 $(EVENTTRACE): $(READER_SOURCES)
 	cargo build --release --quiet --manifest-path $(READER_DIR)/Cargo.toml

@@ -2,6 +2,9 @@
 // program must stop with case n's message. Rules the compiler enforces, such as a listed field's object type or a
 // value's type, are not tested here.
 #include <cstdio>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #include "oet.h"
 
@@ -119,6 +122,9 @@ namespace other_file { OET_DESIGN("again"); }  // as another C++ file of the des
 #endif
 
 int main() {
+#ifdef __linux__
+  prctl(PR_SET_DUMPABLE, 0);  // abort without a core dump, which a crash reporter such as apport takes a second over
+#endif
   std::fprintf(stderr, "expect: %s\n", WANT);
   oet_open("build/oet_rejects.etbf", "", "", "");
   std::fprintf(stderr, "the declarations were accepted\n");

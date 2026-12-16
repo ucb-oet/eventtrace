@@ -3,6 +3,9 @@
 // expected violation or, for the passing scenarios, finish normally with its expected records.
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #include <csignal>
 #include <cstdio>
@@ -67,6 +70,9 @@ bool run(const Scenario& s, std::size_t index) {
   std::fflush(stdout);  // a child would otherwise print what is still buffered again
   const pid_t pid = fork();
   if (pid == 0) {
+#ifdef __linux__
+    prctl(PR_SET_DUMPABLE, 0);  // abort without a core dump, which a crash reporter such as apport takes a second over
+#endif
     dup2(err[1], 2);
     eventtrace::sites::Tracker tracker;
     eventtrace::Runtime runtime(tracker);

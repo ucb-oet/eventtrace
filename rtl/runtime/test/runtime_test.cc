@@ -2,6 +2,9 @@
 // checks the trace it writes byte by byte against docs/formats.md, then its chunks and the recording window's triggers.
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #include <csignal>
 #include <cstdint>
@@ -148,6 +151,9 @@ void expect_child(const std::string& what, const char* error, F body) {
   if (pipe(err) != 0) std::abort();
   const pid_t child = fork();
   if (child == 0) {
+#ifdef __linux__
+    prctl(PR_SET_DUMPABLE, 0);  // abort without a core dump, which a crash reporter such as apport takes a second over
+#endif
     dup2(err[1], 2);
     body();
     std::_Exit(0);

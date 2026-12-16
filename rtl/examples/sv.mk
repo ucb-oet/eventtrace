@@ -35,8 +35,11 @@ $(SV_DIR)/run/run.etbf: $(SV_SIM)
 $(SV_DIR)/run.log: $(SV_DIR)/run/run.etbf $(EVENTTRACE)
 	$(DUMP) $(SV_DIR)/run > $@
 
-# Without OET_ENABLE, the build takes no C++ of the trace, and the verilated model mentions none of its names.
-check-sv-off: TestTop.sv $(SV_SOURCES) $(OET_DIR)/oet.svh
+# Without OET_ENABLE, the build takes no C++ of the trace, and the verilated model mentions none of its names. The
+# stamp records a pass, so the check reruns only when its sources change.
+check-sv-off: $(SV_OFF_DIR)/passed
+
+$(SV_OFF_DIR)/passed: TestTop.sv $(SV_SOURCES) $(OET_DIR)/oet.svh
 	rm -rf $(SV_OFF_DIR)
 	mkdir -p $(SV_OFF_DIR)
 	$(VERILATE) -Mdir $(SV_OFF_DIR)/obj_dir TestTop.sv $(SV_SOURCES) > $(SV_OFF_DIR).log 2>&1
@@ -45,3 +48,4 @@ check-sv-off: TestTop.sv $(SV_SOURCES) $(OET_DIR)/oet.svh
 		echo "FAIL: the build without OET_ENABLE compiled trace code"; exit 1; fi
 	@if [ -e $(SV_OFF_DIR)/run.etbf ]; then echo "FAIL: the build without OET_ENABLE wrote a trace"; exit 1; fi
 	@echo "PASS: without OET_ENABLE, the model has no DPI import or code of the trace, and runs without writing one"
+	@touch $@
