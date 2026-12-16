@@ -101,19 +101,18 @@ traced designs' views in `generators/chipyard/src/main/resources/eventtrace/view
 
 ## Building and testing
 
-Run these from this directory inside a Chipyard checkout, after sourcing Chipyard's `env.sh` (for firtool and
-Verilator). Cargo must also be installed, for the reader.
+Run these from this directory inside a Chipyard checkout, after sourcing Chipyard's `env.sh` (for firtool,
+Verilator, and protoc). Cargo must also be installed, for the reader.
 
 ```sh
-make -C rtl/runtime test
-make -C rtl/systemverilog test
-make -C rtl/chisel/test check
-make -C rtl/examples/collections check    # likewise stage0, stage1, objects, and structures
-cargo build --release --manifest-path reader/Cargo.toml
-PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover \
-  -s software/python/tests
-cargo test --manifest-path software/rust/Cargo.toml
+make test         # the fast tier, for every change
+make test-full    # the fast tier and the checks of paths that rarely change, before a merge
+cargo build --release --manifest-path reader/Cargo.toml    # the reader alone
 ```
+
+Both test targets run in parallel, one job per core (set `JOBS` to change it), and redo only what a change affects.
+The top-level `Makefile` elaborates every Chisel design in one sbt session. Each suite's own Makefile still runs that
+suite alone, such as `make -C rtl/systemverilog test` or `make -C rtl/examples/collections check`.
 
 This directory's `build.sbt` builds Chisel OET, its tests, and the examples on their own. It uses Chipyard's sbt
 launcher and caches, and the same Chisel version as Chipyard: Chisel 6 by default, or Chisel 7 with

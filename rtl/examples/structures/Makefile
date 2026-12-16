@@ -1,7 +1,5 @@
 # Structures: a pipeline tracked through a queue, a ROB, and a map, in Chisel and in SystemVerilog.
-SBT_PROJECT := structures
-MAIN        := eventtrace.examples.structures.Main
-DUT         := Structures
+DUT := Structures
 
 include ../common.mk
 

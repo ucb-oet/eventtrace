@@ -58,16 +58,13 @@ These apply to trace code in the designs EventTrace annotates, such as Rocket, S
 
 ## Verification
 
-- Run the narrowest checks that cover the change, from this directory, after sourcing Chipyard's `env.sh`:
+- Run the tests from this directory, after sourcing Chipyard's `env.sh`. Both targets run in parallel and redo only
+  what a change affects:
 
-  | Changed | Run |
+  | When | Run |
   |---|---|
-  | `rtl/runtime/` | `make -C rtl/runtime test` |
-  | `rtl/systemverilog/` | `make -C rtl/systemverilog test`, and `make -C rtl/examples/<example> check-sv check-sv-off` |
-  | `rtl/chisel/` | `make -C rtl/chisel/test check`, and `make -C rtl/examples/<example> check` for `stage0`, `stage1`, `objects`, `collections`, and `structures` |
-  | `reader/` | the examples' `check`, `make -C rtl/systemverilog test`, and the Python and Rust tests, which all read traces back with it |
-  | `software/python/` | `PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace python3 -m unittest discover -s software/python/tests`, then the same with `python3 -O` |
-  | `software/rust/` | `cargo test --manifest-path software/rust/Cargo.toml`, then the same with `--release` |
+  | After every change | `make test`, the fast tier: the runtime, SV oet, and Chisel OET tests, the examples in both bindings, and the Python and Rust tests |
+  | Before a merge | `make test-full`: the fast tier, plus a Chisel build without tracing, an SV build without `OET_ENABLE`, and the Rust producer's release build |
 
 - A check kept in the repository must give independent evidence about something general. A comparison that only
   confirms one change, such as identical output before and after, is run once while making the change and not kept.
