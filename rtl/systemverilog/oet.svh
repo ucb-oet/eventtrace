@@ -7,7 +7,7 @@
 //
 //   `include "oet.svh"
 //   `ifdef OET_ENABLE
-//     import "DPI-C" function void oet_decode(input longint cycle, input int slot, input int unsigned pc);
+//     import "DPI-C" function void oet_decode(input longint unsigned cycle, input int slot, input int unsigned pc);
 //   `endif
 //   `OET_SETUP(clk_i)
 //   always_ff @(posedge clk_i) begin
@@ -32,10 +32,10 @@
 // A call, as a statement.
 `define OET(call) call;
 
-// Sets up a module that calls. It declares oet_cycle, the edges of `clk since the simulation started, which every
-// call passes first. It also opens the trace given as +eventtrace=<path>, with the recording window's triggers
-// +eventtrace_start=<trigger> and +eventtrace_stop=<trigger>, as Chisel's sinks do, and finishes it when the
-// simulation ends. Each module that calls uses it once; only the first open counts.
+// Sets up a module that calls. It declares oet_cycle, the edges of `clk since the simulation started as an unsigned
+// 64-bit value, which every call passes first. It also opens the trace given as +eventtrace=<path>, with the recording
+// window's triggers +eventtrace_start=<trigger> and +eventtrace_stop=<trigger>, as Chisel's sinks do, and finishes it
+// when the simulation ends. Each module that calls uses it once; only the first open counts.
 `define OET_SETUP(clk) \
   import "DPI-C" function void oet_open(input string path, input string start, input string stop); \
   import "DPI-C" function void oet_finish(); \
@@ -47,7 +47,7 @@
       oet_open(oet_path, oet_start, oet_stop); \
     end \
   end \
-  longint oet_cycle; \
+  longint unsigned oet_cycle; \
   initial oet_cycle = 0; \
   always @(posedge clk) oet_cycle <= oet_cycle + 1; \
   final oet_finish();

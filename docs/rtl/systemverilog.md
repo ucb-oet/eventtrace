@@ -30,7 +30,7 @@ trace and has no DPI symbols. Here is a counter that records a tick every eighth
 
 module Counter (input logic clock, input logic reset, output logic [31:0] io_count);
 `ifdef OET_ENABLE
-  import "DPI-C" function void oet_tick(input longint cycle, input int unsigned count, input byte delta);
+  import "DPI-C" function void oet_tick(input longint unsigned cycle, input int unsigned count, input byte delta);
 `endif
   `OET_SETUP(clock)
 
@@ -50,7 +50,7 @@ endmodule
 
 Each DPI function is the design's own, written in this shape:
 
-1. `input longint cycle`, which is always `oet_cycle`;
+1. `input longint unsigned cycle`, which is always `oet_cycle`: cycles are unsigned 64-bit values;
 2. an optional `input int index`, for calls that come from several places; see [Calls](#calls);
 3. the values, each a DPI integral type of at most 64 bits, such as `bit`, `byte`, `int`, or `longint`, signed or
    `unsigned`.
@@ -243,7 +243,7 @@ oet::Call lane_call{"lane", 2, {lane}};  // a module instantiated twice
 A DPI function queues its handler with `oet::at`, giving the cycle and the call, with its index if it takes several:
 
 ```cpp
-void oet_decode(long long cycle, unsigned char pc) {
+void oet_decode(unsigned long long cycle, unsigned char pc) {
   oet::at(cycle, decode_call, [=] {
     Instruction& i = decode.create();
     i.pc = pc;
@@ -254,7 +254,7 @@ void oet_decode(long long cycle, unsigned char pc) {
   });
 }
 
-void oet_lane(long long cycle, int index, unsigned char value) {
+void oet_lane(unsigned long long cycle, int index, unsigned char value) {
   oet::at(cycle, lane_call[index], [=] { lane.emit({.value = value}); });
 }
 ```
@@ -280,7 +280,7 @@ edge, and an event's effects hold from the next cycle.
 - An `if` takes the place of `EventTrace.test` and `otherwise`, and a range-for over a view the place of `iter`.
 
 ```cpp
-void oet_every3(long long cycle, unsigned char exe_pc, unsigned char count) {
+void oet_every3(unsigned long long cycle, unsigned char exe_pc, unsigned char count) {
   oet::at(cycle, every3_call, [=] {
     auto executing = active.where([=](Instruction& m) { return m.pc == exe_pc && m.stage == Stage::Execute; });
     if (executing.size() == 1) {
@@ -328,7 +328,8 @@ the same.
 
 When the trace opens, the library checks the declarations and writes the manifest beside the trace, as
 `<design>.eventtrace.json`, where `OET_DESIGN` gives `<design>`, so that the trace's folder is the run's
-[bundle](../formats.md#bundles). A run stops when the trace opens unless exactly one `OET_DESIGN` names the design. The
+[bundle](../formats.md#bundles); the folder is created if missing. A run stops when the trace opens unless exactly one
+`OET_DESIGN` names the design, or if the trace's path is the manifest's. The
 manifest is in the layout of a Chisel build's. Its sites have no `instance` or `source`, since a C++ site has no single
 place in the design, and every `by` field is `optional`. The trace's header carries its SHA-256, as for any trace.
 
@@ -378,7 +379,6 @@ A traced build adds to its Verilator command, where `$EVENTTRACE` is this reposi
 A run then records with `+eventtrace=<path>`, in a folder of its own, which becomes the run's bundle:
 
 ```
-mkdir dhrystone
 ./obj_dir/V<top> +eventtrace=dhrystone/dhrystone.etbf
 eventtrace dump dhrystone
 ```

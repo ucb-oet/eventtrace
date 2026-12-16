@@ -33,15 +33,15 @@ extern "C" void eventtrace_open(const char* path, const char* start, const char*
 
 // Each sink imports the entry point for its payload word count, since SystemVerilog forbids importing one C
 // function with different argument types. A sink without a payload passes none.
-extern "C" void eventtrace_emit_w0(long long cycle, int site) {
+extern "C" void eventtrace_emit_w0(unsigned long long cycle, int site) {
   runtime.accept(cycle, static_cast<unsigned>(site), nullptr, 0);
 }
 
 // Defines eventtrace_emit_w<words>, the entry point for sinks whose payload is `words` 32-bit words. The generated
 // header's EVENTTRACE_PAYLOAD_WORD_COUNTS applies it to each nonzero word count the design's sinks use.
-#define EVENTTRACE_DEFINE_EMIT(words)                                                                \
-  extern "C" void eventtrace_emit_w##words(long long cycle, int site, const svBitVecVal* payload) { \
-    runtime.accept(cycle, static_cast<unsigned>(site), payload, words);                             \
+#define EVENTTRACE_DEFINE_EMIT(words)                                                                         \
+  extern "C" void eventtrace_emit_w##words(unsigned long long cycle, int site, const svBitVecVal* payload) { \
+    runtime.accept(cycle, static_cast<unsigned>(site), payload, words);                                      \
   }
 EVENTTRACE_PAYLOAD_WORD_COUNTS(EVENTTRACE_DEFINE_EMIT)
 

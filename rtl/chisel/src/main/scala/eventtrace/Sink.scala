@@ -58,8 +58,8 @@ private[eventtrace] object EventTraceSink {
        |);
        |  import "DPI-C" function void eventtrace_open(input string path, input string start, input string stop);
        |  import "DPI-C" function void eventtrace_emit_w$words(
-       |    input longint cycle,
-       |    input int     site$payloadArg
+       |    input longint unsigned cycle,
+       |    input int              site$payloadArg
        |  );
        |  import "DPI-C" function void eventtrace_finish();
        |
@@ -76,8 +76,8 @@ private[eventtrace] object EventTraceSink {
        |  end
        |
        |  // Clock edges since the simulation started, not since reset, so that sinks under different or repeated
-       |  // resets agree on every edge.
-       |  longint cycle = 0;
+       |  // resets agree on every edge, as an unsigned 64-bit value.
+       |  longint unsigned cycle = 0;
        |
        |  always @(posedge clock) begin
        |    if (!reset && enable)

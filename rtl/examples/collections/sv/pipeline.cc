@@ -72,7 +72,7 @@ oet::Call pick_call{"pick", {pick}};
 Instruction& in(Stage s) { return active.where([s](Instruction& m) { return m.stage == s; }).only(); }
 
 // Join order is admission order.
-void oet_decode(long long cycle, unsigned char pc) {
+void oet_decode(unsigned long long cycle, unsigned char pc) {
   oet::at(cycle, decode_call, [=] {
     Instruction& i = decode.create();
     i.pc = pc;
@@ -83,7 +83,7 @@ void oet_decode(long long cycle, unsigned char pc) {
   });
 }
 // Found by its stage.
-void oet_issue(long long cycle) {
+void oet_issue(unsigned long long cycle) {
   oet::at(cycle, issue_call, [] {
     Instruction& i = in(Stage::Decode);
     i.stage = Stage::Execute;
@@ -91,7 +91,7 @@ void oet_issue(long long cycle) {
   });
 }
 // Found by a hardware key.
-void oet_writeback(long long cycle, unsigned char pc, unsigned char result) {
+void oet_writeback(unsigned long long cycle, unsigned char pc, unsigned char result) {
   oet::at(cycle, writeback_call, [=] {
     Instruction& i = active.where([=](Instruction& m) { return m.pc == pc; }).only();
     i.stage = Stage::Writeback;
@@ -100,7 +100,7 @@ void oet_writeback(long long cycle, unsigned char pc, unsigned char result) {
   });
 }
 // The oldest instruction retires.
-void oet_retire(long long cycle) {
+void oet_retire(unsigned long long cycle) {
   oet::at(cycle, retire_call, [] {
     Instruction& i = active.head();
     active.remove(i);
@@ -108,7 +108,7 @@ void oet_retire(long long cycle) {
   });
 }
 // The instruction in execute squashes every younger one.
-void oet_squash(long long cycle) {
+void oet_squash(unsigned long long cycle) {
   oet::at(cycle, squash_call, [] {
     Instruction& br = in(Stage::Execute);
     for (Instruction& i : active.where([&](Instruction& m) { return m.id > br.id; })) {
@@ -118,11 +118,11 @@ void oet_squash(long long cycle) {
   });
 }
 // The instruction in decode waits on the one in execute.
-void oet_stall(long long cycle) {
+void oet_stall(unsigned long long cycle) {
   oet::at(cycle, stall_call, [] { stall.emit(in(Stage::Decode), oet::blocked(in(Stage::Execute))); });
 }
 // Two events per member, even PCs before odd ones and otherwise in join order.
-void oet_sample(long long cycle) {
+void oet_sample(unsigned long long cycle) {
   // Ranks a member by whether its PC is odd, so that even PCs come first.
   const auto by_odd = [](Instruction& m) { return m.odd.get(); };
   oet::at(cycle, sample_first_call, [=] {
@@ -133,14 +133,14 @@ void oet_sample(long long cycle) {
   });
 }
 // A position in join order, and the head of a ranking by stage.
-void oet_second(long long cycle) {
+void oet_second(unsigned long long cycle) {
   oet::at(cycle, second_call, [] {
     second.emit(active.at(1));
     youngest.emit(active.order_by([](Instruction& m) { return m.stage.get(); }).head());
   });
 }
 // Tests on a view's size.
-void oet_every3(long long cycle, unsigned char exe_pc, unsigned char count) {
+void oet_every3(unsigned long long cycle, unsigned char exe_pc, unsigned char count) {
   oet::at(cycle, every3_call, [=] {
     auto executing = active.where([=](Instruction& m) { return m.pc == exe_pc && m.stage == Stage::Execute; });
     if (executing.size() == 1) {
@@ -153,7 +153,7 @@ void oet_every3(long long cycle, unsigned char exe_pc, unsigned char count) {
   });
 }
 // A request keeps the ID of the instruction in execute that issued it.
-void oet_request_issue(long long cycle) {
+void oet_request_issue(unsigned long long cycle) {
   oet::at(cycle, request_issue_call, [] {
     Instruction& by = in(Stage::Execute);
     Request& r = request_issue.create();
@@ -163,7 +163,7 @@ void oet_request_issue(long long cycle) {
   });
 }
 // The oldest request is done and leaves.
-void oet_request_done(long long cycle) {
+void oet_request_done(unsigned long long cycle) {
   oet::at(cycle, request_done_call, [] {
     Request& r = requests.head();
     requests.remove(r);
@@ -171,7 +171,7 @@ void oet_request_done(long long cycle) {
   });
 }
 // A hardware bit as a term of the query: with it set, the oldest instruction, else the one in decode.
-void oet_pick(long long cycle, svBit oldest) {
+void oet_pick(unsigned long long cycle, svBit oldest) {
   oet::at(cycle, pick_call, [=] {
     pick.emit(active.where([=](Instruction& m) { return m.stage == Stage::Decode || oldest; }).head());
   });

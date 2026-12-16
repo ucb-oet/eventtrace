@@ -7,6 +7,8 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <system_error>
 
 namespace eventtrace {
 
@@ -28,6 +30,9 @@ int hex_digit(char c) {
   return -1;
 }
 }  // namespace
+
+// A cycle as printf's %llu takes it.
+static unsigned long long ull(uint64_t v) { return static_cast<unsigned long long>(v); }
 
 // The trace holds only the present fields' values, so a field's value follows those of the present fields before it.
 bool Trigger::matches(unsigned site, const std::string& values, uint64_t absent) const {
@@ -110,43 +115,51 @@ Runtime::Runtime(Sites& sites) : sites_(sites), next_object_ids_(sites.object_ty
 }
 
 void Runtime::open(const char* path, const char* start, const char* stop) {
-  if (out_) return;
+  if (opened_) return;
   start_ = parse_trigger("eventtrace_start", start);
   stop_ = parse_trigger("eventtrace_stop", stop);
   window_ = start_.mode == Trigger::Mode::None ? Window::Open : Window::Waiting;
   watch();
   const std::string header = TraceWriter::header(sites_.manifest_sha256());
   if (header.empty()) fail("the site table's manifest hash, %s, is not 64 hex digits", sites_.manifest_sha256());
+  const std::filesystem::path folder = std::filesystem::path(path).parent_path();
+  std::error_code error;
+  if (!folder.empty()) std::filesystem::create_directories(folder, error);
+  if (error) fail("cannot create %s for the trace: %s", folder.string().c_str(), error.message().c_str());
   out_ = std::fopen(path, "wb");
   if (!out_) fail("cannot open %s for the trace", path);
+  opened_ = true;
   std::fwrite(header.data(), 1, header.size(), out_);
 }
 
-void Runtime::accept(long long cycle, unsigned site, const uint32_t* payload, unsigned words) {
-  if (!out_) return;
-  if (finished_) fail("record from site %u at cycle %lld arrived after the stream ended", site, cycle);
-  if (site >= sites_.site_count()) fail("record from unknown site %u at cycle %lld", site, cycle);
+void Runtime::accept(uint64_t cycle, unsigned site, const uint32_t* payload, unsigned words) {
+  if (!opened_) return;
+  if (finished_) fail("record from site %u at cycle %llu arrived after the stream ended", site, ull(cycle));
+  if (site >= sites_.site_count()) fail("record from unknown site %u at cycle %llu", site, ull(cycle));
   if (words != sites_.payload_words(site))
     fail("site %u sent %u payload words, but the generated site table expects %u; is the build stale?", site, words,
          sites_.payload_words(site));
-  if (cycle < cycle_) fail("record from site %u at cycle %lld arrived after cycle %lld began", site, cycle, cycle_);
-  if (cycle > cycle_) {
-    flush();
-    cycle_ = cycle;
-  }
+  if (buffering_ && cycle < cycle_)
+    fail("record from site %u at cycle %llu arrived after cycle %llu began", site, ull(cycle), ull(cycle_));
+  begin_cycle(cycle);
   records_.push_back({site, words_.size()});
   words_.insert(words_.end(), payload, payload + words);
 }
 
-void Runtime::queue(long long cycle, unsigned order, std::function<void()> handler) {
-  if (!out_) return;
-  if (finished_) fail("handler %u at cycle %lld arrived after the stream ended", order, cycle);
-  if (cycle < cycle_) fail("handler %u at cycle %lld arrived after cycle %lld began", order, cycle, cycle_);
-  if (cycle > cycle_) {
-    flush();
-    cycle_ = cycle;
-  }
+void Runtime::queue(uint64_t cycle, unsigned order, std::function<void()> handler) {
+  if (!opened_) return;
+  if (finished_) fail("handler %u at cycle %llu arrived after the stream ended", order, ull(cycle));
+  if (buffering_ && cycle < cycle_)
+    fail("handler %u at cycle %llu arrived after cycle %llu began", order, ull(cycle), ull(cycle_));
+  begin_cycle(cycle);
   handlers_.emplace_back(order, std::move(handler));
+}
+
+void Runtime::begin_cycle(uint64_t cycle) {
+  if (buffering_ && cycle == cycle_) return;
+  flush();
+  cycle_ = cycle;
+  buffering_ = true;
 }
 
 void Runtime::finish() {
@@ -155,7 +168,8 @@ void Runtime::finish() {
   finished_ = true;
   if (!out_) return;
   write_chunk();
-  std::fflush(out_);
+  std::fclose(out_);
+  out_ = nullptr;
   if (window_ == Window::Waiting)
     std::fprintf(stderr, "eventtrace: +eventtrace_start=%s never fired, so the trace has no events\n", start_.spec.c_str());
   else if (window_ == Window::Open && stop_.mode != Trigger::Mode::None)
@@ -164,12 +178,12 @@ void Runtime::finish() {
 }
 
 void Runtime::flush() {
-  if (cycle_ < 0) return;
+  if (!buffering_) return;
   std::sort(records_.begin(), records_.end(), [](const Record& a, const Record& b) { return a.site < b.site; });
   for (std::size_t i = 0; i < records_.size(); ++i) {
     const Record& r = records_[i];
     // A site fires at most once per cycle; two sinks sharing a site ID, as with Definition/Instance, break that.
-    if (i > 0 && records_[i - 1].site == r.site) fail("site %u fired twice in cycle %lld", r.site, cycle_);
+    if (i > 0 && records_[i - 1].site == r.site) fail("site %u fired twice in cycle %llu", r.site, ull(cycle_));
     sites_.handle(*this, r.site, words_.data() + r.offset);
   }
   std::stable_sort(handlers_.begin(), handlers_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -191,7 +205,7 @@ void Runtime::flush() {
         chunk_cycle_ = cycle_;
       } else {
         TraceWriter::put_varint(chunk_, kCycleCode);
-        TraceWriter::put_varint(chunk_, static_cast<uint64_t>(cycle_ - chunk_last_cycle_));
+        TraceWriter::put_varint(chunk_, cycle_ - chunk_last_cycle_);
       }
       chunk_ += events;
       chunk_last_cycle_ = cycle_;
@@ -214,7 +228,7 @@ void Runtime::flush() {
 void Runtime::write_chunk() const {
   if (!out_ || chunk_.empty()) return;
   std::string header;
-  TraceWriter::put_fixed(header, static_cast<uint64_t>(chunk_cycle_), 8);
+  TraceWriter::put_fixed(header, chunk_cycle_, 8);
   TraceWriter::put_fixed(header, chunk_.size(), 4);
   std::fwrite(header.data(), 1, header.size(), out_);
   std::fwrite(chunk_.data(), 1, chunk_.size(), out_);
@@ -245,7 +259,7 @@ Trigger Runtime::parse_trigger(const char* plusarg, const char* spec) const {
     uint64_t cycle;
     if (!number(t.spec.substr(6), false, cycle)) fail("+%s=%s: the cycle is not a number", plusarg, spec);
     t.mode = Trigger::Mode::Cycle;
-    t.cycle = static_cast<long long>(cycle);
+    t.cycle = cycle;
     return t;
   }
   if (t.spec.rfind("event:", 0) != 0)
@@ -289,7 +303,7 @@ Trigger Runtime::parse_trigger(const char* plusarg, const char* spec) const {
 void Runtime::violation(unsigned site, const char* format, ...) const {
   write_chunk();
   if (out_) std::fflush(out_);
-  std::fprintf(stderr, "eventtrace: %s at site %u (cycle %lld): ", site_name(site), site, cycle_);
+  std::fprintf(stderr, "eventtrace: %s at site %u (cycle %llu): ", site_name(site), site, ull(cycle_));
   va_list args;
   va_start(args, format);
   std::vfprintf(stderr, format, args);

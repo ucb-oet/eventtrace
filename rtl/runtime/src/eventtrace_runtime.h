@@ -76,7 +76,7 @@ struct Trigger {
   enum class Mode { None, Cycle, Event };
   Mode mode = Mode::None;
   std::string spec;   // as given, for messages
-  long long cycle = 0;
+  uint64_t cycle = 0;
   std::vector<bool> sites;                             // the sites emitting the event, by site ID
   std::vector<std::pair<unsigned, uint64_t>> fields;  // each listed field's position, and its value as encoded
   bool hit = false;   // whether an event of the cycle being handled matched
@@ -144,9 +144,10 @@ class Runtime {
   // A runtime for the design whose generated half is `sites`, which supplies the site table and handles each record.
   explicit Runtime(Sites& sites);
 
-  // Sends records to the file at `path`. Each sink calls it at the start of the simulation with the path given as
-  // +eventtrace=<path>; the first call opens the file, and later calls do nothing. Until a file is open, the runtime
-  // ignores every record, so a simulation run without the plusarg pays only for the calls that deliver them.
+  // Sends records to the file at `path`, creating its folder if missing. Each sink calls it at the start of the
+  // simulation with the path given as +eventtrace=<path>; the first call opens the file, and later calls do nothing.
+  // Until a file is open, the runtime ignores every record, so a simulation run without the plusarg pays only for the
+  // calls that deliver them.
   //
   // `start` and `stop`, from +eventtrace_start and +eventtrace_stop, are the triggers of the recording window, or
   // empty to record from the first cycle or to the last. Records are handled from the first cycle either way; only
@@ -158,22 +159,26 @@ class Runtime {
 
   // Takes one record whose payload is `words` 32-bit words. The payload is copied, since the caller owns it only
   // during the call. A cycle is complete once a record from a later cycle arrives or finish() is called.
-  void accept(long long cycle, unsigned site, const uint32_t* payload, unsigned words);
+  void accept(uint64_t cycle, unsigned site, const uint32_t* payload, unsigned words);
 
   // Takes one handler, run once the cycle is complete: after the cycle's payload records and before its commit, in
   // ascending `order`, with equal orders in the order they arrived.
-  void queue(long long cycle, unsigned order, std::function<void()> handler);
+  void queue(uint64_t cycle, unsigned order, std::function<void()> handler);
 
-  // Whether a file is open; until one is, every record is ignored, so a producer may skip building it.
-  bool is_open() const { return out_ != nullptr; }
+  // Whether a file was opened; until one is, every record is ignored, so a producer may skip building it. It stays
+  // true after finish(), when a record is an error.
+  bool is_open() const { return opened_; }
 
-  // Handles the last cycle. Later calls do nothing, so every sink may call it when the simulation ends.
+  // Handles the last cycle, writes the last chunk, and closes the file. Later calls do nothing, so every sink may call
+  // it when the simulation ends.
   void finish();
 
   // The cycle being handled.
-  long long cycle() const { return cycle_; }
+  uint64_t cycle() const { return cycle_; }
 
-  // The next event ID; handlers take one per record they emit.
+  // A sequence number for the event a handler emits, which the tracker uses to tell one event's effects from
+  // another's. It is internal: it counts events outside the recording window too, so it is not the event's number in
+  // the trace, which is its position there.
   unsigned long long next_event_id() { return next_event_id_++; }
 
   // The next ID of an object type: each type counts from 0. Handlers call it for create events.
@@ -196,6 +201,9 @@ class Runtime {
     std::size_t offset;  // of its payload in words_
   };
 
+  // Starts buffering `cycle`, which is at or after the one buffered, after handling that one if `cycle` is later.
+  void begin_cycle(uint64_t cycle);
+
   // Handles the buffered cycle, if any: its payload records in site-ID order, stopping if a site fired twice, then
   // its handlers by order, then the commit. Adds the cycle's events to the chunk while the recording window is open,
   // moves the window on, and clears the buffers for the next cycle.
@@ -213,12 +221,14 @@ class Runtime {
   void watch();
 
   Sites& sites_;
-  std::FILE* out_ = nullptr;  // null until open()
+  std::FILE* out_ = nullptr;  // null until open(), and again once finish() closes it
+  bool opened_ = false;
   TraceWriter writer_;
-  mutable std::string chunk_;        // the chunk's payload: complete cycles' events, after the first with cycle markers
-  long long chunk_cycle_ = 0;        // the cycle of the chunk's first events
-  long long chunk_last_cycle_ = 0;   // the cycle of the chunk's last events
-  long long cycle_ = -1;  // the cycle being buffered; -1 before the first record
+  mutable std::string chunk_;       // the chunk's payload: complete cycles' events, after the first with cycle markers
+  uint64_t chunk_cycle_ = 0;        // the cycle of the chunk's first events
+  uint64_t chunk_last_cycle_ = 0;   // the cycle of the chunk's last events
+  uint64_t cycle_ = 0;              // the cycle being buffered, once `buffering_`
+  bool buffering_ = false;          // whether a record has arrived, so that `cycle_` holds a cycle
   std::vector<Record> records_;
   std::vector<uint32_t> words_;
   std::vector<std::pair<unsigned, std::function<void()>>> handlers_;  // with their orders

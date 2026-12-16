@@ -45,7 +45,7 @@ oet::Call mispredict_call{"mispredict", {insn_squash, uop_squash, insn_flush}};
 oet::Call commit_call{"commit", {insn_commit}};
 
 // The next PC joins the fetch queue's tail.
-void oet_fetch(long long cycle, unsigned char pc) {
+void oet_fetch(unsigned long long cycle, unsigned char pc) {
   oet::at(cycle, fetch_call, [=] {
     Insn& i = insn_fetch.create();
     i.pc = pc;
@@ -55,7 +55,7 @@ void oet_fetch(long long cycle, unsigned char pc) {
 }
 
 // The fetch queue's head moves into the ROB under the hardware's tag, and its operation into a free slot.
-void oet_dispatch(long long cycle, unsigned char rob_tail, unsigned char pc, unsigned char slot) {
+void oet_dispatch(unsigned long long cycle, unsigned char rob_tail, unsigned char pc, unsigned char slot) {
   oet::at(cycle, dispatch_call, [=] {
     Insn& i = fetch_queue.pop();
     rob.add(rob_tail, i);
@@ -69,14 +69,14 @@ void oet_dispatch(long long cycle, unsigned char rob_tail, unsigned char pc, uns
 }
 
 // A jump that dispatch resolves: the fetch queue's `younger` entries, fetched after it, leave.
-void oet_jump(long long cycle, unsigned char younger) {
+void oet_jump(unsigned long long cycle, unsigned char younger) {
   oet::at(cycle, jump_call, [=] {
     for (Insn& i : fetch_queue.drop_youngest(younger)) insn_flush.emit(i);
   });
 }
 
 // The operation in `slot` leaves the station, and its instruction, found by its tag, completes.
-void oet_execute(long long cycle, unsigned char slot, unsigned char tag, svBit mispredict) {
+void oet_execute(unsigned long long cycle, unsigned char slot, unsigned char tag, svBit mispredict) {
   oet::at(cycle, execute_call, [=] {
     Uop& u = station(slot);
     station.remove(u);
@@ -87,7 +87,7 @@ void oet_execute(long long cycle, unsigned char slot, unsigned char tag, svBit m
 
 // The ROB's tail moves back to `cut`, just after the branch; younger operations leave the station; and the fetch
 // queue empties.
-void oet_mispredict(long long cycle, unsigned char cut, unsigned char exe_pc) {
+void oet_mispredict(unsigned long long cycle, unsigned char cut, unsigned char exe_pc) {
   oet::at(cycle, mispredict_call, [=] {
     for (Insn& i : rob.rollback(cut)) insn_squash.emit(i);
     for (Uop& u : station.where([=](Uop& m) { return m.pc > exe_pc; })) {
@@ -99,6 +99,6 @@ void oet_mispredict(long long cycle, unsigned char cut, unsigned char exe_pc) {
 }
 
 // The ROB's head commits.
-void oet_commit(long long cycle) {
+void oet_commit(unsigned long long cycle) {
   oet::at(cycle, commit_call, [] { insn_commit.emit(rob.pop()); });
 }
