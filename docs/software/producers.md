@@ -1,6 +1,6 @@
 <!-- The rules every software producer follows, whatever its language: when the writer writes each cycle, in the
-     ordered and unordered modes, what its calls require, and how it coalesces blocking events. Each producer's page
-     gives its own names for them. -->
+     ordered and unordered modes, what its calls require, its plain output and how to compress it, and how it
+     coalesces blocking events. Each producer's page gives its own names for them. -->
 
 # Software producers
 
@@ -31,9 +31,9 @@ waterline W, which starts at 0: no event may be recorded before cycle W.
 4. **Order within a cycle.** A cycle's events are written in site order, and one site's events in the order they were
    recorded, so the events' numbers are the same in every run.
 5. **Chunks.** The writer appends whole cycles only, and writes a chunk once it reaches the chunk size, at the end of
-   a cycle.
+   a cycle. The size is 1 MiB unless the model sets it, and at least 1 byte.
 6. **Flush.** `flush()` writes the chunks of the cycles already appended, all of them before W, and never a cycle the
-   writer holds.
+   writer holds, then flushes the file. After `close()` it does nothing.
 7. **Close.** `close()` appends every cycle the writer holds, in increasing order, writes the last chunk, and closes
    the trace. After it, recording or advancing fails, and a second `close()` does nothing.
 8. **Failures.** A call that fails changes neither the trace nor the events the writer holds.
@@ -41,6 +41,19 @@ waterline W, which starts at 0: no event may be recorded before cycle W.
 A cycle is appended only once it is before W, so no event can join it later. The trace's cycles therefore increase,
 and each appears once, as the format requires. An ordered writer holds one cycle; an unordered one holds every cycle
 from W on, until the model advances past them.
+
+## Output
+
+A writer writes plain ETBF, never compressed, and refuses a trace path ending in `.gz` or `.zst`. The reader reads a
+trace compressed as a whole with gzip or zstd, so compress it outside the writer: afterwards, as with
+`zstd --rm run/run.etbf`, or while the model runs, by giving the writer a named pipe that a compressor reads:
+
+```sh
+mkdir run && mkfifo run/run.etbf
+zstd < run/run.etbf > run/run.etbf.zst &
+python3 model.py   # writes run/run.etbf, through the pipe
+wait && rm run/run.etbf
+```
 
 Record each event at the cycle in which the model observes it, never at the next cycle to express its effect: the
 format already makes an event's effects hold from the next cycle (see [Timing](../overview.md#timing)). An ordered

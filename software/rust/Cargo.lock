@@ -235,7 +235,6 @@ version = "4.1.0"
 dependencies = [
  "eventtrace-reader",
  "eventtrace-rs-macros",
- "flate2",
  "serde_json",
  "sha2",
  "trybuild",

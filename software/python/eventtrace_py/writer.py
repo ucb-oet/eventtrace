@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -47,20 +46,25 @@ class Writer:
 
         The manifest goes in the trace's folder, created if missing, as
         <design>.eventtrace.json, which makes the folder the run's bundle. The
-        trace, gzipped if `path` ends in .gz, starts with its header. Its chunks are
+        trace, plain ETBF, starts with its header. Its chunks are
         written once they reach `chunk_bytes`, at the end of a cycle. An `ordered` model records events in
         cycle order, so each event advances the writer to its cycle; one that is not
         records events ahead and calls advance(). With `coalesce_blocking`, a
         blocking event identical to one recorded in its own cycle or the cycle
         before is left out of the trace. Raises for a declaration it cannot
         record, such as a conflicting or duplicate one, a design name that is no
-        file name, or a `chunk_bytes` below 1.
+        file name, a `chunk_bytes` below 1, or a path ending in .gz or .zst.
         """
         if not design or "/" in design:
             raise ValueError(f"design {design!r} must name a file, without a /")
         if not isinstance(chunk_bytes, int) or chunk_bytes < 1:
             raise ValueError(f"chunk_bytes {chunk_bytes!r} must be an integer of at least 1")
         self.path = Path(path)
+        if self.path.suffix in (".gz", ".zst"):
+            raise ValueError(
+                f"{self.path}: the writer writes plain ETBF; compress the trace afterwards, "
+                "or through a named pipe, instead"
+            )
         self.manifest_path = self.path.parent / f"{design}.eventtrace.json"
         if self.path.absolute() == self.manifest_path.absolute():
             raise ValueError("trace and manifest paths must differ")
@@ -181,11 +185,7 @@ class Writer:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.manifest_path.write_bytes(data)
         digest = hashlib.sha256(data).digest()
-        self._out = (
-            gzip.open(self.path, "wb")  # noqa: SIM115 -- Writer owns and closes the stream.
-            if str(self.path).endswith(".gz")
-            else self.path.open("wb")
-        )
+        self._out = self.path.open("wb")  # noqa: SIM115 -- Writer owns and closes the stream.
         try:
             self._out.write(MAGIC + VERSION.to_bytes(2, "little") + digest)
         except BaseException:

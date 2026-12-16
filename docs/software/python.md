@@ -171,12 +171,11 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
   pair. A site's `instance` is its scope and its `source` the method's file and line. Sites are numbered in
   registration order, and within a class in the definition order of its nested `Events` class, base classes first.
 - The manifest goes beside the trace, as `<design>.eventtrace.json`, so that the trace's folder is the run's
-  bundle; the writer creates the folder if it does not exist. Give each run a folder of its own. The trace is gzipped
-  when its path ends in `.gz`, and the reader detects that.
+  bundle; the writer creates the folder if it does not exist. Give each run a folder of its own. The trace is plain
+  ETBF, and a path ending in `.gz` or `.zst` is refused; see [Output](producers.md#output) for compressing it.
 - The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default and at least 1, at the end of
-  a cycle. The
-  writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends without `close()`
-  loses at most those.
+  a cycle. The writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends
+  without `close()` loses at most those.
 - `coalesce_blocking=True` lets the model record a wait in every cycle it holds: the writer keeps only the blocking
   events where each wait begins or changes, as [Coalescing blocking events](producers.md#coalescing-blocking-events)
   describes. It is off by default.
@@ -186,7 +185,7 @@ with that scope. Until it is bound, or while it is bound to `None`, its events r
 fields, so a run that does not trace binds its instances to `None`.
 
 `flush()` writes the cycles the writer has advanced past to the file, and keeps the others. `close()`, or the end of a
-`with` block, writes the last cycle and closes the trace.
+`with` block, writes the last cycle and closes the trace. Both may be called again, and do nothing then.
 
 ## Timing
 

@@ -410,12 +410,27 @@ class SDKTests(unittest.TestCase):
             ["Same.first", "Extended.first", "Extended.second"],
         )
 
-    def test_gzip_has_identical_payload(self):
-        plain = self.fixture()
-        compressed = self.fixture("run.etbf.gz")
-        self.assertEqual(
-            gzip.decompress(compressed.path.read_bytes()), plain.path.read_bytes()
-        )
+    def test_the_writer_writes_plain_etbf_only(self):
+        for name in ("run.etbf.gz", "run.etbf.zst"):
+            with self.assertRaisesRegex(ValueError, "plain ETBF"):
+                self.writer(name)
+
+    def test_flush_writes_complete_cycles_and_close_is_idempotent(self):
+        writer = self.writer()
+        a = Instruction(1, 0x100, writer)
+        a.et.fetch(1)
+        writer.flush()
+        self.assertEqual(len(writer.path.read_bytes()), 40, "cycle 1 is still held")
+        a.et.issue(2)
+        writer.flush()
+        held = len(writer.path.read_bytes())
+        self.assertGreater(held, 40, "cycle 1 is written once cycle 2 arrives")
+        writer.close()
+        self.assertGreater(len(writer.path.read_bytes()), held, "close writes cycle 2")
+        writer.close()
+        writer.flush()
+        with self.assertRaisesRegex(ValueError, "closed"):
+            a.et.complete(3)
 
     def test_waterfall_stalls_are_independent_of_stage_duration(self):
         if not self.binary or not shutil.which("protoc"):
@@ -511,10 +526,12 @@ class SDKTests(unittest.TestCase):
     def test_rust_reader_and_exporters(self):
         if not self.binary:
             self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
-        for name in ("run.etbf", "run.etbf.gz"):
-            writer = self.fixture(name)
+        writer = self.fixture()
+        zipped = self.root / "run.etbf.gz"  # compressed outside the writer, as a model's flow would
+        zipped.write_bytes(gzip.compress(writer.path.read_bytes()))
+        for trace in (writer.path, zipped):
             dump = subprocess.check_output(
-                [self.binary, "dump", str(writer.manifest_path), str(writer.path)],
+                [self.binary, "dump", str(writer.manifest_path), str(trace)],
                 text=True,
             )
             self.assertIn("subject=instruction#42", dump)
@@ -546,7 +563,7 @@ class SDKTests(unittest.TestCase):
                         command,
                         str(view),
                         str(writer.manifest_path),
-                        str(writer.path),
+                        str(trace),
                         str(out),
                     ],
                     check=True,
