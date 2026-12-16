@@ -1,6 +1,7 @@
 <!-- The rules every software producer follows, whatever its language: when the writer writes each cycle, in the
      ordered and unordered modes, what its calls require and check, how a run ends, its plain output and how to
-     compress it, and how it coalesces blocking events. Each producer's page gives its own names for them. -->
+     compress it, its recording window, and how it coalesces blocking events. Each producer's page gives its own
+     names for them. -->
 
 # Software producers
 
@@ -70,6 +71,37 @@ zstd < run/run.etbf > run/run.etbf.zst &
 python3 model.py   # writes run/run.etbf, through the pipe
 wait && rm run/run.etbf
 ```
+
+## Recording window
+
+A model records only a window of its run by saying, in its own code, where the window starts and stops:
+`start_window(c)` opens it at cycle c, the first cycle written, and `stop_window(c)` closes it after cycle c, the last
+one written, as the RTL's stop trigger does. The model decides when, from whatever it knows, such as a region of the
+program reached:
+
+```python
+writer = Writer("run/run.etbf", design="model", sources=sources, windowed=True)
+for cycle in range(cycles):
+    if pc == roi_begin and not started:
+        writer.start_window(cycle)
+        started = True
+    ...  # simulate the cycle and record its events
+    if pc == roi_end:
+        writer.stop_window(cycle)
+```
+
+- A writer opened windowed starts with its window closed, since cycles before the start may already be written by the
+  time the model calls `start_window`. Without it, the window is open from the first cycle, and the model may still
+  call `stop_window`.
+- The window opens once: a second `start_window`, or one after `stop_window`, fails, as does a `stop_window` before
+  the window starts, a second one, or one before the window's start. A window cycle before W, which the writer may
+  have written already, fails too. These checks stay on in every build.
+- The writer applies the window to whole cycles as it appends them, so ordered and unordered writers give the same
+  trace, and an unordered model may set the window after recording the events it plans.
+- A coalescing writer leaves out repeated blocking events only within the window, so it starts afresh at the window's
+  first cycle, and a wait going on when the window opens is written there.
+- Once the window's last cycle is appended, its chunk is written at once. Objects keep the IDs the model gave them;
+  one created before the window appears without its create event.
 
 ## Coalescing blocking events
 

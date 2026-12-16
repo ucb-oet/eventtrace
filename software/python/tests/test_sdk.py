@@ -134,6 +134,15 @@ class Fixed(TracedObject):
         def go(self, cycle: int): ...
 
 
+def chunk_cycles(trace):
+    """The first cycle of each chunk of `trace`, which, written with a chunk size of 1, is each cycle's."""
+    cycles, pos = [], 40
+    while pos < len(trace):
+        cycles.append(int.from_bytes(trace[pos : pos + 8], "little"))
+        pos += 12 + int.from_bytes(trace[pos + 8 : pos + 12], "little")
+    return cycles
+
+
 class SDKTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -509,6 +518,70 @@ class SDKTests(unittest.TestCase):
             [s["event_name"] for s in sites],
             ["Same.first", "Extended.first", "Extended.second"],
         )
+
+    def window_cycles(self, start=None, stop=None, windowed=False):
+        """Records a sample in each of cycles 5 to 9, starting the window as cycle `start` begins and stopping it
+        after cycle `stop`'s events, as a model does in its own code, and returns the cycles written."""
+        writer = self.writer(chunk_bytes=1, windowed=windowed)
+        a = Instruction(1, 0x100, writer)
+        for cycle in range(5, 10):
+            if cycle == start:
+                writer.start_window(cycle)
+            a.et.sample(cycle, 10 * cycle, True)
+            if cycle == stop:
+                writer.stop_window(cycle)
+        writer.close()
+        return chunk_cycles(writer.path.read_bytes())
+
+    def test_a_recording_window_holds_its_first_and_last_cycles(self):
+        self.assertEqual(self.window_cycles(), [5, 6, 7, 8, 9])
+        self.assertEqual(self.window_cycles(start=7, windowed=True), [7, 8, 9])
+        self.assertEqual(self.window_cycles(start=6, stop=7, windowed=True), [6, 7])
+        self.assertEqual(self.window_cycles(start=7, stop=7, windowed=True), [7])
+        self.assertEqual(self.window_cycles(stop=6), [5, 6])  # open from the first cycle
+        self.assertEqual(self.window_cycles(windowed=True), [])  # never started
+
+    def test_an_unordered_writer_applies_the_window_as_it_appends(self):
+        # The model plans every cycle's events first, then sets the window.
+        writer = self.writer(chunk_bytes=1, ordered=False, windowed=True)
+        a = Instruction(1, 0x100, writer)
+        for cycle in range(5, 10):
+            a.et.sample(cycle, 10 * cycle, True)
+        writer.start_window(6)
+        writer.stop_window(8)
+        writer.close()
+        self.assertEqual(chunk_cycles(writer.path.read_bytes()), [6, 7, 8])
+
+    def test_a_recording_window_rejects_misuse(self):
+        cases = (
+            ("open from the first cycle", {}, lambda w: w.start_window(5), "already open"),
+            ("started twice", {"windowed": True}, lambda w: (w.start_window(5), w.start_window(6)), "already open"),
+            ("restarted", {"windowed": True},
+             lambda w: (w.start_window(5), w.stop_window(6), w.start_window(7)), "never opens again"),
+            ("stopped twice", {}, lambda w: (w.stop_window(5), w.stop_window(6)), "already stopped"),
+            ("stopped unstarted", {"windowed": True}, lambda w: w.stop_window(5), "has not started"),
+            ("stopped before its start", {"windowed": True},
+             lambda w: (w.start_window(6), w.stop_window(5)), "before the window's start"),
+            ("started below the waterline", {"windowed": True},
+             lambda w: (Instruction(1, 0x100, w).et.sample(5, 0, True), w.start_window(4)), "may have written"),
+            ("stopped below the waterline", {"ordered": False},
+             lambda w: (w.advance(10), w.stop_window(9)), "may have written"),
+        )
+        for label, options, calls, error in cases:
+            with self.subTest(label), self.writer(**options) as writer, self.assertRaisesRegex(ValueError, error):
+                calls(writer)
+
+    def test_a_window_writes_a_wait_going_on_when_it_opens(self):
+        # A wait recorded in every cycle from 2 to 6, coalesced: the window opening at cycle 4
+        # writes it there, at the first cycle it holds.
+        writer = self.writer(chunk_bytes=1, coalesce_blocking=True, windowed=True)
+        a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
+        for cycle in range(2, 7):
+            if cycle == 4:
+                writer.start_window(cycle)
+            b.et.blocked(cycle, by=a)
+        writer.close()
+        self.assertEqual(chunk_cycles(writer.path.read_bytes()), [4])
 
     def test_the_writer_writes_plain_etbf_only(self):
         for name in ("run.etbf.gz", "run.etbf.zst"):
