@@ -6,13 +6,14 @@ import hashlib
 import json
 from pathlib import Path
 
-from .schema import U64, TracedObject, field
+from .schema import TracedObject
 
 
 MAGIC = b"UCBOET"
 VERSION = 2
 CYCLE_CODE = 0  # a record's code for a cycle marker
 FIRST_SITE_CODE = 4  # the code of site 0's events; codes 1 to 3 are reserved
+MAX_PAYLOAD = (1 << 32) - 1  # a chunk's payload length, as its 32-bit header field gives it
 
 
 def varint(value):
@@ -185,20 +186,17 @@ class Writer:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.manifest_path.write_bytes(data)
         digest = hashlib.sha256(data).digest()
-        self._out = self.path.open("wb")  # noqa: SIM115 -- Writer owns and closes the stream.
-        try:
-            self._out.write(MAGIC + VERSION.to_bytes(2, "little") + digest)
-        except BaseException:
-            self._out.close()
-            raise
+        # Unbuffered, so that each write reaches the file whole or fails, and nothing is left to retry.
+        self._out = self.path.open("wb", buffering=0)  # noqa: SIM115 -- Writer owns and closes the stream.
         self._pending = {}  # by cycle, the events of cycles not yet advanced past
+        self._closed = False
+        self._error = None  # the error that ended the trace, if any
+        self._write(MAGIC + VERSION.to_bytes(2, "little") + digest)
         self._waterline = 0  # no event may be recorded before this cycle
         self._ordered = ordered
         self._chunk = bytearray()  # complete cycles, after the first with cycle markers
         self._chunk_cycle = self._chunk_last = None
         self._chunk_bytes = chunk_bytes
-        self._closed = False
-        self._cycle_field = field("cycle", U64)
         self._coalesce = coalesce_blocking
         self._blocking = set()  # the keys of the last appended cycle's blocking records
         self._blocking_cycle = None  # that cycle
@@ -210,9 +208,8 @@ class Writer:
         writer holds it until it advances past it. An ordered writer advances to each
         event's cycle. The event is checked whole before it is held.
         """
-        if self._closed:
-            raise ValueError("trace writer is closed")
-        cycle = self._cycle_field.encode(cycle)
+        self._check_open()
+        cycle = self._cycle(cycle)
         if cycle < self._waterline:
             if self._ordered:
                 raise ValueError(f"cycle {cycle} arrived after cycle {self._waterline}")
@@ -259,9 +256,8 @@ class Writer:
         The writer then writes the cycles before it, which it held until now. Raises
         for a cycle before the last one given.
         """
-        if self._closed:
-            raise ValueError("trace writer is closed")
-        cycle = self._cycle_field.encode(cycle)
+        self._check_open()
+        cycle = self._cycle(cycle)
         if cycle < self._waterline:
             raise ValueError(
                 f"advance() was given cycle {cycle} after cycle {self._waterline}"
@@ -270,25 +266,50 @@ class Writer:
             self._add_cycle(c, self._pending.pop(c))
         self._waterline = cycle
 
+    @staticmethod
+    def _cycle(cycle):
+        """Returns `cycle`, raising unless it is an unsigned 64-bit integer, as every cycle is."""
+        if not isinstance(cycle, int) or isinstance(cycle, bool):
+            raise TypeError("cycle must be an integer")
+        if not 0 <= cycle < 1 << 64:
+            raise ValueError(f"cycle {cycle} is outside the unsigned 64-bit range")
+        return cycle
+
+    def _check_open(self):
+        """Raises if the trace has ended, at close() or at an error."""
+        if self._error is not None:
+            raise ValueError(f"the trace ended at an error: {self._error}")
+        if self._closed:
+            raise ValueError("trace writer is closed")
+
     def _add_cycle(self, cycle, events):
         """Adds the events of `cycle`, a later cycle than the chunk's, in site order.
 
         The chunk starts at its first cycle, and each later cycle follows a marker
         with its distance from the one before. A chunk that reaches its size is
         written. A coalescing writer first leaves out repeated blocking records, and
-        a cycle left with none is not added.
+        a cycle left with none is not added. A cycle that would make the chunk's
+        payload pass 4 GiB, the most its header can give, ends the trace after the
+        chunk of the cycles before it.
         """
         events.sort(key=lambda e: e[0])
         if self._coalesce:
             events = self._coalesced(cycle, events)
             if not events:
                 return
+        marker = b""
+        if self._chunk_cycle is not None:
+            marker = varint(CYCLE_CODE) + varint(cycle - self._chunk_last)
+        payload = b"".join(data for _, data, _ in events)
+        if len(self._chunk) + len(marker) + len(payload) > MAX_PAYLOAD:
+            self._write_chunk()
+            self._fail(
+                ValueError(f"cycle {cycle} would make a chunk's payload pass 4 GiB, the most a chunk holds")
+            )
         if self._chunk_cycle is None:
             self._chunk_cycle = cycle
-        else:
-            self._chunk += varint(CYCLE_CODE) + varint(cycle - self._chunk_last)
+        self._chunk += marker + payload
         self._chunk_last = cycle
-        self._chunk += b"".join(data for _, data, _ in events)
         if len(self._chunk) >= self._chunk_bytes:
             self._write_chunk()
 
@@ -319,14 +340,43 @@ class Writer:
         """Writes the chunk, if it has events: its first cycle, length, and payload."""
         if self._chunk_cycle is None:
             return
-        header = self._chunk_cycle.to_bytes(8, "little")
-        header += len(self._chunk).to_bytes(4, "little")
-        self._out.write(header + self._chunk)
-        self._chunk.clear()
+        data = self._chunk_cycle.to_bytes(8, "little")
+        data += len(self._chunk).to_bytes(4, "little") + self._chunk
+        self._chunk = bytearray()
         self._chunk_cycle = self._chunk_last = None
+        self._write(data)
+
+    def _write(self, data):
+        """Writes all of `data` to the file, ending the trace at the first error."""
+        view = memoryview(data)
+        try:
+            while view:
+                view = view[self._out.write(view) :]
+        except OSError as error:
+            self._fail(error)
+
+    def _fail(self, error):
+        """Ends the trace at `error`, an I/O error or a chunk too large, and raises it.
+
+        The writer writes nothing more and retries nothing: the file keeps what was
+        written, and the cycles held are dropped. Later calls raise, but close().
+        """
+        self._error = error
+        self._closed = True
+        self._pending.clear()
+        try:
+            self._out.close()
+        except OSError:
+            pass
+        raise error
 
     def flush(self):
-        """Writes the cycles that advance() has passed; the writer keeps the others."""
+        """Writes the cycles that advance() has passed; the writer keeps the others.
+
+        Does nothing after close(), and raises after an error ended the trace.
+        """
+        if self._error is not None:
+            self._check_open()
         if not self._closed:
             self._write_chunk()
             self._out.flush()
@@ -339,13 +389,29 @@ class Writer:
                     self._add_cycle(c, self._pending.pop(c))
                 self._write_chunk()
             finally:
-                self._closed = True
-                self._out.close()
+                if not self._closed:
+                    self._closed = True
+                    self._out.close()
+
+    def _abort(self):
+        """Ends the trace abnormally: writes the cycles already appended, all before
+        the waterline, and drops the cycles held."""
+        if not self._closed:
+            self._pending.clear()
+            try:
+                self._write_chunk()
+            finally:
+                if not self._closed:
+                    self._closed = True
+                    self._out.close()
 
     def __enter__(self):
         """Returns the writer, for a with block."""
         return self
 
-    def __exit__(self, *_):
-        """Closes the trace, whether or not the block raised."""
-        self.close()
+    def __exit__(self, exc_type, *_):
+        """Closes the trace when the block ends normally; ends it abnormally when the block raised."""
+        if exc_type is None:
+            self.close()
+        else:
+            self._abort()

@@ -152,7 +152,7 @@ void dpi_tick(long long cycle, unsigned count, int delta, unsigned long long sta
 }
 
 // Opens the trace at `path`, or build/oet_violation_<label>.etbf, and runs `body` in a child process, which must stop
-// with a message containing `error`.
+// with a message containing `error` or, given none, finish.
 template <class F>
 void expect_violation(const char* label, const char* error, F body, const char* path = nullptr) {
   int err[2];
@@ -172,11 +172,21 @@ void expect_violation(const char* label, const char* error, F body, const char* 
   close(err[0]);
   int status = 0;
   waitpid(child, &status, 0);
-  if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || message.find(error) == std::string::npos) {
-    std::printf("FAIL: %s should stop with \"%s\", but printed \"%s\"\n", label, error, message.c_str());
+  const bool ok = error ? WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && message.find(error) != std::string::npos
+                        : WIFEXITED(status) && WEXITSTATUS(status) == 0;
+  if (!ok) {
+    std::printf("FAIL: %s should %s \"%s\", but printed \"%s\"\n", label, error ? "stop with" : "finish, not",
+                error ? error : "stop", message.c_str());
     ++failures;
   }
 }
+
+// Whether this build checks each record against the manifest, as a build without EVENTTRACE_UNCHECKED does.
+#ifdef EVENTTRACE_UNCHECKED
+constexpr bool kChecked = false;
+#else
+constexpr bool kChecked = true;
+#endif
 
 }  // namespace
 
@@ -214,12 +224,15 @@ int main(int argc, char** argv) {
       retire.emit(i);
     });
   });
-  expect_violation("required_value", "instruction.trap has the value cause, which this record does not set", [] {
-    dpi_decode(0, 0, 0x10, false);
-    oet::at(1, end_call, [] { trap.emit(in(Stage::Decode), {.level = 3}); });
-  });
-  expect_violation("too_wide", "pc = 65536 does not fit UInt<16>", [] { dpi_decode(0, 0, 0x10000, false); });
-  expect_violation("enum_wide", "cause = 9 does not fit TrapCause", [] {
+  // The checks of values against the manifest, which an unchecked build skips.
+  expect_violation("required_value",
+                   kChecked ? "instruction.trap has the value cause, which this record does not set" : nullptr, [] {
+                     dpi_decode(0, 0, 0x10, false);
+                     oet::at(1, end_call, [] { trap.emit(in(Stage::Decode), {.level = 3}); });
+                   });
+  expect_violation("too_wide", kChecked ? "pc = 65536 does not fit UInt<16>" : nullptr,
+                   [] { dpi_decode(0, 0, 0x10000, false); });
+  expect_violation("enum_wide", kChecked ? "cause = 9 does not fit TrapCause" : nullptr, [] {
     dpi_decode(0, 0, 0x10, false);
     oet::at(1, end_call, [] { trap.emit(in(Stage::Decode), {.cause = TrapCause(9)}); });
   });
@@ -232,7 +245,7 @@ int main(int argc, char** argv) {
       issue.emit(i);
     });
   });
-  expect_violation("listed", "instruction.issue lists the field stage, which this record does not set", [] {
+  expect_violation("listed", kChecked ? "instruction.issue lists the field stage, which this record does not set" : nullptr, [] {
     dpi_decode(0, 0, 0x10, false);
     oet::at(1, issue_call, [] { issue.emit(in(Stage::Decode)); });
   });
@@ -348,10 +361,11 @@ int main(int argc, char** argv) {
          "the manifest's sites have no instance or source");
 
   if (failures) return 1;
-  std::printf("PASS: calls without a trace open do nothing; 17 broken rules and a trace path naming the manifest stop "
-              "the run with their messages; the pipeline's records are written in site order with blocking sites, "
-              "causes, values up to 64 bits wide, a parent, and a subjectless event, oet_flush() writes the complete "
-              "cycles, and the reader reads them from the bundle the library wrote in a new folder, the trace and its "
-              "manifest\n");
+  std::printf("PASS (%s build): calls without a trace open do nothing; %s broken rules and a trace path naming the "
+              "manifest stop the run with their messages; the pipeline's records are written in site order with "
+              "blocking sites, causes, values up to 64 bits wide, a parent, and a subjectless event, oet_flush() writes "
+              "the complete cycles, and the reader reads them from the bundle the library wrote in a new folder, the "
+              "trace and its manifest\n",
+              kChecked ? "checked" : "unchecked", kChecked ? "17" : "13 (4 checks of values are off)");
   return 0;
 }

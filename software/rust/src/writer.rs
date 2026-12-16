@@ -338,10 +338,12 @@ pub struct Record<'a> {
     cycle: u64,
 }
 
+/// The checks of each event against its declaration, which debug builds make and release builds skip.
 impl Record<'_> {
-    /// Encodes the subject's ID. Panics if it does not fit `width` bits, the width of its object type's IDs.
+    /// Encodes the subject's ID. In debug builds, panics if it does not fit `width` bits, the width of its object
+    /// type's IDs.
     pub fn subject(&mut self, id: u64, width: u32) {
-        if width < 64 && id >> width != 0 {
+        if cfg!(debug_assertions) && width < 64 && id >> width != 0 {
             let event = &self.inner.site_names[self.site as usize];
             panic!("{event}: the subject's ID {id} does not fit its {width} bits");
         }
@@ -353,9 +355,11 @@ impl Record<'_> {
         varint(&mut self.inner.scratch, mask);
     }
 
-    /// Encodes a field's value. Panics if it does not fit `width` bits.
+    /// Encodes a field's value. In debug builds, panics if it does not fit `width` bits; release builds encode it
+    /// whole, and a value too wide makes a trace the reader refuses.
     pub fn field<V: Value + ?Sized>(&mut self, value: &V, width: u32, name: &str) {
-        let Some(encoded) = value.encode(width) else {
+        let checked = if cfg!(debug_assertions) { width } else { 64 };
+        let Some(encoded) = value.encode(checked) else {
             let event = &self.inner.site_names[self.site as usize];
             panic!("{event}: {name} does not fit its {width} bits");
         };
@@ -481,7 +485,8 @@ impl Inner {
 
     /// Appends one cycle's events, in site order and one site's in recording order, to the chunk, and writes the
     /// chunk once it reaches its size. A coalescing writer first leaves out repeated blocking records, and appends
-    /// nothing for a cycle left with none.
+    /// nothing for a cycle left with none. A cycle that would make the chunk's payload pass 4 GiB, the most its header
+    /// can give, ends the trace after the chunk of the cycles before it, as a write error does.
     fn append(&mut self, cycle: u64, mut held: CycleEvents) {
         // Recorded in site order already, the encodings are back to back in the trace's order.
         let in_order = held.events.is_sorted_by_key(|&(site, _, _)| site);
@@ -490,6 +495,16 @@ impl Inner {
         }
         let recorded = held.events.len();
         self.coalesce(cycle, &mut held);
+        let marker = self.chunk_cycle.map_or(0, |_| 1 + varint_len(cycle - self.chunk_last));
+        let bytes: usize = held.events.iter().map(|&(_, _, len)| len as usize).sum();
+        if self.chunk.len() + marker + bytes > u32::MAX as usize {
+            self.write_chunk();
+            self.fail(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("cycle {cycle} would make a chunk's payload pass 4 GiB, the most a chunk holds"),
+            ));
+            held.events.clear();
+        }
         if !held.events.is_empty() {
             match self.chunk_cycle {
                 None => self.chunk_cycle = Some(cycle),
@@ -562,11 +577,15 @@ impl Inner {
         self.chunk.clear();
     }
 
-    /// Keeps the run's first write error, and stops writing.
+    /// Keeps the run's first write error, and stops writing: the file keeps what reached it, and what the buffer still
+    /// holds is dropped rather than tried again.
     fn fail(&mut self, error: io::Error) {
         if !self.failed {
             self.failed = true;
             self.error = Some(error);
+            if let Some(out) = self.out.take() {
+                let _ = out.into_parts();
+            }
         }
     }
 
@@ -604,12 +623,34 @@ impl Inner {
         }
         self.error.take().map_or(Ok(()), Err)
     }
+
+    /// Ends the trace abnormally: writes the cycles already appended, all before the waterline, and drops the cycles
+    /// held, ignoring write errors.
+    fn abort(&mut self) {
+        if self.closed {
+            return;
+        }
+        self.latest = None;
+        self.pending.clear();
+        self.write_chunk();
+        self.closed = true;
+        if let Some(mut out) = self.out.take()
+            && !self.failed
+        {
+            let _ = out.flush();
+        }
+    }
 }
 
 impl Drop for Inner {
-    /// Closes the trace if the model did not, ignoring write errors.
+    /// Closes the trace if the model did not, ignoring write errors; while a panic unwinds, ends it abnormally
+    /// instead, keeping only the cycles complete before it.
     fn drop(&mut self) {
-        let _ = self.close();
+        if std::thread::panicking() {
+            self.abort();
+        } else {
+            let _ = self.close();
+        }
     }
 }
 

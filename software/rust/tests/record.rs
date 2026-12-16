@@ -480,8 +480,11 @@ fn a_rejected_call_leaves_the_trace_as_it_was() {
     let writer = open(&path).open().unwrap();
     let et: InstEvents = writer.events("core");
     et.fetch(1, 1, Id::new(0), 0x100, 0x13);
-    let wide = catch_unwind(AssertUnwindSafe(|| et.fetch(9, 2, Id::new(0), 1 << 40, 0x13)));
-    assert!(wide.is_err(), "a pc wider than 40 bits panics");
+    if cfg!(debug_assertions) {
+        // Release builds skip the checks of values.
+        let wide = catch_unwind(AssertUnwindSafe(|| et.fetch(9, 2, Id::new(0), 1 << 40, 0x13)));
+        assert!(wide.is_err(), "a pc wider than 40 bits panics");
+    }
     et.retire(5, 1); // the panic neither recorded nor advanced to cycle 9
     let early = catch_unwind(AssertUnwindSafe(|| et.retire(4, 1)));
     assert!(early.is_err(), "an event before the last event's cycle panics");
@@ -555,9 +558,71 @@ fn a_subject_id_must_fit_its_objects_ids() {
     let lanes: LaneEvents = writer.events("core");
     lanes.start(1, 255);
     let wide = catch_unwind(AssertUnwindSafe(|| lanes.start(1, 256)));
-    assert!(wide.is_err(), "a lane's ID above 8 bits panics");
+    // Debug builds check it; release builds record it, as a trace takes any 64-bit ID.
+    assert_eq!(wide.is_err(), cfg!(debug_assertions), "a lane's ID above 8 bits panics in debug builds only");
     writer.close().unwrap();
-    assert_eq!(dump(writer.manifest_path(), &path).lines().count(), 1);
+    let recorded = if cfg!(debug_assertions) { 1 } else { 2 };
+    assert_eq!(dump(writer.manifest_path(), &path).lines().count(), recorded);
+}
+
+#[test]
+#[cfg(not(debug_assertions))]
+fn release_builds_record_values_unchecked() {
+    let path = temp("unchecked");
+    let writer = open(&path).open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 1 << 40, 0x13); // a pc wider than its 40 bits
+    writer.close().unwrap();
+    let manifest = Manifest::load(writer.manifest_path()).unwrap();
+    let read: Result<Vec<_>, _> = Events::open(&manifest, &path).unwrap().collect();
+    assert!(read.is_err(), "the reader refuses the value");
+}
+
+#[test]
+fn a_panic_keeps_only_the_complete_cycles() {
+    let record = |name: &str, panics: bool, ahead: bool| {
+        let path = temp(name);
+        let run = catch_unwind(AssertUnwindSafe(|| {
+            let builder = open(&path);
+            let writer = if ahead { builder.unordered() } else { builder }.open().unwrap();
+            let et: InstEvents = writer.events("core");
+            et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+            et.retire(5, 1); // held; an ordered writer completes cycle 1
+            if ahead {
+                writer.advance(3); // completes cycle 1
+            }
+            if panics {
+                panic!("the model failed");
+            }
+        }));
+        assert_eq!(run.is_err(), panics);
+        std::fs::read(&path).unwrap()
+    };
+    let one = temp("one");
+    let writer = open(&one).open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    writer.close().unwrap();
+    let one = std::fs::read(&one).unwrap();
+    assert_eq!(record("panic-ordered", true, false), one);
+    assert_eq!(record("panic-ahead", true, true), one);
+    assert_ne!(record("dropped", false, false), one, "a writer dropped without a panic writes every cycle");
+}
+
+#[test]
+fn the_first_write_error_ends_the_trace() {
+    let path = temp("full");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/dev/full", &path).unwrap();
+    let writer = open(&path).chunk_bytes(1).open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    et.retire(2, 1);
+    let error = writer.flush().unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(28), "ENOSPC: {error}");
+    et.retire(3, 1); // recorded, but never written
+    writer.flush().unwrap();
+    writer.close().unwrap();
 }
 
 #[test]
