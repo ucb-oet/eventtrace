@@ -3,6 +3,9 @@
 // runs in a child process, which must stop with its message.
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #include <csignal>
 #include <cstdio>
@@ -159,6 +162,9 @@ void expect_violation(const char* label, const char* error, F body, const char* 
   if (pipe(err) != 0) std::abort();
   const pid_t child = fork();
   if (child == 0) {
+#ifdef __linux__
+    prctl(PR_SET_DUMPABLE, 0);  // abort without a core dump, which a crash reporter such as apport takes a second over
+#endif
     dup2(err[1], 2);
     oet_open(path ? path : (std::string("build/oet_violation_") + label + ".etbf").c_str(), "", "", "");
     body();
