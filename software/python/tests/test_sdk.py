@@ -307,6 +307,11 @@ class SDKTests(unittest.TestCase):
 
         self.assertEqual(record("again/run.etbf", True), record("once/run.etbf", False))
 
+    def test_chunk_size_is_at_least_one_byte(self):
+        for size in (0, -1, 1.5):
+            with self.assertRaisesRegex(ValueError, "chunk_bytes"):
+                self.writer(chunk_bytes=size)
+
     def test_scope_and_id_validation(self):
         with self.writer() as writer:
             with self.assertRaises(ValueError):

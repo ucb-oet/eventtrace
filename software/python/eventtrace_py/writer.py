@@ -53,11 +53,13 @@ class Writer:
         records events ahead and calls advance(). With `coalesce_blocking`, a
         blocking event identical to one recorded in its own cycle or the cycle
         before is left out of the trace. Raises for a declaration it cannot
-        record, such as a conflicting or duplicate one, or a design name that is no
-        file name.
+        record, such as a conflicting or duplicate one, a design name that is no
+        file name, or a `chunk_bytes` below 1.
         """
         if not design or "/" in design:
             raise ValueError(f"design {design!r} must name a file, without a /")
+        if not isinstance(chunk_bytes, int) or chunk_bytes < 1:
+            raise ValueError(f"chunk_bytes {chunk_bytes!r} must be an integer of at least 1")
         self.path = Path(path)
         self.manifest_path = self.path.parent / f"{design}.eventtrace.json"
         if self.path.absolute() == self.manifest_path.absolute():
