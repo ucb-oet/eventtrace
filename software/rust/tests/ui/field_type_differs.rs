@@ -1,4 +1,5 @@
 // An event field named after an object field has the object field's type.
+// expect: E0308
 use eventtrace_rs::{events, object};
 
 #[object(name = "inst")]

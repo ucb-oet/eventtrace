@@ -1,4 +1,5 @@
 // An object with a parent records it in its create event.
+// expect: the create event records the parent: add packet
 use eventtrace_rs::{events, object};
 
 #[object(name = "packet")]

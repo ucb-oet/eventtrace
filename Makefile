@@ -1,6 +1,8 @@
 # EventTrace's tests in two tiers. Run after sourcing Chipyard's env.sh, which provides firtool, Verilator, and protoc,
-# with cargo installed. `make test` runs the fast tier, on every change; `make test-full` adds the checks of paths that
-# rarely change, before a merge. Both run in parallel, JOBS at a time, one per core by default. Every Chisel
+# with cargo installed. They also run outside Chipyard, as CI runs them: with Verilator, protoc, cargo, a JDK of
+# version 20 or lower (17 in CI), and sbt passed as SBT=sbt; Chisel's resolver fetches firtool when none is on PATH.
+# `make test` runs the fast tier, on every change; `make test-full` adds the checks of paths that rarely change, before
+# a merge. Both run in parallel, JOBS at a time, one per core by default. Every Chisel
 # elaboration, and every design that must fail to elaborate, runs here in one sbt session; the suites' own Makefiles,
 # which can still run one suite alone, ask this one for it.
 
@@ -15,8 +17,11 @@ SBT ?= java -jar $(CHIPYARD_DIR)/scripts/sbt-launch.jar \
 	-Dsbt.boot.directory=$(CHIPYARD_DIR)/.sbt/boot/ \
 	-Dsbt.supershell=false
 
-# Chisel's ChiselStage runs the firtool found here.
-export CHISEL_FIRTOOL_PATH ?= $(patsubst %/,%,$(dir $(shell command -v firtool)))
+# Chisel's ChiselStage runs the firtool found here. Without one on PATH, Chisel's resolver fetches its own.
+FIRTOOL := $(shell command -v firtool)
+ifneq ($(FIRTOOL),)
+export CHISEL_FIRTOOL_PATH ?= $(patsubst %/,%,$(dir $(FIRTOOL)))
+endif
 
 # Every input of an elaboration. The Chisel library ships the runtime's C++ as resources, through a link to
 # runtime/src that find does not follow.

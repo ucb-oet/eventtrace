@@ -1,0 +1,47 @@
+# Runs `make test-full` outside Chipyard on every pull request and push to main. Its job name, test-full, is the
+# required status check's name.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-full:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Verilator and protoc
+        run: sudo apt-get update && sudo apt-get install -y verilator protobuf-compiler
+
+      # sbt 1.8.2's Scala fails on JDK 21, a possible future default of the runner.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: sbt
+
+      - uses: sbt/setup-sbt@v1
+
+      # The Chisel version in build.sbt picks the firtool version its resolver fetches.
+      - name: Cache firtool
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/llvm-firtool
+          key: llvm-firtool-${{ hashFiles('build.sbt') }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            reader -> target
+            software/rust -> target
+
+      - name: make test-full
+        run: make test-full SBT="sbt -Dsbt.supershell=false"

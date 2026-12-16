@@ -104,6 +104,10 @@ traced designs' views in `generators/chipyard/src/main/resources/eventtrace/view
 Run these from this directory inside a Chipyard checkout, after sourcing Chipyard's `env.sh` (for firtool,
 Verilator, and protoc). Cargo must also be installed, for the reader.
 
+The tests also run outside Chipyard, as CI runs them (`.github/workflows/ci.yml`). They then need Verilator, protoc,
+cargo, a JDK of version 20 or lower (CI uses 17; sbt's Scala fails on 21), and sbt, passed as `SBT=sbt`, such as
+`make test SBT=sbt`. When no firtool is on PATH, Chisel's resolver fetches its own.
+
 ```sh
 make test         # the fast tier, for every change
 make test-full    # the fast tier and the checks of paths that rarely change, before a merge

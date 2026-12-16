@@ -1,4 +1,5 @@
 // A constant in #[event(...)] cannot set a field the object holds.
+// expect: a field the object holds is read from it, not set by a constant
 use eventtrace_rs::{events, object};
 
 #[object(name = "inst")]

@@ -1,4 +1,5 @@
 // A role names an object, so its field is an Id.
+// expect: a role names an object: give the field an Id type
 use eventtrace_rs::{events, object};
 
 #[object(name = "inst")]

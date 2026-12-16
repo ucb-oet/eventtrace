@@ -1,4 +1,5 @@
 // A field the object holds is read from it: obj.et() does not take it.
+// expect: E0061
 use eventtrace_rs::{events, object};
 
 #[object(name = "inst")]
