@@ -42,6 +42,10 @@ A cycle is appended only once it is before W, so no event can join it later. The
 and each appears once, as the format requires. An ordered writer holds one cycle; an unordered one holds every cycle
 from W on, until the model advances past them.
 
+Record each event at the cycle in which the model observes it, never at the next cycle to express its effect: the
+format already makes an event's effects hold from the next cycle (see [Timing](../overview.md#timing)). An ordered
+writer given an event at c+1 during cycle c advances past c, so the rest of cycle c's events fail.
+
 ## Output
 
 A writer writes plain ETBF, never compressed, and refuses a trace path ending in `.gz` or `.zst`. The reader reads a
@@ -54,10 +58,6 @@ zstd < run/run.etbf > run/run.etbf.zst &
 python3 model.py   # writes run/run.etbf, through the pipe
 wait && rm run/run.etbf
 ```
-
-Record each event at the cycle in which the model observes it, never at the next cycle to express its effect: the
-format already makes an event's effects hold from the next cycle (see [Timing](../overview.md#timing)). An ordered
-writer given an event at c+1 during cycle c advances past c, so the rest of cycle c's events fail.
 
 ## Coalescing blocking events
 
