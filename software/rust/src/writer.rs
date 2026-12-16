@@ -101,7 +101,8 @@ impl Builder {
         }
         let folder = self.path.parent().unwrap_or(Path::new("")).to_path_buf();
         let manifest_path = folder.join(format!("{}.eventtrace.json", self.design));
-        if manifest_path == self.path {
+        let absolute = |p: &Path| std::path::absolute(p).map_err(OpenError::Io);
+        if absolute(&manifest_path)? == absolute(&self.path)? {
             return Err(OpenError::Declaration(
                 "the trace and the manifest paths must differ".into(),
             ));
@@ -283,19 +284,20 @@ thread_local! {
 
 /// The handle `E` records through for `obj.et()`: the enabled writer's, at `E`'s sites in `scope`, or in its one scope
 /// when `scope` is `None`. Records nothing when no writer is enabled on the thread. Panics if `E` is registered under
-/// several scopes and none is given; in debug builds, also if the enabled writer did not register `E`.
+/// several scopes and none is given, or if the enabled writer did not register `E` (under `scope`).
 pub fn enabled<E: Declared>(scope: Option<&str>) -> Handle {
     let Some(shared) = ENABLED.with_borrow(|enabled| enabled.as_ref().and_then(Weak::upgrade)) else {
         return Handle(None);
     };
     let base = shared.borrow().base(TypeId::of::<E>(), scope);
-    debug_assert!(
-        base.is_some(),
-        "the enabled EventTrace writer did not register {} under {}",
-        E::DECLARATION.name,
-        scope.map_or("any scope".to_owned(), |s| format!("{s:?}"))
-    );
-    Handle(base.map(|base| (shared, base)))
+    let Some(base) = base else {
+        panic!(
+            "the enabled EventTrace writer did not register {} under {}",
+            E::DECLARATION.name,
+            scope.map_or("any scope".to_owned(), |s| format!("{s:?}"))
+        )
+    };
+    Handle(Some((shared, base)))
 }
 
 /// Where an events trait's handle records: a writer and its first site, or nothing, for a handle that records nothing.
@@ -338,8 +340,12 @@ pub struct Record<'a> {
 }
 
 impl Record<'_> {
-    /// Encodes the subject's ID.
-    pub fn subject(&mut self, id: u64) {
+    /// Encodes the subject's ID. Panics if it does not fit `width` bits, the width of its object type's IDs.
+    pub fn subject(&mut self, id: u64, width: u32) {
+        if width < 64 && id >> width != 0 {
+            let event = &self.inner.site_names[self.site as usize];
+            panic!("{event}: the subject's ID {id} does not fit its {width} bits");
+        }
         varint(&mut self.inner.scratch, id);
     }
 

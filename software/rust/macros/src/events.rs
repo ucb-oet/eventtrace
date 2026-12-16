@@ -214,7 +214,7 @@ fn expand(object: Option<Object>, item: ItemTrait, name: LitStr) -> Result<Token
     let methods = events
         .iter()
         .enumerate()
-        .map(|(i, e)| method(i, e, fields, object.is_some()));
+        .map(|(i, e)| method(i, e, fields, object.as_ref().map(|o| &o.path)));
     let declaration = declaration(&name, object.as_ref(), &events);
     let checks = checks(&events, fields);
     let object_layer = match &object {
@@ -558,9 +558,10 @@ fn declaration(name: &LitStr, object: Option<&Object>, events: &[Event]) -> Toke
     quote! { &#p::Declaration { name: #name, object: #object_fields, events: &[#(#events),*] } }
 }
 
-/// The handle's method recording `event`, the trait's `index`-th: the cycle, the subject's ID for an object, and every
-/// field.
-fn method(index: usize, event: &Event, fields: &[ObjField], has_subject: bool) -> TokenStream {
+/// The handle's method recording `event`, the trait's `index`-th: the cycle, the subject's ID for an object, the struct
+/// at `subject`, which must fit its IDs' width, and every field.
+fn method(index: usize, event: &Event, fields: &[ObjField], subject: Option<&Path>) -> TokenStream {
+    let has_subject = subject.is_some();
     let name = &event.name;
     let docs = &event.docs;
     let index = index as u32;
@@ -573,10 +574,9 @@ fn method(index: usize, event: &Event, fields: &[ObjField], has_subject: bool) -
     } else {
         TokenStream::new()
     };
-    let subject = if has_subject {
-        quote!(record.subject(id);)
-    } else {
-        TokenStream::new()
+    let subject = match subject {
+        Some(path) => quote!(record.subject(id, <#path>::__ET_ID_WIDTH);),
+        None => TokenStream::new(),
     };
     let constants = event.constants.iter().map(|(n, value)| {
         let ty = &fields

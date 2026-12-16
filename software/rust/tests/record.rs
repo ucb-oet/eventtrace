@@ -86,6 +86,19 @@ pub trait WaitEvents {
     fn wait(&self, cycle: u64, on: Id<Inst>);
 }
 
+/// A vector lane, whose IDs are 8 bits wide.
+#[object(name = "lane")]
+pub struct Lane {
+    #[id]
+    id: u8,
+}
+
+#[events(Lane)]
+pub trait LaneEvents {
+    #[event(create)]
+    fn start(&self, cycle: u64);
+}
+
 fn temp(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
@@ -522,4 +535,33 @@ fn open_rejects_what_the_manifest_cannot_hold() {
     );
     let design = Writer::builder(&path, "a/b").open();
     assert!(matches!(design, Err(OpenError::Declaration(m)) if m.contains("must name a file")));
+    let same = Writer::builder(path.with_file_name(".").join("core.eventtrace.json"), "core").open();
+    assert!(matches!(same, Err(OpenError::Declaration(m)) if m.contains("must differ")));
+}
+
+#[test]
+fn a_subject_id_must_fit_its_objects_ids() {
+    let path = temp("lanes");
+    let writer = Writer::builder(&path, "core").register::<LaneEvents>("core").open().unwrap();
+    let lanes: LaneEvents = writer.events("core");
+    lanes.start(1, 255);
+    let wide = catch_unwind(AssertUnwindSafe(|| lanes.start(1, 256)));
+    assert!(wide.is_err(), "a lane's ID above 8 bits panics");
+    writer.close().unwrap();
+    assert_eq!(dump(writer.manifest_path(), &path).lines().count(), 1);
+}
+
+#[test]
+#[should_panic(expected = "did not register instruction")]
+fn an_object_whose_events_the_writer_did_not_register_panics() {
+    let path = temp("unregistered");
+    let writer = Writer::builder(&path, "core").register::<PacketEvents>("core").open().unwrap();
+    writer.enable();
+    let a = Inst {
+        id: 1,
+        packet: 0,
+        pc: 0,
+        word: 0,
+    };
+    a.et().retire(2);
 }
