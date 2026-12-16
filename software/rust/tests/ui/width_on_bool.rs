@@ -1,4 +1,5 @@
 // #[width(n)] narrows an integer, to at most its type's width.
+// expect: #[width(n)] needs an integer field, and n from 1 to its type's width
 use eventtrace_rs::{events, object};
 
 #[object(name = "inst")]

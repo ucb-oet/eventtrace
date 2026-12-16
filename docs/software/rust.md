@@ -280,8 +280,9 @@ cargo test --release --manifest-path software/rust/Cargo.toml --test record   # 
 ```
 
 The tests record with the crate and read the recordings back with the reader's library. `tests/ui/` holds misuses
-that must not compile, each with the error it must give in its `.stderr` file; after changing a message, regenerate
-them with `TRYBUILD=overwrite` and review the difference.
+that must not compile. Each names, on a `// expect: ` line, text the compiler's output must contain: the macros' own
+message, or the rustc error code, such as `E0308`, for a misuse that rustc itself rejects. Only that text is compared,
+so the tests pass on any Rust version; after changing a message, update the cases that name it.
 
 ## What differs from the RTL implementations
 

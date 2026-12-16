@@ -1,4 +1,5 @@
 // A constant in #[event(...)] sets one of the object's extra_fields; this object declares none.
+// expect: a constant in #[event(...)] sets one of the object's extra_fields
 use eventtrace_rs::{Enum, events, object};
 
 #[derive(Enum, Clone, Copy)]
