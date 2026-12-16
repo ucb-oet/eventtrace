@@ -25,7 +25,7 @@ void EventBase::emit_record(Object* subject_object, const void* value_struct, co
                             const std::function<void(unsigned, unsigned long long)>& destroy) {
   Library& lib = library();
   if (!lib.running) fail(full_name() + " is emitted outside a handler");
-  const long long cycle = lib.runtime().cycle();
+  const uint64_t cycle = lib.runtime().cycle();
   const std::string what = subject_object ? describe(*subject_object) : full_name();
 
   if (subject_object) {

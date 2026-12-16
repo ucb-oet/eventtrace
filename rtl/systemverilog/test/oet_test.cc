@@ -150,15 +150,16 @@ void dpi_tick(long long cycle, unsigned count, int delta, unsigned long long sta
   oet::at(cycle, tick_call, [=] { tick.emit({.count = count, .delta = delta, .stamp = stamp}); });
 }
 
-// Runs `body` in a child process, which must stop with a message containing `error`.
+// Opens the trace at `path`, or build/oet_violation_<label>.etbf, and runs `body` in a child process, which must stop
+// with a message containing `error`.
 template <class F>
-void expect_violation(const char* label, const char* error, F body) {
+void expect_violation(const char* label, const char* error, F body, const char* path = nullptr) {
   int err[2];
   if (pipe(err) != 0) std::abort();
   const pid_t child = fork();
   if (child == 0) {
     dup2(err[1], 2);
-    oet_open((std::string("build/oet_violation_") + label + ".etbf").c_str(), "", "");
+    oet_open(path ? path : (std::string("build/oet_violation_") + label + ".etbf").c_str(), "", "");
     body();
     oet_finish();
     std::_Exit(0);
@@ -278,12 +279,13 @@ int main(int argc, char** argv) {
       issue.emit(i);
     });
   });
+  expect_violation("same_path", "would overwrite the manifest", [] {}, "build/oet_same/./oet_test.eventtrace.json");
 
   // The pipeline, with A to D at pc 0x100, 0x104, 0x108, and 0x10c. Cycle 0 decodes A and B. Cycle 1 issues A, the
   // oldest in Decode, and decodes C, blocked by A. Cycle 2 writes A back and ticks. Cycle 3 retires A, squashes the
   // younger B and C, and traps B, the oldest in Decode. Cycle 4 decodes D, 5 issues it, and 6 issues a request from
-  // it and ticks.
-  std::filesystem::create_directories("build/oet_bundle");
+  // it and ticks. The trace's folder does not exist yet; opening the trace creates it.
+  std::filesystem::remove_all("build/oet_bundle");
   oet_open("build/oet_bundle/oet_test.etbf", "", "");
   dpi_decode(0, 0, 0x100, false);
   dpi_decode(0, 1, 0x104, false);
@@ -341,9 +343,9 @@ int main(int argc, char** argv) {
          "the manifest's sites have no instance or source");
 
   if (failures) return 1;
-  std::printf("PASS: calls without a trace open do nothing; 17 broken rules stop the run with their messages; the "
-              "pipeline's records are written in site order with blocking sites, causes, values up to 64 bits wide, a "
-              "parent, and a subjectless event, and the reader reads them from the bundle the library wrote, the "
-              "trace and its manifest\n");
+  std::printf("PASS: calls without a trace open do nothing; 17 broken rules and a trace path naming the manifest stop "
+              "the run with their messages; the pipeline's records are written in site order with blocking sites, "
+              "causes, values up to 64 bits wide, a parent, and a subjectless event, and the reader reads them from the "
+              "bundle the library wrote in a new folder, the trace and its manifest\n");
   return 0;
 }

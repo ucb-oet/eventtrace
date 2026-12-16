@@ -11,11 +11,11 @@ namespace detail {
 // Whether the trace is open, so that oet::at queues handlers.
 bool recording();
 // Queues `handler` for `cycle` at `where`, as Library::queue does.
-void queue(long long cycle, CallSite where, std::function<void()> handler);
+void queue(uint64_t cycle, CallSite where, std::function<void()> handler);
 // Notes that the running handler touched `o`, whose staged effects must then go with an event emitted on it.
 void touch(Object& o);
 // The cycle whose handlers are running.
-long long current_cycle();
+uint64_t current_cycle();
 // `o` as messages name it, such as instruction#7.
 std::string describe(const Object& o);
 
@@ -34,17 +34,17 @@ C make_collection(const CollectionDecl& decl, const char* name, Sizes... sizes);
 
 }  // namespace detail
 
-// Queues `handler` for `cycle`: it runs once the cycle is complete, with the other handlers of the cycle in the
-// order their calls were declared, and reads the state from before the clock edge. Without +eventtrace, it does
-// nothing.
+// Queues `handler` for `cycle`, an unsigned 64-bit value: it runs once the cycle is complete, with the other handlers
+// of the cycle in the order their calls were declared, and reads the state from before the clock edge. Without
+// +eventtrace, it does nothing.
 template <class F>
-void at(long long cycle, CallSite where, F&& handler) {
+void at(uint64_t cycle, CallSite where, F&& handler) {
   if (!detail::recording()) return;
   detail::queue(cycle, where, std::function<void()>(std::forward<F>(handler)));
 }
 // As at(cycle, where, handler), for a call with one index.
 template <class F>
-void at(long long cycle, const Call& call, F&& handler) {
+void at(uint64_t cycle, const Call& call, F&& handler) {
   at(cycle, CallSite{&call, 0, false}, std::forward<F>(handler));
 }
 

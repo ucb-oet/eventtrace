@@ -105,7 +105,7 @@ pub fn expand(attr: TokenStream, mut item: ItemStruct) -> Result<TokenStream> {
                     "an object has one ID: one #[id] field, or id = Self::method",
                 ));
             }
-            id_field = Some(name.clone());
+            id_field = Some((name.clone(), ty.clone()));
             continue;
         }
         let Some(held) = held else {
@@ -157,9 +157,13 @@ pub fn expand(attr: TokenStream, mut item: ItemStruct) -> Result<TokenStream> {
         let ty_expr = quote_spanned! { ty.span() => <#ty as ::eventtrace_rs::Value>::TY };
         handshake.push(quote!(extra #name: #ty = { #ty_expr }));
     }
-    let id_body = match (&id_field, &args.id) {
-        (Some(field), None) => quote_spanned! { field.span() => ::core::convert::From::from(self.#field) },
-        (None, Some(method)) => quote!((#method)(self)),
+    // The ID's width: the bits of the #[id] field's type, at most 64, or 64 for an ID a method returns as a u64.
+    let (id_body, id_width) = match (&id_field, &args.id) {
+        (Some((field, ty)), None) => (
+            quote_spanned! { field.span() => ::core::convert::From::from(self.#field) },
+            quote!(::eventtrace_rs::__private::id_width(::core::mem::size_of::<#ty>())),
+        ),
+        (None, Some(method)) => (quote!((#method)(self)), quote!(64)),
         _ => {
             return Err(Error::new_spanned(
                 &ident,
@@ -183,6 +187,10 @@ pub fn expand(attr: TokenStream, mut item: ItemStruct) -> Result<TokenStream> {
             pub fn __et_id(&self) -> u64 {
                 #id_body
             }
+
+            /// The width of the object's IDs, in bits, which an ID given to the plain handle must fit.
+            #[doc(hidden)]
+            pub const __ET_ID_WIDTH: u32 = #id_width;
 
             #(#accessors)*
         }

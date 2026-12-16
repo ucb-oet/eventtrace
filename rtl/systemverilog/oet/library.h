@@ -49,7 +49,7 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   // Queues `handler` for `cycle` in its call slot's order. The run stops for a missing or out-of-range index or a
   // second call in one cycle, and, after the handler, for an object it touched with effects no event carried or a
   // create event it did not emit.
-  void queue(long long cycle, CallSite where, std::function<void()> handler);
+  void queue(uint64_t cycle, CallSite where, std::function<void()> handler);
   // The site of `event` for the running handler's call and index: the non-blocking one, or the blocking one after
   // it. The run stops if the call does not declare the event.
   unsigned site_of(const EventBase& event, bool blocked) const;
@@ -120,8 +120,8 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   std::vector<eventtrace::EventInfo> infos_;
   std::vector<std::vector<eventtrace::FieldInfo>> field_infos_;
   std::vector<std::vector<eventtrace::EnumVariant>> variant_infos_;
-  std::vector<long long> last_cycle_;  // per call slot, for the once-per-cycle rule
-  std::vector<std::string> names_;     // the manifest events' names, which infos_ points into
+  std::vector<std::optional<uint64_t>> last_cycle_;  // per call slot, for the once-per-cycle rule
+  std::vector<std::string> names_;  // the manifest events' names, which infos_ points into
   std::string manifest_, sha256_;
 };
 

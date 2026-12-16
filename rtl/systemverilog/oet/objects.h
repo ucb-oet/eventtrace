@@ -231,7 +231,7 @@ struct Object : eventtrace::Object {
   const detail::ObjectType* oet_type = nullptr;
   std::vector<PendingAssign> oet_assigns;  // field writes waiting for an event on the object
   std::vector<detail::Move> oet_moves;     // collection changes waiting likewise
-  long long oet_created = -1;              // the cycle a create event made the object in
+  std::optional<uint64_t> oet_created;     // the cycle a create event made the object in
   const detail::EventBase* oet_created_by = nullptr;
   bool oet_create_emitted = false;
 };

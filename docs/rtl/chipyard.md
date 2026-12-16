@@ -49,8 +49,8 @@ The reader needs it with each trace, and refuses a trace whose header names a di
 
 ## Recording a trace
 
-A simulation records only when it is given `+eventtrace=<path>`. Without it, the sinks still call the runtime, which
-ignores them and checks no rules. Chipyard's make targets pass it when `EVENTTRACE_OUT` names a folder: each run then
+A simulation records only when it is given `+eventtrace=<path>`, and the runtime creates the path's folder if it is
+missing. Without it, the sinks still call the runtime, which ignores them and checks no rules. Chipyard's make targets pass it when `EVENTTRACE_OUT` names a folder: each run then
 records its bundle in `<folder>/<program>/`, with the config's manifest, copied as `<config>.eventtrace.json`, and the
 trace, `<program>.etbf`. A relative folder is taken from `sims/verilator`, where the simulator runs.
 

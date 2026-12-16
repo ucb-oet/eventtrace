@@ -19,7 +19,7 @@ const ObjectType& register_object(ObjectType type) {
 
 std::string describe(const Object& o) { return std::string(type_name(o)) + "#" + std::to_string(o.id); }
 
-long long current_cycle() { return library().runtime().cycle(); }
+uint64_t current_cycle() { return library().runtime().cycle(); }
 
 void touch(Object& o) {
   Library::Running* r = library().running;
@@ -28,7 +28,7 @@ void touch(Object& o) {
 
 bool recording() { return library().recording(); }
 
-void queue(long long cycle, CallSite where, std::function<void()> handler) {
+void queue(uint64_t cycle, CallSite where, std::function<void()> handler) {
   library().queue(cycle, where, std::move(handler));
 }
 
@@ -59,7 +59,7 @@ std::string Library::context() const {
   return "call " + name + " (cycle " + cycle + "): ";
 }
 
-void Library::queue(long long cycle, CallSite where, std::function<void()> handler) {
+void Library::queue(uint64_t cycle, CallSite where, std::function<void()> handler) {
   const Call& call = *where.call;
   if (call.count > 1 && !where.indexed)
     fail("call " + call.name + " has " + std::to_string(call.count) + " indices, so oet::at takes " + call.name +
@@ -127,10 +127,12 @@ void Library::open(const char* path, const char* start, const char* stop) {
   }
   if (designs[0].empty() || designs[0].find('/') != std::string::npos)
     fail("OET_DESIGN(\"" + designs[0] + "\") names no file: give the design's name, without a /");
-  runtime_.emplace(*this);
-  runtime_->open(path, start, stop);
   const std::string manifest_path =
       (std::filesystem::path(path).parent_path() / (designs[0] + ".eventtrace.json")).string();
+  if (std::filesystem::absolute(path).lexically_normal() == std::filesystem::absolute(manifest_path).lexically_normal())
+    fail(std::string("the trace, ") + path + ", would overwrite the manifest: give it another name");
+  runtime_.emplace(*this);
+  runtime_->open(path, start, stop);
   std::ofstream out(manifest_path, std::ios::binary);
   if (!(out << manifest_)) fail("cannot write the manifest to " + manifest_path);
   // A simulation that ends through $stop or $fatal skips the final blocks, so the trace also finishes at exit.
@@ -204,7 +206,7 @@ void Library::finalize() {
         if (e->subject) site_events_.push_back({event, true});
       }
   }
-  last_cycle_.assign(slot, -1);
+  last_cycle_.assign(slot, std::nullopt);
 
   // What the recording window's event triggers and the trace's encoding read.
   infos_.clear();
@@ -254,7 +256,7 @@ Call::Call(const char* n, unsigned c, Events list) : name(n), count(c) {
 
 
 // The SystemVerilog side's entry points, which `OET_SETUP imports: the first opens the trace given as
-// +eventtrace=<path>, with the recording window's triggers, and the manifest beside it as <path>.json.
+// +eventtrace=<path>, with the recording window's triggers, and the manifest beside it as <design>.eventtrace.json.
 extern "C" void oet_open(const char* path, const char* start, const char* stop) {
   oet::detail::library().open(path, start, stop);
 }

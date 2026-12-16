@@ -92,6 +92,11 @@ pub const fn width(ty: Ty) -> u32 {
     }
 }
 
+/// The width of an object's IDs whose `#[id]` field takes `bytes` bytes: its bits, at most 64.
+pub const fn id_width(bytes: usize) -> u32 {
+    if bytes == 0 || bytes >= 8 { 64 } else { bytes as u32 * 8 }
+}
+
 /// `ty` narrowed to `width` bits by `#[width(n)]`. Fails to compile for a field that is not an integer, or a width
 /// outside 1 and the type's own.
 pub const fn with_width(ty: Ty, width: u32) -> Ty {

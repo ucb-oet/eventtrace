@@ -239,10 +239,10 @@ When the writer opens:
 - that no trait is registered twice under one scope, that `design` names a file, without a `/`, and that the trace and
   the manifest have different paths.
 
-When an event is recorded: that the writer is open, that the cycle is not before the last the writer advanced to, and
-that every value fits its width. A call that fails panics before recording anything, so the trace stays as it was. In
-debug builds, `obj.et()` also panics if the enabled writer did not register the object's events trait; in release
-builds it then records nothing.
+When an event is recorded: that the writer is open, that the cycle is not before the last the writer advanced to,
+that every value fits its width, and, through the plain handle, that the subject's ID fits its object's ID type, such
+as 8 bits for an `#[id]` field of type `u8`. A call that fails panics before recording anything, so the trace stays as
+it was. `obj.et()` also panics if the enabled writer did not register the object's events trait.
 
 The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, and
 that an object is created before its other events and has none after it ends.

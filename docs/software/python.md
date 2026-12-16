@@ -173,7 +173,8 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
 - The manifest goes beside the trace, as `<design>.eventtrace.json`, so that the trace's folder is the run's
   bundle; the writer creates the folder if it does not exist. Give each run a folder of its own. The trace is gzipped
   when its path ends in `.gz`, and the reader detects that.
-- The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default, at the end of a cycle. The
+- The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default and at least 1, at the end of
+  a cycle. The
   writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends without `close()`
   loses at most those.
 - `coalesce_blocking=True` lets the model record a wait in every cycle it holds: the writer keeps only the blocking
@@ -218,8 +219,8 @@ When the writer opens:
 - that every `Id` field's type is registered;
 - that declarations of one object type, event, or enum name agree;
 - that a counter event has one `Counter` field and no subject, and a lifecycle event a subject;
-- that no class is registered twice under one scope, that `design` names a file, without a `/`, and that the trace and
-  the manifest have different paths.
+- that no class is registered twice under one scope, that `design` names a file, without a `/`, that the trace and
+  the manifest have different paths, and that `chunk_bytes` is at least 1.
 
 When an event is recorded: that its source is registered with its scope, that the cycle is not before the last the
 writer advanced to, that the writer is open, and that every value has its field's type and fits its width, or is absent

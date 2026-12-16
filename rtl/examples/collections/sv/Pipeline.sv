@@ -11,29 +11,29 @@ module Pipeline (
 );
 `ifdef OET_ENABLE
   // Site 0: an instruction with PC `pc` enters decode.
-  import "DPI-C" function void oet_decode(input longint cycle, input byte unsigned pc);
+  import "DPI-C" function void oet_decode(input longint unsigned cycle, input byte unsigned pc);
   // Site 1: the instruction in decode moves to execute.
-  import "DPI-C" function void oet_issue(input longint cycle);
+  import "DPI-C" function void oet_issue(input longint unsigned cycle);
   // Site 2: the instruction with PC `pc` moves to writeback with `result`.
-  import "DPI-C" function void oet_writeback(input longint cycle, input byte unsigned pc, input byte unsigned result);
+  import "DPI-C" function void oet_writeback(input longint unsigned cycle, input byte unsigned pc, input byte unsigned result);
   // Site 3: the oldest instruction retires.
-  import "DPI-C" function void oet_retire(input longint cycle);
+  import "DPI-C" function void oet_retire(input longint unsigned cycle);
   // Site 4: the instruction in execute squashes every younger one.
-  import "DPI-C" function void oet_squash(input longint cycle);
+  import "DPI-C" function void oet_squash(input longint unsigned cycle);
   // Site 5: the instruction in decode starts to wait on the one in execute.
-  import "DPI-C" function void oet_stall(input longint cycle);
+  import "DPI-C" function void oet_stall(input longint unsigned cycle);
   // Sites 6 and 7: two events on every member.
-  import "DPI-C" function void oet_sample(input longint cycle);
+  import "DPI-C" function void oet_sample(input longint unsigned cycle);
   // Sites 8 and 9: the second member in join order, and the head of a ranking by stage.
-  import "DPI-C" function void oet_second(input longint cycle);
+  import "DPI-C" function void oet_second(input longint unsigned cycle);
   // Sites 10 to 12: tests on a view's size; `exe_pc` finds the instruction in execute, and idle carries `count`.
-  import "DPI-C" function void oet_every3(input longint cycle, input byte unsigned exe_pc, input byte unsigned count);
+  import "DPI-C" function void oet_every3(input longint unsigned cycle, input byte unsigned exe_pc, input byte unsigned count);
   // Site 13: the instruction in execute issues a request.
-  import "DPI-C" function void oet_request_issue(input longint cycle);
+  import "DPI-C" function void oet_request_issue(input longint unsigned cycle);
   // Site 14: the oldest request is done.
-  import "DPI-C" function void oet_request_done(input longint cycle);
+  import "DPI-C" function void oet_request_done(input longint unsigned cycle);
   // Site 15: the oldest instruction if `oldest` is set, else the one in decode.
-  import "DPI-C" function void oet_pick(input longint cycle, input bit oldest);
+  import "DPI-C" function void oet_pick(input longint unsigned cycle, input bit oldest);
 `endif
   `OET_SETUP(clock)
 

@@ -23,9 +23,9 @@ struct Object {
   unsigned long long id = 0;
   std::vector<unsigned> member_of;  // the collections holding it, by index
 
-  // Effects on the object in the cycle `effect_cycle`, for the checks between events of one cycle. Each event
+  // Effects on the object in the cycle `effect_cycle`, if any, for the checks between events of one cycle. Each event
   // stages all its effects at once, so the events touching an object arrive one after another.
-  long long effect_cycle = -1;
+  std::optional<uint64_t> effect_cycle;
   unsigned long long last_event = 0;  // the latest event with an effect on it
   unsigned last_site = 0;
   unsigned earlier_site = 0;          // the site of the event before it, when several events have effects

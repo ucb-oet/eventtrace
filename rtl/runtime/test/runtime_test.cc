@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -17,7 +18,7 @@
 namespace {
 
 struct Handled {
-  long long cycle;
+  uint64_t cycle;
   unsigned long long event_id;
   unsigned site;
   uint32_t first_word;
@@ -51,7 +52,7 @@ class FakeSites final : public eventtrace::Sites {
   void commit(eventtrace::Runtime& rt) override { commits.push_back(rt.cycle()); }
 
   std::vector<Handled> handled;
-  std::vector<long long> commits;
+  std::vector<uint64_t> commits;
 
  private:
   static constexpr unsigned kWords[] = {0, 1, 1, 2};
@@ -78,7 +79,7 @@ void expect(bool ok, const char* what) {
 // The cycles that hold events in the trace at `path`, and the number of its chunks. Only site 3's events have a body:
 // a subject, a mask, and two values.
 struct Contents {
-  std::vector<long long> cycles;
+  std::vector<uint64_t> cycles;
   std::size_t chunks = 0;
 };
 
@@ -101,7 +102,7 @@ Contents contents_of(const std::string& path) {
   };
   Contents c;
   while (pos + 12 <= data.size()) {
-    long long cycle = static_cast<long long>(fixed(8));
+    uint64_t cycle = fixed(8);
     const std::size_t length = fixed(4);
     const std::size_t end = pos + length;
     ++c.chunks;
@@ -109,7 +110,7 @@ Contents contents_of(const std::string& path) {
     while (pos < end) {
       const uint64_t code = varint();
       if (code == 0) {
-        cycle += static_cast<long long>(varint());
+        cycle += varint();
         c.cycles.push_back(cycle);
       } else if (code == 7) {
         for (int i = 0; i < 4; ++i) varint();
@@ -119,16 +120,16 @@ Contents contents_of(const std::string& path) {
   return c;
 }
 
-std::vector<long long> cycles_in(const std::string& path) { return contents_of(path).cycles; }
+std::vector<uint64_t> cycles_in(const std::string& path) { return contents_of(path).cycles; }
 
 // Records a sample with x = 10 * cycle in cycles 5, 6, 8, and 9 through a window, and returns the cycles written.
-std::vector<long long> window(const char* start, const char* stop) {
+std::vector<uint64_t> window(const char* start, const char* stop) {
   static int run = 0;
   const std::string path = "build/runtime_test_window" + std::to_string(run++) + ".etbf";
   FakeSites sites;
   eventtrace::Runtime runtime(sites);
   runtime.open(path.c_str(), start, stop);
-  for (const long long cycle : {5, 6, 8, 9}) {
+  for (const uint64_t cycle : {5, 6, 8, 9}) {
     const uint32_t payload[2] = {static_cast<uint32_t>(10 * cycle), 0};
     runtime.accept(cycle, 3, payload, 2);
   }
@@ -194,12 +195,12 @@ int main() {
     const Handled& h = sites.handled[i];
     if (h.cycle != want[i].cycle || h.event_id != want[i].event_id || h.site != want[i].site ||
         h.first_word != want[i].first_word || h.object_id != want[i].object_id) {
-      std::printf("FAIL: record %zu is cycle %lld event %llu site %u word %u object %llu\n", i, h.cycle, h.event_id,
-                  h.site, h.first_word, h.object_id);
+      std::printf("FAIL: record %zu is cycle %llu event %llu site %u word %u object %llu\n", i,
+                  static_cast<unsigned long long>(h.cycle), h.event_id, h.site, h.first_word, h.object_id);
       ++failures;
     }
   }
-  expect(sites.commits == std::vector<long long>({5, 6}), "each cycle is committed once, after its records");
+  expect(sites.commits == std::vector<uint64_t>({5, 6}), "each cycle is committed once, after its records");
 
   // The header: the magic, version 2, and the manifest's hash as bytes. Then one chunk: its first cycle and its
   // payload's length, then each event's code, site + 4. Only site 3's event, sample, has a subject and fields: its
@@ -226,14 +227,14 @@ int main() {
     FakeSites big;
     eventtrace::Runtime r(big);
     r.open("build/runtime_test_chunks.etbf");
-    for (long long cycle = 1; cycle <= 300000; ++cycle) {
+    for (uint64_t cycle = 1; cycle <= 300000; ++cycle) {
       const uint32_t payload[2] = {static_cast<uint32_t>(cycle % 100), 0};
       r.accept(cycle, 3, payload, 2);
     }
     r.finish();
     const Contents c = contents_of("build/runtime_test_chunks.etbf");
     bool every = c.cycles.size() == 300000;
-    for (std::size_t i = 0; every && i < c.cycles.size(); ++i) every = c.cycles[i] == static_cast<long long>(i) + 1;
+    for (std::size_t i = 0; every && i < c.cycles.size(); ++i) every = c.cycles[i] == i + 1;
     expect(c.chunks >= 2 && every, "a trace over 1 MiB splits into chunks at cycle boundaries, keeping every cycle");
   }
 
@@ -265,13 +266,42 @@ int main() {
                                             "5:0 second after 1 handled, 0 committed",
                                             "5:2 after 1 handled, 0 committed", "7:1 after 1 handled, 1 committed"}),
            "handlers run after their cycle's payload records and before its commit, by order, then as they arrived");
-    expect(qsites.commits == std::vector<long long>({5, 7}), "each cycle with handlers commits once");
-    expect(cycles_in("build/runtime_test_queued.etbf") == std::vector<long long>({5, 7}),
+    expect(qsites.commits == std::vector<uint64_t>({5, 7}), "each cycle with handlers commits once");
+    expect(cycles_in("build/runtime_test_queued.etbf") == std::vector<uint64_t>({5, 7}),
            "a handler's events are written in its cycle's record");
   }
 
+  // open() creates the trace's folder, and finish() closes the file, leaving the process's open files as they were.
+  {
+    const auto open_files = [] {
+      return std::distance(std::filesystem::directory_iterator("/proc/self/fd"), std::filesystem::directory_iterator());
+    };
+    std::filesystem::remove_all("build/runtime_test_folder");
+    const auto before = open_files();
+    FakeSites fsites;
+    eventtrace::Runtime f(fsites);
+    f.open("build/runtime_test_folder/run/trace.etbf");
+    expect(open_files() == before + 1, "open() opens the trace");
+    f.finish();
+    expect(std::filesystem::exists("build/runtime_test_folder/run/trace.etbf"), "open() creates the trace's folder");
+    expect(open_files() == before, "finish() closes the trace");
+  }
+
+  // Cycles are unsigned 64-bit values, so the runtime takes cycles from 2^63 to the last one, 2^64 - 1.
+  {
+    FakeSites usites;
+    eventtrace::Runtime u(usites);
+    u.open("build/runtime_test_unsigned.etbf");
+    const uint64_t high = uint64_t{1} << 63, last = ~uint64_t{0};
+    u.accept(high + 1, 0, nullptr, 0);
+    u.accept(last, 0, nullptr, 0);
+    u.finish();
+    expect(cycles_in("build/runtime_test_unsigned.etbf") == std::vector<uint64_t>({high + 1, last}),
+           "cycles above 2^63 are accepted and written");
+  }
+
   // Each trigger's cycle is recorded, and the stop trigger counts only events from the cycle the window opens.
-  using Cycles = std::vector<long long>;
+  using Cycles = std::vector<uint64_t>;
   expect(window("", "") == Cycles({5, 6, 8, 9}), "without triggers, every cycle is written");
   expect(window("cycle:7", "") == Cycles({8, 9}), "a start cycle without records opens at the next that has some");
   expect(window("cycle:6", "cycle:7") == Cycles({6}), "a stop cycle without records closes before the next");
@@ -293,7 +323,8 @@ int main() {
               "event IDs 0 to 4, each object type numbers its objects from 0, payloads are copied, each cycle commits "
               "once, open() and finish() are idempotent, the trace is byte-exact, large traces split into chunks at cycle "
               "boundaries, queued handlers run once their "
-              "cycle is complete, by order, between its payload records and its commit, recording windows open and close on "
+              "cycle is complete, by order, between its payload records and its commit, open() creates the trace's folder "
+              "and finish() closes the file, cycles take all 64 bits, recording windows open and close on "
               "cycles and on events' fields, and bad triggers stop the run\n");
   return 0;
 }
