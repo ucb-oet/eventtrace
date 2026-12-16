@@ -22,15 +22,7 @@ lazy val tests = (project in file("rtl/chisel/test"))
   .settings(chiselSettings)
   .settings(Compile / scalaSource := baseDirectory.value)
 
-lazy val stage0 = (project in file("rtl/examples/stage0"))
-  .dependsOn(eventtrace)
-  .settings(chiselSettings)
-
 lazy val stage1 = (project in file("rtl/examples/stage1"))
-  .dependsOn(eventtrace)
-  .settings(chiselSettings)
-
-lazy val objects = (project in file("rtl/examples/objects"))
   .dependsOn(eventtrace)
   .settings(chiselSettings)
 

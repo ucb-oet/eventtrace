@@ -1,7 +1,5 @@
 # Collections: a pipeline tracked through queries on one collection.
-SBT_PROJECT := collections
-MAIN        := eventtrace.examples.collections.Main
-DUT         := Pipeline
+DUT := Pipeline
 
 include ../common.mk
 

@@ -137,4 +137,5 @@ Outside Chipyard, a flow does what Chipyard's harness does:
 
 For tools outside a run, a flow may also write `EventTrace.manifest` after elaborating; the examples' mains do.
 
-The examples do exactly this with Verilator; see `rtl/examples/common.mk` and any example's `Main`.
+The examples do exactly this with Verilator: see any example's `Main`, the top-level `Makefile`, which elaborates them,
+and `rtl/examples/common.mk`, which builds and runs them.

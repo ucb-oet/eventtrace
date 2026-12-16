@@ -276,7 +276,7 @@ From the EventTrace checkout:
 
 ```sh
 cargo test --manifest-path software/rust/Cargo.toml
-cargo test --release --manifest-path software/rust/Cargo.toml   # what release builds skip
+cargo test --release --manifest-path software/rust/Cargo.toml --test record   # what release builds skip
 ```
 
 The tests record with the crate and read the recordings back with the reader's library. `tests/ui/` holds misuses

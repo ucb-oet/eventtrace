@@ -1,5 +1,6 @@
-/* Stage 1 example: event sites under when/elsewhen/otherwise, in a module instantiated twice, with enum, wide, and
- * Absent fields, and at counter edges; and the entry point that elaborates it with tracing on. */
+/* Stage 1 example: event sites under when/elsewhen/otherwise, in a module instantiated twice, with signed, enum,
+ * wide, and Absent fields, at counter edges, and creating objects at two sites of one event; and the entry point that
+ * elaborates it with tracing on. */
 package eventtrace.examples.stage1
 
 import chisel3._
@@ -16,6 +17,14 @@ object Mode extends ChiselEnum {
   val Off, Slow, Fast = Value
 }
 
+/** A packet: its sequence number, fixed at creation, and its kind, which can be set once and which one of its two
+  * create sites leaves Absent.
+  */
+class Packet extends EventTrace.ObjectType("packet") {
+  val seq  = const(UInt(8.W))
+  val kind = setOnce(UInt(2.W))
+}
+
 /** Instantiated twice, so its one event becomes two sites that only their instance paths tell apart. */
 class Lane extends Module {
   val io = IO(new Bundle {
@@ -27,8 +36,9 @@ class Lane extends Module {
 }
 
 /** Stage 1 fixture: sites under when/elsewhen/otherwise inside an outer when, one unconditional site, one event in a
-  * module instantiated twice, one event with enum fields, one event whose payload spans three words, and one event
-  * whose field is Absent at one of its two sites, and events at the edges of counter bits.
+  * module instantiated twice, one event with a negative signed field, one event with enum fields, one event whose
+  * payload spans three words, one event whose field is Absent at one of its two sites, events at the edges of counter
+  * bits, and one create event at two sites, which leave a packet's kind Absent at one.
   */
 class Conditional extends Module {
   val io = IO(new Bundle {
@@ -47,6 +57,8 @@ class Conditional extends Module {
     when (phase === 0.U) {
       EventTrace.event("first") {
         "count" := count
+        // Negative for counts below 20, so the generated C++ must sign-extend it from its 8 bits.
+        "delta" := count.asSInt - 20.S
       }
     }.elsewhen (phase === 1.U) {
       EventTrace.event("second") {
@@ -95,6 +107,15 @@ class Conditional extends Module {
   }
   when (count === 6.U) {
     EventTrace.event("flush") { "cause" := count(1, 0) }
+  }
+
+  // One create event at two sites. Both fire at every eighth count, so the runtime numbers that cycle's two packets in
+  // site order. The second site leaves the packet's kind Absent, so its records leave kind out.
+  when (count(1, 0) === 0.U) {
+    EventTrace.create(new Packet, event = "arrive") { p => p.seq := count; p.kind := count(3, 2) }
+  }
+  when (count(2, 0) === 0.U) {
+    EventTrace.create(new Packet, event = "arrive") { p => p.seq := count; p.kind := Absent }
   }
 
   // Edge helpers, each computed into a val before its `when`.

@@ -1,4 +1,5 @@
 target/
+/build/
 project/target/
 project/project/
 rtl/chisel/test/build/

@@ -6,6 +6,7 @@
 # reset. Expectations below follow the counter value `count`, not the cycle.
 #   "tick" fires every cycle. When count bit 2 is set, exactly one of these also fires:
 #   phase 0 -> "first", phase 1 -> "second", phase 2 -> "rest" with path=0, phase 3 -> "rest" with path=1.
+#   "first" carries `delta`, the 8-bit signed count - 20, which is negative for every count it fires at but 20.
 #   "lane" is one event in a module instantiated twice: lane0 fires on odd counts, lane1 on even ones.
 #   "mode" fires when count bit 3 is set. Its enum field `mode` is count mod 4 named as a Mode variant, or Mode(3),
 #   which is not a variant; `target` is the literal Mode.Fast. The manifest must list Mode and both enum fields.
@@ -15,10 +16,13 @@
 #   "rise1" and "rise2" fire on the first cycle of each run of count bits 1 and 2 (count mod 4 = 2, count mod 8 = 4),
 #   and "fall2" on the first cycle after a run of bit 2 (count mod 8 = 0, except at count 0). Each reset clears the
 #   edge registers, so no edge fires when a segment starts.
+#   "packet.arrive" creates a packet at two sites: one with seq=count and kind=count bits 3..2 when count mod 4 = 0,
+#   the other with seq=count and kind Absent when count mod 8 = 0. Packets count from 0 in record order, so the two
+#   created in one cycle are numbered in site order; reset does not restart them. The manifest marks `kind` optional.
 # The runtime handles each cycle's records in site-ID order and numbers events as it goes, so records must appear in
 # (cycle, site_id) order with event_id counting up from 0. The last cycle's records appear only if the sinks' final
 # blocks flush the runtime.
-# Each record is assigned a slot (0 to 12) from its event and fields. Its site_id is looked up in the manifest's sites
+# Each record is assigned a slot (0 to 14) from its event and fields. Its site_id is looked up in the manifest's sites
 # table, which must name the record's event and, for the two lanes, their distinct instance paths.
 # "rest" fields must print in canonical (sorted) order.
 function fail(message) {
@@ -40,7 +44,7 @@ function count_at(c) {
   return -1
 }
 
-BEGIN { split("Off Slow Fast Mode(3)", names, " "); for (i = 0; i < 4; i++) mode_text[i] = names[i + 1] }
+BEGIN { split("Off Slow Fast Mode(3)", names, " "); for (i = 0; i < 4; i++) mode_text[i] = names[i + 1]; packets = 0 }
 
 # Manifest: one site per line in the sites table, one enum per line in the enums table.
 FNR == NR {
@@ -48,6 +52,9 @@ FNR == NR {
   if (index($0, "{\"name\": \"mode\", \"type\": \"Enum\", \"enum\": \"Mode\", \"width\": 2}")) mode_fields++
   if (index($0, "{\"name\": \"target\", \"type\": \"Enum\", \"enum\": \"Mode\", \"width\": 2}")) mode_fields++
   if (index($0, "{\"name\": \"cause\", \"type\": \"UInt\", \"width\": 2, \"optional\": true}")) cause_optional = 1
+  if (index($0, "{\"name\": \"delta\", \"type\": \"SInt\", \"width\": 8}")) delta_signed = 1
+  if (index($0, "{\"name\": \"kind\", \"type\": \"UInt\", \"width\": 2, \"optional\": true}")) kind_optional = 1
+  if (index($0, "\"lifecycle\": \"create\"")) creates++
   if (match($0, /"site_id": [0-9]+/)) {
     id = substr($0, RSTART + 11, RLENGTH - 11) + 0
     match($0, /"event_name": "[^"]*"/); event_of[id] = substr($0, RSTART + 15, RLENGTH - 16)
@@ -85,12 +92,13 @@ FNR == NR {
   else if (name == "rise1")  slot = 10
   else if (name == "rise2")  slot = 11
   else if (name == "fall2")  slot = 12
+  else if (name == "packet.arrive") slot = ("kind" in f ? 13 : 14)
   else                       slot = -1
   seen[c, slot]++
   n++
   fields = NF - at
   if (slot == 0)      ok = (fields == 0)
-  else if (slot == 1) ok = (f["count"] == k)
+  else if (slot == 1) ok = (f["count"] == k && f["delta"] == k - 20 && fields == 2)
   else if (slot == 2) ok = (f["count"] == k && f["sum"] == (k + 3) % 256)
   else if (slot == 3) ok = (f["phase"] == 2 && f["odd"] == 0 && f["path"] == 0)
   else if (slot == 4) ok = (f["phase"] == 3 && f["odd"] == 1 && f["path"] == 1)
@@ -99,16 +107,23 @@ FNR == NR {
   else if (slot == 7) ok = (f["mode"] == mode_text[k % 4] && f["target"] == "Fast" && fields == 2)
   else if (slot == 8) ok = (f["a"] == k * 16843009 && f["b"] == (k % 16) * 4294967296 + k * 16843009 && f["c"] == k)
   else if (slot == 9) ok = (k == 5 && fields == 0) || (k == 6 && fields == 1 && f["cause"] == 2)
-  else if (slot >= 10) ok = (fields == 0)
+  else if (slot <= 12) ok = (fields == 0)
+  else if (slot == 13) ok = (f["subject"] == "packet#" packets && f["seq"] == k && f["kind"] == int(k / 4) % 4 &&
+                             fields == 3)
+  else if (slot == 14) ok = (f["subject"] == "packet#" packets && f["seq"] == k && fields == 2)
   else                ok = 0
+  if (slot == 13 || slot == 14) packets++
   if (slot == 3 || slot == 4)
     if (!($(at + 1) ~ /^odd=/ && $(at + 2) ~ /^path=/ && $(at + 3) ~ /^phase=/ && fields == 3)) ok = 0
   if (!ok) fail("unexpected record: " $0)
 }
 
 END {
-  if (sites != 14) fail("expected 14 sites in the manifest, got " sites + 0)
+  if (sites != 16) fail("expected 16 sites in the manifest, got " sites + 0)
   if (!cause_optional) fail("the manifest should mark flush's cause optional")
+  if (!delta_signed) fail("the manifest should list first's delta as an 8-bit SInt")
+  if (!kind_optional) fail("the manifest should mark packet.arrive's kind optional")
+  if (creates != 1) fail("the manifest should list one create event, packet.arrive, got " creates + 0)
   if (!mode_enum) fail("the manifest's enums table lacks Mode with its three variants")
   if (mode_fields != 2) fail("the manifest should list mode and target as Mode enum fields")
   for (id in event_of) {
@@ -121,18 +136,19 @@ END {
   for (c = 0; c <= 52; c++) {
     k = count_at(c)
     branch = (k >= 0 && int(k / 4) % 2 == 1) ? k % 4 + 1 : -1
-    for (slot = 0; slot <= 12; slot++) {
+    for (slot = 0; slot <= 14; slot++) {
       want = (k >= 0 && (slot == 0 || slot == branch || (slot == 5 && k % 2 == 1) || (slot == 6 && k % 2 == 0) ||
               (slot == 7 && int(k / 8) % 2 == 1) || (slot == 8 && int(k / 16) % 2 == 1) ||
               (slot == 9 && (k == 5 || k == 6)) || (slot == 10 && k % 4 == 2) || (slot == 11 && k % 8 == 4) ||
-              (slot == 12 && k % 8 == 0 && k > 0))) ? 1 : 0
+              (slot == 12 && k % 8 == 0 && k > 0) || (slot == 13 && k % 4 == 0) || (slot == 14 && k % 8 == 0))) ? 1 : 0
       if (seen[c, slot] + 0 != want)
         fail("cycle " c " slot " slot ": expected " want " record(s), got " seen[c, slot] + 0)
     }
   }
   if (bad) exit 1
   print "PASS: " n " records from " sites " sites over edges 0 to 52, with reset at edges 0-2 and 27-28; every site " \
-    "fired exactly in its branch's cycles, the two lane instances have their own sites, enum fields print as " \
-    "variant names, a three-word payload decodes, an Absent field is left out, edge helpers fire once per run, and " \
-    "event IDs follow (cycle, site) order through the final cycle"
+    "fired exactly in its branch's cycles, the two lane instances have their own sites, a negative signed field " \
+    "decodes, enum fields print as variant names, a three-word payload decodes, an Absent field is left out, edge " \
+    "helpers fire once per run, " packets " packets from two create sites of one event are numbered in site order, " \
+    "and event IDs follow (cycle, site) order through the final cycle"
 }
