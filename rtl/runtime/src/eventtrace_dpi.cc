@@ -24,12 +24,16 @@ eventtrace::Runtime runtime(tracker);
 
 }  // namespace
 
-// Every sink calls this at the start of the simulation with the path from +eventtrace=<path> and the recording
-// window's triggers from +eventtrace_start and +eventtrace_stop, empty if not given; only the first call does
-// anything.
-extern "C" void eventtrace_open(const char* path, const char* start, const char* stop) {
-  runtime.open(path, start, stop);
+// Every sink calls this at the start of the simulation with the path from +eventtrace=<path>, the recording window's
+// triggers from +eventtrace_start and +eventtrace_stop, and the chunk size from +eventtrace_chunk_bytes, each empty if
+// not given; only the first call does anything.
+extern "C" void eventtrace_open(const char* path, const char* start, const char* stop, const char* chunk_bytes) {
+  runtime.open(path, start, stop, chunk_bytes);
 }
+
+// Writes the cycles complete so far to the trace and flushes the file, for a testbench that imports it to see the
+// trace grow during a long run. The cycle being recorded stays held.
+extern "C" void eventtrace_flush() { runtime.flush(); }
 
 // Each sink imports the entry point for its payload word count, since SystemVerilog forbids importing one C
 // function with different argument types. A sink without a payload passes none.

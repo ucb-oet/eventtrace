@@ -25,7 +25,9 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   // Opens the trace at `path`, with the recording window's triggers, and writes the manifest in its folder as
   // <design>.eventtrace.json, which makes the folder the run's bundle; the declarations are final from then on. Only
   // the first call does anything, and the trace finishes at exit if not before.
-  void open(const char* path, const char* start, const char* stop);
+  void open(const char* path, const char* start, const char* stop, const char* chunk_bytes);
+  // Writes the cycles complete so far and flushes the file; nothing before the trace opens or after it ends.
+  void flush();
   // Handles the last cycle and ends the trace; later calls do nothing.
   void finish();
   // Whether the trace is open.

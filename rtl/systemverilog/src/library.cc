@@ -115,7 +115,7 @@ void Library::commit(eventtrace::Runtime& rt) {
   apply(rt);
 }
 
-void Library::open(const char* path, const char* start, const char* stop) {
+void Library::open(const char* path, const char* start, const char* stop, const char* chunk_bytes) {
   if (runtime_) return;
   finalize();
   if (designs.empty())
@@ -132,11 +132,15 @@ void Library::open(const char* path, const char* start, const char* stop) {
   if (std::filesystem::absolute(path).lexically_normal() == std::filesystem::absolute(manifest_path).lexically_normal())
     fail(std::string("the trace, ") + path + ", would overwrite the manifest: give it another name");
   runtime_.emplace(*this);
-  runtime_->open(path, start, stop);
+  runtime_->open(path, start, stop, chunk_bytes);
   std::ofstream out(manifest_path, std::ios::binary);
   if (!(out << manifest_)) fail("cannot write the manifest to " + manifest_path);
   // A simulation that ends through $stop or $fatal skips the final blocks, so the trace also finishes at exit.
   std::atexit([] { library().finish(); });
+}
+
+void Library::flush() {
+  if (runtime_) runtime_->flush();
 }
 
 void Library::finish() {
@@ -256,10 +260,14 @@ Call::Call(const char* n, unsigned c, Events list) : name(n), count(c) {
 
 
 // The SystemVerilog side's entry points, which `OET_SETUP imports: the first opens the trace given as
-// +eventtrace=<path>, with the recording window's triggers, and the manifest beside it as <design>.eventtrace.json.
-extern "C" void oet_open(const char* path, const char* start, const char* stop) {
-  oet::detail::library().open(path, start, stop);
+// +eventtrace=<path>, with the recording window's triggers and the chunk size, and the manifest beside it as
+// <design>.eventtrace.json.
+extern "C" void oet_open(const char* path, const char* start, const char* stop, const char* chunk_bytes) {
+  oet::detail::library().open(path, start, stop, chunk_bytes);
 }
+
+// Writes the cycles complete so far to the trace and flushes the file, for a design that calls it during a long run.
+extern "C" void oet_flush() { oet::detail::library().flush(); }
 
 // Finishes the trace, from `OET_SETUP's final block.
 extern "C" void oet_finish() { oet::detail::library().finish(); }
