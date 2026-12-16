@@ -5,8 +5,9 @@
 # Trace and manifest formats
 
 A trace is meaningful only with its design's manifest. The trace format, ETBF (EventTrace binary format), described
-below, is the same for every design. The manifest, written at elaboration, names what the trace's numbers refer to:
-each site's event, each event's fields, the object types, and the enums.
+below, is the same for every design. The manifest, written by the design's producer (see [Bundles](#bundles) for
+when), names what the trace's numbers refer to: each site's event, each event's fields, the object types, and the
+enums.
 
 To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace-reader`
 crate in `reader/`, imported as `eventtrace_reader`: `Manifest::load` reads a manifest, and `Events::open` reads a trace
@@ -36,7 +37,8 @@ flow copies it into each run's bundle, as Chipyard's does.
 
 ## The manifest
 
-The manifest is a JSON object with four lists.
+The manifest is a JSON object with four lists, `events`, `objects`, `enums`, and `sites`. A software producer's
+manifest may add a fifth, [`counters`](#optional-metadata-from-software-producers).
 
 `events`: one entry per event name, sorted by name:
 
@@ -64,7 +66,8 @@ The manifest is a JSON object with four lists.
 field also has its `property`: `const`, `setOnce`, or `mutable`, which the RTL runtime enforces; a software producer's
 manifest leaves `property` out, since nothing checks it there. A field declared with `parent` has `"role": "parent"`.
 
-`enums`: each enum that some field uses, by its simple name, with its variants' values:
+`enums`: each enum that some field uses, by its simple name, with its variants' values in declaration order, which
+views use as the order of an enum's stages:
 
 ```json
 {"name": "FetchStage", "values": {"S1": 0, "S2": 1, "Miss": 2, "Queue": 3, "Buffer": 4}}
@@ -97,7 +100,7 @@ names or tags, since the manifest gives each site's layout, and no cycle per eve
 a cycle marker.
 
 Integers are either fixed-size, little-endian, or varints: unsigned LEB128, seven bits per byte from the lowest, with
-the top bit set on every byte but the last, at most 10 bytes.
+the top bit set on every byte but the last, at most 10 bytes, and a value that fits 64 bits.
 
 ### The header
 
@@ -107,7 +110,9 @@ The first 40 bytes:
 |---|---|
 | 0–5 | The magic, the ASCII text `UCBOET`. |
 | 6–7 | The format's version, 2, as a 16-bit integer. |
-| 8–39 | The SHA-256 of the manifest's text, as 32 bytes. A reader should refuse a trace whose hash does not match its manifest. |
+| 8–39 | The SHA-256 of the manifest file's bytes, exactly as written, as 32 bytes. |
+
+A reader refuses a trace with another magic or version, or whose hash does not match its manifest.
 
 ### Chunks
 
@@ -130,10 +135,10 @@ A payload is a sequence of records, each starting with a varint code:
 - `0`, a cycle marker, followed by a varint Δ of at least 1: the events after it are at the previous cycle plus Δ.
   A payload starts with an event, at the chunk's cycle.
 - `1`, `2`, and `3` are reserved. A reader refuses a trace with one.
-- Any other code `c` is an event of the site `c − 4`, followed by:
+- Any other code `c` is an event of the site `c − 4`, which the manifest must list, followed by:
   1. its subject's ID, as a varint, if the event has a subject;
   2. its absent mask, as a varint, if the event has optional fields: bit j is set when its j-th optional field, in
-     the event's field order, is absent;
+     the event's field order, is absent, and no bit beyond the event's optional fields is set;
   3. the value of each of its fields that is present, as a varint, in the event's field order. A `UInt`, `Bool`, or
      enum is its value, and an `Id` the object's ID. An `SInt` is its 64-bit two's-complement value, ZigZag-encoded:
      0, −1, 1, −2, and so on become 0, 1, 2, 3.
@@ -143,6 +148,9 @@ Cycles increase through the trace, and each appears once. Every value fits its f
 `04 00 80 80 04 01`: the code, the subject, then `pc` and `stage`; and a cycle marker for the next cycle is `00 01`.
 
 Event IDs are not stored. Events are numbered from 0 in the order the trace holds them, through the whole trace.
+
+A reader refuses a trace that breaks a rule of this section, of its chunks, or of its varints. It gives the events
+before the first record that breaks one, and then stops with an error.
 
 A trace may end in the middle of a chunk, if its simulation stopped without finishing it. A reader decodes the
 chunk's complete records and reports that the trace is cut off. A trace may also be compressed as a whole, with gzip
