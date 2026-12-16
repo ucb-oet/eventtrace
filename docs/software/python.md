@@ -257,4 +257,4 @@ PYTHONPATH=software/python EVENTTRACE_BIN=$PWD/reader/target/release/eventtrace 
 - An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
 - Declarations are checked when the class is declared and when the writer opens, and values when they are recorded,
   rather than at elaboration.
-- Counters exist only here.
+- Counters exist only in the software producers.

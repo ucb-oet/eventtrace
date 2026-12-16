@@ -17,10 +17,12 @@ Every subcommand reads a run's [bundle](formats.md#bundles), the folder holding 
 | `eventtrace perfetto <view> <bundle> <output>` | A Perfetto trace, to open at https://ui.perfetto.dev. |
 | `eventtrace waterfall <view> <bundle> <output>` | A waterfall file for the illilouette viewer. |
 
-A bundle must hold exactly one manifest, `*.eventtrace.json`, and one trace, `*.eventtrace`, `.gz`, or `.zst`; other
-files, such as converted ones, may sit beside them. In place of `<bundle>`, a command also takes the manifest and the
-trace as two paths, `<manifest> <trace>`, and the trace may then be a named pipe. Plain, gzip, and zstd traces are told
-apart by their bytes, not their names. The reader refuses a trace whose header names a different manifest.
+A bundle must hold exactly one manifest, `*.eventtrace.json`, and one trace, `*.etbf`, `*.etbf.gz`, or `*.etbf.zst`;
+other files, such as converted ones, may sit beside them. In place of `<bundle>`, a command also takes the manifest and
+the trace as two paths, `<manifest> <trace>`, and the trace may then be a named pipe. Plain, gzip, and zstd traces are
+told apart by their bytes, not their names. The reader refuses the traces that [the format](formats.md#the-trace)
+says a reader refuses, such as one whose header names a different manifest; it prints the events before the error,
+then exits with failure.
 
 ## Text output
 
@@ -111,6 +113,9 @@ to a stall.
 Time is one nanosecond per cycle, so Perfetto's time axis reads in cycles. Objects that hold the same value at the
 same time get separate lanes.
 
+Software producers may declare counters in the manifest; `perfetto` exports them on separate tracks. See
+[the format](formats.md#optional-metadata-from-software-producers).
+
 ## Waterfall
 
 `waterfall` writes one row per object, with its stages, label, how it ended, and its events. The rows are in parent
@@ -119,9 +124,6 @@ order: each object is followed by its children, the objects that name it as thei
 
 A row's fields are the object's `const` fields, as its create event set them. For a manifest that gives no properties,
 as a software producer's does, they are all of the create event's fields but the stage.
-
-Software producers may declare counters in the manifest; `perfetto` exports them on separate tracks. See
-[the format](formats.md#optional-metadata-from-software-producers).
 
 Waterfall format remains version 1. `Segment.held` counts explicitly blocked
 cycles from the start of that display segment. Stage residence alone does not
