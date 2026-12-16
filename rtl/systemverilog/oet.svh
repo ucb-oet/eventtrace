@@ -34,17 +34,21 @@
 
 // Sets up a module that calls. It declares oet_cycle, the edges of `clk since the simulation started as an unsigned
 // 64-bit value, which every call passes first. It also opens the trace given as +eventtrace=<path>, with the recording
-// window's triggers +eventtrace_start=<trigger> and +eventtrace_stop=<trigger>, as Chisel's sinks do, and finishes it
-// when the simulation ends. Each module that calls uses it once; only the first open counts.
+// window's triggers +eventtrace_start=<trigger> and +eventtrace_stop=<trigger> and the chunk size
+// +eventtrace_chunk_bytes=<n>, as Chisel's sinks do, and finishes it when the simulation ends. Each module that calls
+// uses it once; only the first open counts. The module may call oet_flush() to write the cycles complete so far.
 `define OET_SETUP(clk) \
-  import "DPI-C" function void oet_open(input string path, input string start, input string stop); \
+  import "DPI-C" function void oet_open(input string path, input string start, input string stop, \
+                                        input string chunk_bytes); \
+  import "DPI-C" function void oet_flush(); \
   import "DPI-C" function void oet_finish(); \
   initial begin \
-    string oet_path, oet_start, oet_stop; \
+    string oet_path, oet_start, oet_stop, oet_chunk_bytes; \
     if ($value$plusargs("eventtrace=%s", oet_path)) begin \
       void'($value$plusargs("eventtrace_start=%s", oet_start)); \
       void'($value$plusargs("eventtrace_stop=%s", oet_stop)); \
-      oet_open(oet_path, oet_start, oet_stop); \
+      void'($value$plusargs("eventtrace_chunk_bytes=%s", oet_chunk_bytes)); \
+      oet_open(oet_path, oet_start, oet_stop, oet_chunk_bytes); \
     end \
   end \
   longint unsigned oet_cycle; \

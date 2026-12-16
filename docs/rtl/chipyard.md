@@ -69,6 +69,22 @@ tools/eventtrace/reader/target/release/eventtrace waterfall <view> <manifest> dh
 make -C sims/verilator ... EXTRA_SIM_FLAGS=+eventtrace=$PWD/dhrystone.etbf
 ```
 
+The trace is plain ETBF. To store it compressed, compress it afterwards, or let a compressor read the pipe, as in
+`zstd < dhrystone.etbf > dhrystone/dhrystone.etbf.zst &`; the reader reads gzip and zstd.
+
+### Chunks and flushing
+
+The runtime writes the trace in chunks of whole cycles, each once it reaches 1 MiB at the end of a cycle, so a run
+that crashes loses at most the chunk being built. `+eventtrace_chunk_bytes=<n>` sets another size, at least 1 byte,
+in decimal or with `0x` in hex. A testbench that wants the trace written up to now, such as during a long run that a
+reader follows, imports and calls `eventtrace_flush`:
+
+```sv
+import "DPI-C" function void eventtrace_flush();
+```
+
+It writes the cycles complete so far, every one before the cycle being recorded, and flushes the file.
+
 ### Recording a window
 
 `+eventtrace_start=<trigger>` and `+eventtrace_stop=<trigger>` limit the trace to a window of the simulation. A

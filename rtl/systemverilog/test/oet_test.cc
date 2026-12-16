@@ -15,7 +15,8 @@
 
 #include "oet.h"
 
-extern "C" void oet_open(const char* path, const char* start, const char* stop);
+extern "C" void oet_open(const char* path, const char* start, const char* stop, const char* chunk_bytes);
+extern "C" void oet_flush();
 extern "C" void oet_finish();
 
 OET_DESIGN("oet_test");
@@ -159,7 +160,7 @@ void expect_violation(const char* label, const char* error, F body, const char* 
   const pid_t child = fork();
   if (child == 0) {
     dup2(err[1], 2);
-    oet_open(path ? path : (std::string("build/oet_violation_") + label + ".etbf").c_str(), "", "");
+    oet_open(path ? path : (std::string("build/oet_violation_") + label + ".etbf").c_str(), "", "", "");
     body();
     oet_finish();
     std::_Exit(0);
@@ -284,9 +285,10 @@ int main(int argc, char** argv) {
   // The pipeline, with A to D at pc 0x100, 0x104, 0x108, and 0x10c. Cycle 0 decodes A and B. Cycle 1 issues A, the
   // oldest in Decode, and decodes C, blocked by A. Cycle 2 writes A back and ticks. Cycle 3 retires A, squashes the
   // younger B and C, and traps B, the oldest in Decode. Cycle 4 decodes D, 5 issues it, and 6 issues a request from
-  // it and ticks. The trace's folder does not exist yet; opening the trace creates it.
+  // it and ticks. The trace's folder does not exist yet; opening the trace creates it. The chunk size, 1 MiB given in
+  // hex, keeps every cycle in memory until oet_flush() writes those complete at cycle 4.
   std::filesystem::remove_all("build/oet_bundle");
-  oet_open("build/oet_bundle/oet_test.etbf", "", "");
+  oet_open("build/oet_bundle/oet_test.etbf", "", "", "0x100000");
   dpi_decode(0, 0, 0x100, false);
   dpi_decode(0, 1, 0x104, false);
   dpi_issue(1);
@@ -295,6 +297,9 @@ int main(int argc, char** argv) {
   dpi_tick(2, 7, -2, ~0ull);
   dpi_end(3, true, 5);
   dpi_decode(4, 1, 0x10c, false);
+  oet_flush();
+  expect(std::filesystem::file_size("build/oet_bundle/oet_test.etbf") > 40,
+         "oet_flush() writes the cycles complete so far after the header");
   dpi_issue(5);
   dpi_request(6, true);
   dpi_tick(6, 9, 3, 6);
@@ -345,7 +350,8 @@ int main(int argc, char** argv) {
   if (failures) return 1;
   std::printf("PASS: calls without a trace open do nothing; 17 broken rules and a trace path naming the manifest stop "
               "the run with their messages; the pipeline's records are written in site order with blocking sites, "
-              "causes, values up to 64 bits wide, a parent, and a subjectless event, and the reader reads them from the "
-              "bundle the library wrote in a new folder, the trace and its manifest\n");
+              "causes, values up to 64 bits wide, a parent, and a subjectless event, oet_flush() writes the complete "
+              "cycles, and the reader reads them from the bundle the library wrote in a new folder, the trace and its "
+              "manifest\n");
   return 0;
 }

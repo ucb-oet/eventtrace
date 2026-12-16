@@ -184,25 +184,26 @@ registers.write(7, 3, 0x2a); // at cycle 7, register 3 holds 0x2a
 - `.coalesce_blocking()` lets the model record a wait in every cycle it holds: the writer keeps only the blocking
   events where each wait begins or changes, as [Coalescing blocking events](producers.md#coalescing-blocking-events)
   describes. It is off by default.
-- `.chunk_bytes(n)` sets the chunk size, 1 MiB by default.
+- `.chunk_bytes(n)` sets the chunk size, 1 MiB by default; a size of 0 counts as 1.
 - `.open()` writes the manifest and opens the trace. It returns an `OpenError`: `Declaration` for a declaration the
-  manifest cannot hold, and `Io` for a file that cannot be written.
+  manifest cannot hold or a trace path ending in `.gz` or `.zst`, and `Io` for a file that cannot be written.
 
 The manifest has every event of the registered traits, recorded or not, and one site for each event of each
 registration. A site's `instance` is its scope and its `source` the method's file and line. Sites are numbered in
 registration order, and within a trait in declaration order.
 
 The manifest goes beside the trace, as `<design>.eventtrace.json`, so that the trace's folder is the run's bundle; the
-writer creates the folder if it does not exist. Give each run a folder of its own. The trace is gzipped when its path
-ends in `.gz`, and the reader detects that. The writer holds only the chunk being built and the cycles it has not
-advanced past, so a run that ends without `close()` loses at most those.
+writer creates the folder if it does not exist. Give each run a folder of its own. The trace is plain ETBF; see
+[Output](producers.md#output) for compressing it. The writer holds only the chunk being built and the cycles it has
+not advanced past, so a run that ends without `close()` loses at most those.
 
 `writer.enable()` turns tracing on for the thread, so that `obj.et()` records through the writer, until
 `writer.disable()`, `close()`, or the writer is dropped. Enabling a second writer on the thread panics. A writer
 records on the thread that opened it; it cannot be sent to another.
 
 `writer.flush()` writes the cycles the writer has advanced past to the file, and keeps the others. `writer.close()`
-writes the last cycle and closes the trace. Both return the run's first write error, if any; once a write fails, the
+writes the last cycle and closes the trace. Both may be called again, and do nothing then. Both return the run's
+first write error, if any; once a write fails, the
 writer writes nothing more. Without `close()`, the trace closes when the writer and every plain handle taken from it
 are dropped, ignoring write errors.
 

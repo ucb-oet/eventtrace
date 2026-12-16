@@ -152,7 +152,10 @@ class Runtime {
   // `start` and `stop`, from +eventtrace_start and +eventtrace_stop, are the triggers of the recording window, or
   // empty to record from the first cycle or to the last. Records are handled from the first cycle either way; only
   // the window's cycles are written.
-  void open(const char* path, const char* start = "", const char* stop = "");
+  //
+  // `chunk_bytes`, from +eventtrace_chunk_bytes, is the size at which a chunk is written, at the end of a cycle: a
+  // number of at least 1, in decimal or with 0x in hex, or empty for 1 MiB. The run stops for any other.
+  void open(const char* path, const char* start = "", const char* stop = "", const char* chunk_bytes = "");
 
   // Where handlers write the events they emit.
   TraceWriter& writer() { return writer_; }
@@ -168,6 +171,10 @@ class Runtime {
   // Whether a file was opened; until one is, every record is ignored, so a producer may skip building it. It stays
   // true after finish(), when a record is an error.
   bool is_open() const { return opened_; }
+
+  // Writes the chunk of the cycles complete so far, every one before the cycle being buffered, and flushes the file.
+  // The buffered cycle stays held, since records of it may still arrive. Does nothing before open() or after finish().
+  void flush();
 
   // Handles the last cycle, writes the last chunk, and closes the file. Later calls do nothing, so every sink may call
   // it when the simulation ends.
@@ -207,7 +214,7 @@ class Runtime {
   // Handles the buffered cycle, if any: its payload records in site-ID order, stopping if a site fired twice, then
   // its handlers by order, then the commit. Adds the cycle's events to the chunk while the recording window is open,
   // moves the window on, and clears the buffers for the next cycle.
-  void flush();
+  void complete_cycle();
 
   // Writes the chunk being built, if it has any events, and starts the next. Const so that a failure can write what
   // was recorded before it stops the run.
@@ -225,6 +232,9 @@ class Runtime {
   bool opened_ = false;
   TraceWriter writer_;
   mutable std::string chunk_;       // the chunk's payload: complete cycles' events, after the first with cycle markers
+  // The size at which a chunk is written, at the end of a cycle. By default 1 MiB: large enough that chunk headers cost
+  // nothing, small enough that a crash loses little.
+  std::size_t chunk_bytes_ = std::size_t{1} << 20;
   uint64_t chunk_cycle_ = 0;        // the cycle of the chunk's first events
   uint64_t chunk_last_cycle_ = 0;   // the cycle of the chunk's last events
   uint64_t cycle_ = 0;              // the cycle being buffered, once `buffering_`

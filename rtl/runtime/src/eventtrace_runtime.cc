@@ -18,9 +18,6 @@ constexpr char kMagic[] = "UCBOET";
 constexpr unsigned kFormatVersion = 2;
 constexpr uint64_t kCycleCode = 0;      // a record's code for a cycle marker
 constexpr uint64_t kFirstSiteCode = 4;  // the code of site 0's events; codes 1 to 3 are reserved
-// A chunk is written once its payload reaches this size, at the end of a cycle: large enough that chunk headers cost
-// nothing, small enough that a crash loses little.
-constexpr std::size_t kChunkBytes = std::size_t{1} << 20;
 
 // The value of hex digit `c`, or -1 if it is not one.
 int hex_digit(char c) {
@@ -114,10 +111,17 @@ Runtime::Runtime(Sites& sites) : sites_(sites), next_object_ids_(sites.object_ty
   writer_.sites_ = &sites;
 }
 
-void Runtime::open(const char* path, const char* start, const char* stop) {
+void Runtime::open(const char* path, const char* start, const char* stop, const char* chunk_bytes) {
   if (opened_) return;
   start_ = parse_trigger("eventtrace_start", start);
   stop_ = parse_trigger("eventtrace_stop", stop);
+  if (*chunk_bytes) {
+    char* end = nullptr;
+    const unsigned long long size = std::strtoull(chunk_bytes, &end, 0);
+    if (*chunk_bytes == '-' || *end != '\0' || size < 1)
+      fail("+eventtrace_chunk_bytes=%s: the chunk size is not a number of at least 1", chunk_bytes);
+    chunk_bytes_ = static_cast<std::size_t>(size);
+  }
   window_ = start_.mode == Trigger::Mode::None ? Window::Open : Window::Waiting;
   watch();
   const std::string header = TraceWriter::header(sites_.manifest_sha256());
@@ -157,14 +161,20 @@ void Runtime::queue(uint64_t cycle, unsigned order, std::function<void()> handle
 
 void Runtime::begin_cycle(uint64_t cycle) {
   if (buffering_ && cycle == cycle_) return;
-  flush();
+  complete_cycle();
   cycle_ = cycle;
   buffering_ = true;
 }
 
+void Runtime::flush() {
+  if (!out_) return;
+  write_chunk();
+  std::fflush(out_);
+}
+
 void Runtime::finish() {
   if (finished_) return;
-  flush();
+  complete_cycle();
   finished_ = true;
   if (!out_) return;
   write_chunk();
@@ -177,7 +187,7 @@ void Runtime::finish() {
                  stop_.spec.c_str());
 }
 
-void Runtime::flush() {
+void Runtime::complete_cycle() {
   if (!buffering_) return;
   std::sort(records_.begin(), records_.end(), [](const Record& a, const Record& b) { return a.site < b.site; });
   for (std::size_t i = 0; i < records_.size(); ++i) {
@@ -209,12 +219,11 @@ void Runtime::flush() {
       }
       chunk_ += events;
       chunk_last_cycle_ = cycle_;
-      if (chunk_.size() >= kChunkBytes) write_chunk();
+      if (chunk_.size() >= chunk_bytes_) write_chunk();
     }
     if (stop_.mode != Trigger::Mode::None && fires(stop_)) {
       window_ = Window::Closed;
-      write_chunk();
-      std::fflush(out_);
+      flush();
     }
   }
   start_.hit = stop_.hit = false;

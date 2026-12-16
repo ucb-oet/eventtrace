@@ -1,6 +1,5 @@
 // Records with eventtrace-rs and reads the recordings back with the reader's library.
 
-use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
@@ -413,23 +412,13 @@ fn a_coalescing_writer_matches_a_wait_across_scopes() {
 }
 
 #[test]
-fn small_chunks_and_gzip_read_back_the_same() {
+fn small_chunks_read_back_the_same() {
     let whole = temp("whole");
     let writer = record_plain(&whole);
     let expected = dump(writer.manifest_path(), &whole);
-    for name in ["small", "zipped"] {
-        let mut path = temp(name);
-        if name == "zipped" {
-            path.set_extension("etbf.gz");
-        }
-        let builder = open(&path);
-        let writer = if name == "small" {
-            builder.chunk_bytes(1)
-        } else {
-            builder
-        }
-        .open()
-        .unwrap();
+    {
+        let path = temp("small");
+        let writer = open(&path).chunk_bytes(1).open().unwrap();
         let packets: PacketEvents = writer.events("core");
         let et: InstEvents = writer.events("core");
         let regs: RegisterEvents = writer.events("core");
@@ -447,15 +436,35 @@ fn small_chunks_and_gzip_read_back_the_same() {
         et.retire(4, 42);
         et.flush(4, 900, Id::new(42));
         writer.close().unwrap();
-        assert_eq!(dump(writer.manifest_path(), &path), expected, "{name}");
-        if name == "zipped" {
-            let mut plain = Vec::new();
-            flate2::read::GzDecoder::new(std::fs::File::open(&path).unwrap())
-                .read_to_end(&mut plain)
-                .unwrap();
-            assert_eq!(plain, std::fs::read(&whole).unwrap());
-        }
+        assert_eq!(dump(writer.manifest_path(), &path), expected);
     }
+}
+
+#[test]
+fn the_writer_writes_plain_etbf_only() {
+    for name in ["run.etbf.gz", "run.etbf.zst"] {
+        let path = temp("compressed").with_file_name(name);
+        let opened = open(&path).open();
+        assert!(matches!(opened, Err(OpenError::Declaration(m)) if m.contains("plain ETBF")), "{name}");
+    }
+}
+
+#[test]
+fn flush_writes_complete_cycles_and_close_is_idempotent() {
+    let path = temp("flush");
+    let writer = open(&path).open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    writer.flush().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap().len(), 40, "cycle 1 is still held");
+    et.retire(2, 1);
+    writer.flush().unwrap();
+    let held = std::fs::read(&path).unwrap().len();
+    assert!(held > 40, "cycle 1 is written once cycle 2 arrives");
+    writer.close().unwrap();
+    assert!(std::fs::read(&path).unwrap().len() > held, "close writes cycle 2");
+    writer.close().unwrap();
+    writer.flush().unwrap();
 }
 
 #[test]

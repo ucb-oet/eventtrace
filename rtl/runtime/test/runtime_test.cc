@@ -137,8 +137,9 @@ std::vector<uint64_t> window(const char* start, const char* stop) {
   return cycles_in(path);
 }
 
-// Opens a runtime with a start trigger in a child process, which must stop with an error containing `error`.
-void expect_rejected(const char* start, const char* error) {
+// Opens a runtime with a start trigger and a chunk size in a child process, which must stop with an error containing
+// `error`.
+void expect_rejected(const char* start, const char* error, const char* chunk_bytes = "") {
   int err[2];
   if (pipe(err) != 0) std::abort();
   const pid_t child = fork();
@@ -146,7 +147,7 @@ void expect_rejected(const char* start, const char* error) {
     dup2(err[1], 2);
     FakeSites sites;
     eventtrace::Runtime runtime(sites);
-    runtime.open("build/runtime_test_rejected.etbf", start, "");
+    runtime.open("build/runtime_test_rejected.etbf", start, "", chunk_bytes);
     std::_Exit(0);
   }
   close(err[1]);
@@ -157,8 +158,8 @@ void expect_rejected(const char* start, const char* error) {
   int status = 0;
   waitpid(child, &status, 0);
   if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || message.find(error) == std::string::npos) {
-    std::printf("FAIL: +eventtrace_start=%s should stop with \"%s\", but printed \"%s\"\n", start, error,
-                message.c_str());
+    std::printf("FAIL: +eventtrace_start=%s +eventtrace_chunk_bytes=%s should stop with \"%s\", but printed \"%s\"\n",
+                start, chunk_bytes, error, message.c_str());
     ++failures;
   }
 }
@@ -236,6 +237,36 @@ int main() {
     bool every = c.cycles.size() == 300000;
     for (std::size_t i = 0; every && i < c.cycles.size(); ++i) every = c.cycles[i] == i + 1;
     expect(c.chunks >= 2 && every, "a trace over 1 MiB splits into chunks at cycle boundaries, keeping every cycle");
+  }
+
+  // The chunk size is settable: at 1 byte, every cycle closes its own chunk.
+  {
+    FakeSites small;
+    eventtrace::Runtime r(small);
+    r.open("build/runtime_test_small_chunks.etbf", "", "", "1");
+    for (uint64_t cycle = 1; cycle <= 10; ++cycle) {
+      const uint32_t payload[2] = {static_cast<uint32_t>(cycle), 0};
+      r.accept(cycle, 3, payload, 2);
+    }
+    r.finish();
+    const Contents c = contents_of("build/runtime_test_small_chunks.etbf");
+    expect(c.chunks == 10 && c.cycles.size() == 10, "with a chunk size of 1, each of 10 cycles is a chunk");
+  }
+
+  // flush() writes the cycles complete so far and keeps the one being buffered, which finish() writes.
+  {
+    FakeSites fsites;
+    eventtrace::Runtime r(fsites);
+    r.open("build/runtime_test_flush.etbf");
+    r.accept(5, 0, nullptr, 0);
+    r.accept(6, 0, nullptr, 0);
+    r.flush();
+    expect(cycles_in("build/runtime_test_flush.etbf") == std::vector<uint64_t>({5}),
+           "flush() writes cycle 5, complete once cycle 6 arrived, and holds cycle 6");
+    r.finish();
+    r.flush();
+    expect(cycles_in("build/runtime_test_flush.etbf") == std::vector<uint64_t>({5, 6}),
+           "finish() writes the held cycle, and a flush() after it does nothing");
   }
 
   // Handlers, the C++ library's records, are ignored until a file is open. Each runs once its cycle is complete,
@@ -318,13 +349,15 @@ int main() {
   expect_rejected("event:sample,x", "x is not <field>=<value>");
   expect_rejected("event:sample,z=Middle", "Middle is not a variant of field z");
   expect_rejected("event:sample,x=-1", "-1 is not a value of field x");
+  for (const char* size : {"0", "-1", "1k", "x"})
+    expect_rejected("", "the chunk size is not a number of at least 1", size);
   if (failures) return 1;
   std::printf("PASS: records are ignored until a file is open, records are handled in (cycle, site) order with "
               "event IDs 0 to 4, each object type numbers its objects from 0, payloads are copied, each cycle commits "
               "once, open() and finish() are idempotent, the trace is byte-exact, large traces split into chunks at cycle "
-              "boundaries, queued handlers run once their "
+              "boundaries, the chunk size is settable, flush() writes the complete cycles, queued handlers run once their "
               "cycle is complete, by order, between its payload records and its commit, open() creates the trace's folder "
               "and finish() closes the file, cycles take all 64 bits, recording windows open and close on "
-              "cycles and on events' fields, and bad triggers stop the run\n");
+              "cycles and on events' fields, and bad triggers and chunk sizes stop the run\n");
   return 0;
 }

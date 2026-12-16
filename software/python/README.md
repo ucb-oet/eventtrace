@@ -64,7 +64,8 @@ with Writer("run/run.etbf", design="model", sources=[(Instruction, "core")]) as 
     i.et.complete(5)
 ```
 
-The writer streams the trace, holding only the chunk being built; a `.gz` path compresses it with gzip. Beside the
+The writer streams the trace as plain ETBF, holding only the chunk being built; compress it outside the writer, if at
+all. Beside the
 trace it writes the model's manifest, `model.eventtrace.json`, so that `run/` is the run's bundle, which the reader
 takes as a whole.
 

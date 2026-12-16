@@ -19,8 +19,10 @@ a set, and `rtl/examples/structures/sv` covers queues, ROBs, and maps.
 - `` `OET(call) `` makes a call a statement. Without `OET_ENABLE`, it is a null statement.
 - `` `OET_SETUP(clk) `` sets up a module that calls. It declares `oet_cycle`, the edges of `clk` since the simulation
   started. It also opens the trace from `+eventtrace=<path>`, with the recording window's `+eventtrace_start` and
-  `+eventtrace_stop`, as Chisel's sinks do, and finishes it when the simulation ends. Every module that calls uses it
-  once; only the first open counts. Without `OET_ENABLE`, it is nothing.
+  `+eventtrace_stop` and the chunk size `+eventtrace_chunk_bytes`, as Chisel's sinks do (see
+  [Using EventTrace in Chipyard](chipyard.md#chunks-and-flushing)), and finishes it when the simulation ends. Every
+  module that calls uses it once; only the first open counts. The module may call `oet_flush()` to write the cycles
+  complete so far, as `eventtrace_flush` does for Chisel. Without `OET_ENABLE`, it is nothing.
 
 The design's own DPI imports go inside `` `ifdef OET_ENABLE ``, so that a build without it compiles nothing of the
 trace and has no DPI symbols. Here is a counter that records a tick every eighth cycle:

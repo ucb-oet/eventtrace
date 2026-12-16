@@ -11,8 +11,6 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 
 use crate::decl::Declaration;
@@ -90,13 +88,19 @@ impl Builder {
     }
 
     /// Writes the manifest beside the trace, as `<design>.eventtrace.json`, creating the trace's folder if missing,
-    /// and opens the trace, gzipped if its path ends in `.gz`. Fails for a declaration the manifest cannot hold, for a
-    /// design name that is no file name, and for an I/O error.
+    /// and opens the trace, which is plain ETBF. Fails for a declaration the manifest cannot hold, for a design name
+    /// that is no file name, for a trace path ending in `.gz` or `.zst`, and for an I/O error.
     pub fn open(self) -> Result<Writer, OpenError> {
         if self.design.is_empty() || self.design.contains('/') {
             return Err(OpenError::Declaration(format!(
                 "design {:?} must name a file, without a /",
                 self.design
+            )));
+        }
+        if self.path.extension().is_some_and(|e| e == "gz" || e == "zst") {
+            return Err(OpenError::Declaration(format!(
+                "{}: the writer writes plain ETBF; compress the trace afterwards, or through a named pipe, instead",
+                self.path.display()
             )));
         }
         let folder = self.path.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -112,12 +116,7 @@ impl Builder {
             std::fs::create_dir_all(&folder).map_err(OpenError::Io)?;
         }
         std::fs::write(&manifest_path, &text).map_err(OpenError::Io)?;
-        let file = BufWriter::new(File::create(&self.path).map_err(OpenError::Io)?);
-        let mut out = if self.path.extension().is_some_and(|e| e == "gz") {
-            Output::Gzip(GzEncoder::new(file, Compression::default()))
-        } else {
-            Output::Plain(file)
-        };
+        let mut out = BufWriter::new(File::create(&self.path).map_err(OpenError::Io)?);
         out.write_all(MAGIC).map_err(OpenError::Io)?;
         out.write_all(&VERSION.to_le_bytes()).map_err(OpenError::Io)?;
         out.write_all(&Sha256::digest(text.as_bytes())).map_err(OpenError::Io)?;
@@ -373,7 +372,7 @@ impl Record<'_> {
 /// The writer's state, shared by the `Writer` and every handle.
 struct Inner {
     /// The trace; `None` once closed.
-    out: Option<Output>,
+    out: Option<BufWriter<File>>,
     /// The run's first write error, until `flush` or `close` returns it.
     error: Option<io::Error>,
     /// Whether a write failed; nothing more is written after it.
@@ -597,9 +596,9 @@ impl Inner {
         }
         self.write_chunk();
         self.closed = true;
-        if let Some(out) = self.out.take()
+        if let Some(mut out) = self.out.take()
             && !self.failed
-            && let Err(e) = out.finish()
+            && let Err(e) = out.flush()
         {
             self.fail(e);
         }
@@ -611,38 +610,6 @@ impl Drop for Inner {
     /// Closes the trace if the model did not, ignoring write errors.
     fn drop(&mut self) {
         let _ = self.close();
-    }
-}
-
-/// The trace file, plain or gzipped.
-enum Output {
-    Plain(BufWriter<File>),
-    Gzip(GzEncoder<BufWriter<File>>),
-}
-
-impl Output {
-    /// Writes `bytes`.
-    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-        match self {
-            Output::Plain(w) => w.write_all(bytes),
-            Output::Gzip(w) => w.write_all(bytes),
-        }
-    }
-
-    /// Writes what is buffered to the file.
-    fn flush(&mut self) -> io::Result<()> {
-        match self {
-            Output::Plain(w) => w.flush(),
-            Output::Gzip(w) => w.flush(),
-        }
-    }
-
-    /// Writes everything, ending a gzip stream, and closes the file.
-    fn finish(self) -> io::Result<()> {
-        match self {
-            Output::Plain(mut w) => w.flush(),
-            Output::Gzip(w) => w.finish()?.flush(),
-        }
     }
 }
 
