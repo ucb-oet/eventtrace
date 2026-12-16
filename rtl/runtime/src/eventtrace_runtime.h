@@ -88,6 +88,9 @@ struct Trigger {
 // Encodes each event as docs/formats.md describes the trace. Handlers write each event they emit: its site, its subject
 // if it has one, the positions of its absent fields, and the values of its present fields in the manifest's order. The
 // trace holds them in that order; a handler may give them in any order, since the writer keeps each part apart.
+//
+// The writer does not check an event against its site's event: its frontend gives it events that fit. Chisel's
+// generated encoders do by construction, and SystemVerilog OET checks each record before it reaches the writer.
 class TraceWriter {
  public:
   // Starts an event emitted by `site`, with no subject, values, or absent fields yet.
@@ -198,7 +201,8 @@ class Runtime {
   // earlier cycles are already out, and continuing would need a guess about which effect wins.
   [[noreturn]] void violation(unsigned site, const char* format, ...) const;
 
-  // Stops the run with a message, after writing out the records of earlier cycles.
+  // Stops the run with a message, after writing out the records of earlier cycles. A run that stops this way, or at a
+  // violation, keeps exactly the cycles complete before it; the events of the cycle being handled are dropped.
   [[noreturn]] void fail(const char* format, ...) const;
 
  private:
@@ -217,8 +221,11 @@ class Runtime {
   void complete_cycle();
 
   // Writes the chunk being built, if it has any events, and starts the next. Const so that a failure can write what
-  // was recorded before it stops the run.
-  void write_chunk() const;
+  // was recorded before it stops the run. False at a write error, after which nothing more is written.
+  bool write_chunk() const;
+
+  // Stops the run at the first error writing the trace, `error` being its errno, without writing again.
+  [[noreturn]] void io_error(int error) const;
 
   // Parses `spec`, given as +`plusarg`, into a trigger, stopping the run if it is malformed or names an event, field,
   // or variant the sites lack. An empty spec gives a trigger whose mode is None.
@@ -230,6 +237,8 @@ class Runtime {
   Sites& sites_;
   std::FILE* out_ = nullptr;  // null until open(), and again once finish() closes it
   bool opened_ = false;
+  std::string path_;              // the trace's, for messages
+  mutable bool io_failed_ = false;  // whether a write failed, after which nothing more is written
   TraceWriter writer_;
   mutable std::string chunk_;       // the chunk's payload: complete cycles' events, after the first with cycle markers
   // The size at which a chunk is written, at the end of a cycle. By default 1 MiB: large enough that chunk headers cost

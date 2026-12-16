@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <system_error>
 
@@ -130,10 +132,11 @@ void Runtime::open(const char* path, const char* start, const char* stop, const 
   std::error_code error;
   if (!folder.empty()) std::filesystem::create_directories(folder, error);
   if (error) fail("cannot create %s for the trace: %s", folder.string().c_str(), error.message().c_str());
+  path_ = path;
   out_ = std::fopen(path, "wb");
   if (!out_) fail("cannot open %s for the trace", path);
   opened_ = true;
-  std::fwrite(header.data(), 1, header.size(), out_);
+  if (std::fwrite(header.data(), 1, header.size(), out_) != header.size()) io_error(errno);
 }
 
 void Runtime::accept(uint64_t cycle, unsigned site, const uint32_t* payload, unsigned words) {
@@ -168,8 +171,8 @@ void Runtime::begin_cycle(uint64_t cycle) {
 
 void Runtime::flush() {
   if (!out_) return;
-  write_chunk();
-  std::fflush(out_);
+  if (!write_chunk()) io_error(errno);
+  if (std::fflush(out_) != 0) io_error(errno);
 }
 
 void Runtime::finish() {
@@ -177,9 +180,10 @@ void Runtime::finish() {
   complete_cycle();
   finished_ = true;
   if (!out_) return;
-  write_chunk();
-  std::fclose(out_);
+  if (!write_chunk()) io_error(errno);
+  std::FILE* const out = out_;
   out_ = nullptr;
+  if (std::fclose(out) != 0) io_error(errno);
   if (window_ == Window::Waiting)
     std::fprintf(stderr, "eventtrace: +eventtrace_start=%s never fired, so the trace has no events\n", start_.spec.c_str());
   else if (window_ == Window::Open && stop_.mode != Trigger::Mode::None)
@@ -211,15 +215,19 @@ void Runtime::complete_cycle() {
   if (window_ == Window::Open) {
     if (!events.empty()) {
       // A chunk starts at its first cycle; each later cycle follows a marker with its distance from the one before.
-      if (chunk_.empty()) {
-        chunk_cycle_ = cycle_;
-      } else {
-        TraceWriter::put_varint(chunk_, kCycleCode);
-        TraceWriter::put_varint(chunk_, cycle_ - chunk_last_cycle_);
+      std::string marker;
+      if (!chunk_.empty()) {
+        TraceWriter::put_varint(marker, kCycleCode);
+        TraceWriter::put_varint(marker, cycle_ - chunk_last_cycle_);
       }
+      // A chunk's header gives its payload's length in 32 bits.
+      if (chunk_.size() + marker.size() + events.size() > 0xffffffffu)
+        fail("cycle %llu would make a chunk's payload pass 4 GiB, the most a chunk holds", ull(cycle_));
+      if (chunk_.empty()) chunk_cycle_ = cycle_;
+      chunk_ += marker;
       chunk_ += events;
       chunk_last_cycle_ = cycle_;
-      if (chunk_.size() >= chunk_bytes_) write_chunk();
+      if (chunk_.size() >= chunk_bytes_ && !write_chunk()) io_error(errno);
     }
     if (stop_.mode != Trigger::Mode::None && fires(stop_)) {
       window_ = Window::Closed;
@@ -234,14 +242,21 @@ void Runtime::complete_cycle() {
 }
 
 // A chunk's header is its first cycle and its payload's length, 8 and 4 bytes.
-void Runtime::write_chunk() const {
-  if (!out_ || chunk_.empty()) return;
+bool Runtime::write_chunk() const {
+  if (!out_ || io_failed_ || chunk_.empty()) return !io_failed_;
   std::string header;
   TraceWriter::put_fixed(header, chunk_cycle_, 8);
   TraceWriter::put_fixed(header, chunk_.size(), 4);
-  std::fwrite(header.data(), 1, header.size(), out_);
-  std::fwrite(chunk_.data(), 1, chunk_.size(), out_);
+  const bool ok = std::fwrite(header.data(), 1, header.size(), out_) == header.size() &&
+                  std::fwrite(chunk_.data(), 1, chunk_.size(), out_) == chunk_.size();
   chunk_.clear();
+  if (!ok) io_failed_ = true;
+  return ok;
+}
+
+void Runtime::io_error(int error) const {
+  io_failed_ = true;
+  fail("cannot write the trace %s: %s", path_.c_str(), std::strerror(error));
 }
 
 // Matches events against only the event triggers that can still fire.
@@ -309,9 +324,10 @@ Trigger Runtime::parse_trigger(const char* plusarg, const char* spec) const {
   return t;
 }
 
+// A stop keeps the cycles complete before it, unless writing has already failed; a write error now is not reported
+// over the reason for stopping.
 void Runtime::violation(unsigned site, const char* format, ...) const {
-  write_chunk();
-  if (out_) std::fflush(out_);
+  if (write_chunk() && out_) std::fflush(out_);
   std::fprintf(stderr, "eventtrace: %s at site %u (cycle %llu): ", site_name(site), site, ull(cycle_));
   va_list args;
   va_start(args, format);
@@ -322,8 +338,7 @@ void Runtime::violation(unsigned site, const char* format, ...) const {
 }
 
 void Runtime::fail(const char* format, ...) const {
-  write_chunk();
-  if (out_) std::fflush(out_);
+  if (write_chunk() && out_) std::fflush(out_);
   std::fputs("eventtrace: ", stderr);
   va_list args;
   va_start(args, format);

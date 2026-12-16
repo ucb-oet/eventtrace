@@ -14,8 +14,10 @@ READER_SOURCES := $(shell find $(READER_DIR)/src ../../proto -type f) \
 	$(addprefix $(READER_DIR)/,build.rs Cargo.toml Cargo.lock)
 
 .PHONY: test clean
-test: $(BUILD_DIR)/oet_test $(EVENTTRACE) oet-rejects
+# oet_test runs as the library is built by default, checking each record, and with EVENTTRACE_UNCHECKED.
+test: $(BUILD_DIR)/oet_test $(BUILD_DIR)/oet_test_unchecked $(EVENTTRACE) oet-rejects
 	$(BUILD_DIR)/oet_test $(EVENTTRACE)
+	$(BUILD_DIR)/oet_test_unchecked $(EVENTTRACE)
 
 # Each case of oet_rejects.cc must stop the run, when the trace opens, with the message it names.
 REJECT_CASES := 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20
@@ -35,6 +37,10 @@ $(BUILD_DIR)/oet_reject_%: test/oet_rejects.cc $(LIB_DEPS)
 $(BUILD_DIR)/oet_test: test/oet_test.cc $(LIB_DEPS)
 	mkdir -p $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ test/oet_test.cc $(LIB_CC)
+
+$(BUILD_DIR)/oet_test_unchecked: test/oet_test.cc $(LIB_DEPS)
+	mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -DEVENTTRACE_UNCHECKED -o $@ test/oet_test.cc $(LIB_CC)
 
 $(EVENTTRACE): $(READER_SOURCES)
 	cargo build --release --quiet --manifest-path $(READER_DIR)/Cargo.toml

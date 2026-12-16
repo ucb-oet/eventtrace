@@ -137,17 +137,16 @@ std::vector<uint64_t> window(const char* start, const char* stop) {
   return cycles_in(path);
 }
 
-// Opens a runtime with a start trigger and a chunk size in a child process, which must stop with an error containing
-// `error`.
-void expect_rejected(const char* start, const char* error, const char* chunk_bytes = "") {
+// Runs `body` in a child process. With `error`, the child must stop with a message containing it; without, it must
+// finish normally.
+template <class F>
+void expect_child(const std::string& what, const char* error, F body) {
   int err[2];
   if (pipe(err) != 0) std::abort();
   const pid_t child = fork();
   if (child == 0) {
     dup2(err[1], 2);
-    FakeSites sites;
-    eventtrace::Runtime runtime(sites);
-    runtime.open("build/runtime_test_rejected.etbf", start, "", chunk_bytes);
+    body();
     std::_Exit(0);
   }
   close(err[1]);
@@ -157,11 +156,23 @@ void expect_rejected(const char* start, const char* error, const char* chunk_byt
   close(err[0]);
   int status = 0;
   waitpid(child, &status, 0);
-  if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT || message.find(error) == std::string::npos) {
-    std::printf("FAIL: +eventtrace_start=%s +eventtrace_chunk_bytes=%s should stop with \"%s\", but printed \"%s\"\n",
-                start, chunk_bytes, error, message.c_str());
+  const bool ok = error ? WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && message.find(error) != std::string::npos
+                        : WIFEXITED(status) && WEXITSTATUS(status) == 0;
+  if (!ok) {
+    std::printf("FAIL: %s should %s%s%s, but printed \"%s\"\n", what.c_str(), error ? "stop with \"" : "finish",
+                error ? error : "", error ? "\"" : "", message.c_str());
     ++failures;
   }
+}
+
+// Opens a runtime with a start trigger and a chunk size in a child process, which must stop with an error containing
+// `error`.
+void expect_rejected(const char* start, const char* error, const char* chunk_bytes = "") {
+  expect_child(std::string("+eventtrace_start=") + start + " +eventtrace_chunk_bytes=" + chunk_bytes, error, [=] {
+    FakeSites sites;
+    eventtrace::Runtime runtime(sites);
+    runtime.open("build/runtime_test_rejected.etbf", start, "", chunk_bytes);
+  });
 }
 
 }  // namespace
@@ -351,6 +362,28 @@ int main() {
   expect_rejected("event:sample,x=-1", "-1 is not a value of field x");
   for (const char* size : {"0", "-1", "1k", "x"})
     expect_rejected("", "the chunk size is not a number of at least 1", size);
+
+  // A run that stops keeps exactly the complete cycles: 5 and 6, complete once 7 arrived, and not 7, whose cycle a
+  // record from an unknown site interrupts. An unknown site stops the run in every build.
+  expect_child("an unknown site", "record from unknown site 9 at cycle 8", [] {
+    FakeSites asites;
+    eventtrace::Runtime r(asites);
+    r.open("build/runtime_test_abnormal.etbf");
+    for (const uint64_t cycle : {5, 6, 7}) r.accept(cycle, 0, nullptr, 0);
+    r.accept(8, 9, nullptr, 0);
+  });
+  expect(cycles_in("build/runtime_test_abnormal.etbf") == std::vector<uint64_t>({5, 6}),
+         "a run that stops keeps cycles 5 and 6, and drops the held cycle 7");
+
+  // The first write error stops the run at once, with the error.
+  expect_child("a full disk", "cannot write the trace /dev/full: No space left on device", [] {
+    FakeSites dsites;
+    eventtrace::Runtime r(dsites);
+    r.open("/dev/full");
+    r.accept(5, 0, nullptr, 0);
+    r.finish();
+  });
+
   if (failures) return 1;
   std::printf("PASS: records are ignored until a file is open, records are handled in (cycle, site) order with "
               "event IDs 0 to 4, each object type numbers its objects from 0, payloads are copied, each cycle commits "
@@ -358,6 +391,7 @@ int main() {
               "boundaries, the chunk size is settable, flush() writes the complete cycles, queued handlers run once their "
               "cycle is complete, by order, between its payload records and its commit, open() creates the trace's folder "
               "and finish() closes the file, cycles take all 64 bits, recording windows open and close on "
-              "cycles and on events' fields, and bad triggers and chunk sizes stop the run\n");
+              "cycles and on events' fields, bad triggers and chunk sizes stop the run, a stopped run keeps exactly its "
+              "complete cycles, and a write error stops the run\n");
   return 0;
 }

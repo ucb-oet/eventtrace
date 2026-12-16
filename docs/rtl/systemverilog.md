@@ -360,6 +360,12 @@ eventtrace: cell.poke at site 6 (call poke, cycle 1): only found 0 members of Mi
 
 A check on a handler runs when the handler first runs, so a call that never fires is never checked.
 
+A build that defines `EVENTTRACE_UNCHECKED`, as with `-CFLAGS -DEVENTTRACE_UNCHECKED`, skips the library's checks of
+each record's values against the manifest in `emit`: a required field or value that is not set, and a value that does
+not fit its type. The runtime does not check them either, so a wrong record then makes a trace the reader refuses.
+Every other check stays, including the runtime's checks of cycle order, recording after the trace ends, and unknown
+sites. A Chisel build has no such checks to switch off: its generated C++ guarantees the values by construction.
+
 The design's C++ can stop the run with a check of its own, such as comparing the trace's state with the hardware's,
 by calling `oet::fail(message)` in a handler. The message names the call and the cycle, as the library's own do:
 

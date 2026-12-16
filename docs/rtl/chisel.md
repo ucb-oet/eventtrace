@@ -435,7 +435,16 @@ A broken rule stops the simulation with a message on standard error that names t
 eventtrace: cell.poke at site 3 (cycle 1): only found 0 members of Misuse.a matching key == 0
 ```
 
-The trace keeps every cycle before that one.
+The trace keeps every cycle before that one, and none of that cycle's events.
+
+The runtime does not check each event's values against the manifest: the generated C++ gives every value its field's
+type and width, and leaves a field absent only where it is optional, by construction. The runtime also stops a record
+from a site the generated table lacks, or with another payload size than the table's, which a stale build would send.
+It makes these checks, and those above, in every build; `EVENTTRACE_UNCHECKED` changes nothing for a Chisel design.
+
+The first error writing the trace, such as a full disk, stops the simulation at once with the error, keeping what was
+written; the runtime does not try again. So does a cycle that would make a chunk's payload pass 4 GiB, the most a
+chunk holds.
 
 ## Builds that do not trace
 

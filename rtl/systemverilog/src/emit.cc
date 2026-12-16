@@ -71,14 +71,19 @@ void EventBase::emit_record(Object* subject_object, const void* value_struct, co
         if (mode.cause) e = {true, *mode.cause, true};
         break;
     }
+    // The checks of each value against the manifest, which a build defining EVENTTRACE_UNCHECKED skips.
     if (!e.set) {
+#ifndef EVENTTRACE_UNCHECKED
       if (!m.optional)
         fail(what + ": " + full_name() + (m.source == ManifestField::Source::Subject ? " lists the field " : " has the value ") +
              m.name + ", which this record does not set");
+#endif
       record.absent |= uint64_t{1} << f;
       continue;
     }
+#ifndef EVENTTRACE_UNCHECKED
     if (!e.fits) fail(what + ": " + m.name + " = " + value_text(e, m.type) + " does not fit " + type_text(m.type));
+#endif
     record.values.push_back(e.bits);
     record.is_signed.push_back(m.type.kind == Kind::SInt);
   }
