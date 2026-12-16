@@ -179,6 +179,10 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
 - `coalesce_blocking=True` lets the model record a wait in every cycle it holds: the writer keeps only the blocking
   events where each wait begins or changes, as [Coalescing blocking events](producers.md#coalescing-blocking-events)
   describes. It is off by default.
+- `windowed=True` starts the writer with its [recording window](producers.md#recording-window) closed. The model
+  opens it with `writer.start_window(cycle)` and closes it with `writer.stop_window(cycle)`, both cycles written, as
+  in `if pc == roi_begin: writer.start_window(cycle)`. Without `windowed`, the window is open from the first cycle,
+  and `stop_window` still ends it. A call that misuses the window raises `ValueError`.
 
 Each instance records through `bind_trace(writer, scope=...)`, which returns the instance. Its class must be registered
 with that scope. Until it is bound, or while it is bound to `None`, its events record nothing and do not read its

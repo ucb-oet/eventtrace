@@ -134,6 +134,116 @@ fn record_plain(path: &Path) -> Writer {
     writer
 }
 
+/// The first cycle of each chunk of the trace at `path`, which, written with a chunk size of 1, is each cycle's.
+fn chunk_cycles(path: &Path) -> Vec<u64> {
+    let trace = std::fs::read(path).unwrap();
+    let (mut cycles, mut pos) = (Vec::new(), 40);
+    while pos < trace.len() {
+        cycles.push(u64::from_le_bytes(trace[pos..pos + 8].try_into().unwrap()));
+        pos += 12 + u32::from_le_bytes(trace[pos + 8..pos + 12].try_into().unwrap()) as usize;
+    }
+    cycles
+}
+
+/// Records a sample in each of cycles 5 to 9, starting the window as cycle `start` begins and stopping it after cycle
+/// `stop`'s events, as a model does in its own code, and returns the cycles written.
+fn window(start: Option<u64>, stop: Option<u64>, windowed: bool) -> Vec<u64> {
+    let path = temp(&format!("window-{start:?}-{stop:?}-{windowed}").replace(['(', ')'], "_"));
+    let builder = open(&path).chunk_bytes(1);
+    let writer = if windowed { builder.windowed() } else { builder }.open().unwrap();
+    let et: InstEvents = writer.events("core");
+    for cycle in 5..=9 {
+        if Some(cycle) == start {
+            writer.start_window(cycle);
+        }
+        et.sample(cycle, 1, 10 * cycle as i64, true);
+        if Some(cycle) == stop {
+            writer.stop_window(cycle);
+        }
+    }
+    writer.close().unwrap();
+    chunk_cycles(&path)
+}
+
+#[test]
+fn a_recording_window_holds_its_first_and_last_cycles() {
+    assert_eq!(window(None, None, false), [5, 6, 7, 8, 9]);
+    assert_eq!(window(Some(7), None, true), [7, 8, 9]);
+    assert_eq!(window(Some(6), Some(7), true), [6, 7]);
+    assert_eq!(window(Some(7), Some(7), true), [7]);
+    assert_eq!(window(None, Some(6), false), [5, 6], "open from the first cycle");
+    assert!(window(None, None, true).is_empty(), "never started");
+}
+
+#[test]
+fn an_unordered_writer_applies_the_window_as_it_appends() {
+    // The model plans every cycle's events first, then sets the window.
+    let path = temp("window-ahead");
+    let writer = open(&path).chunk_bytes(1).unordered().windowed().open().unwrap();
+    let et: InstEvents = writer.events("core");
+    for cycle in 5..=9 {
+        et.sample(cycle, 1, 10 * cycle as i64, true);
+    }
+    writer.start_window(6);
+    writer.stop_window(8);
+    writer.close().unwrap();
+    assert_eq!(chunk_cycles(&path), [6, 7, 8]);
+}
+
+#[test]
+fn a_recording_window_rejects_misuse() {
+    type Calls = fn(&Writer, &InstEvents);
+    let cases: [(&str, bool, bool, Calls, &str); 8] = [
+        ("open from the first cycle", false, false, |w, _| w.start_window(5), "already open"),
+        ("started twice", true, false, |w, _| (w.start_window(5), w.start_window(6)).1, "already open"),
+        ("restarted", true, false, |w, _| (w.start_window(5), w.stop_window(6), w.start_window(7)).2,
+         "never opens again"),
+        ("stopped twice", false, false, |w, _| (w.stop_window(5), w.stop_window(6)).1, "already stopped"),
+        ("stopped unstarted", true, false, |w, _| w.stop_window(5), "has not started"),
+        ("stopped before its start", true, false, |w, _| (w.start_window(6), w.stop_window(5)).1,
+         "before the window's start"),
+        ("started below the waterline", true, false, |w, et| {
+            et.sample(5, 1, 0, true);
+            w.start_window(4)
+        }, "may have written"),
+        ("stopped below the waterline", false, true, |w, _| (w.advance(10), w.stop_window(9)).1, "may have written"),
+    ];
+    for (label, windowed, unordered, calls, error) in cases {
+        let path = temp("window-misuse");
+        let mut builder = open(&path);
+        if windowed {
+            builder = builder.windowed();
+        }
+        if unordered {
+            builder = builder.unordered();
+        }
+        let writer = builder.open().unwrap();
+        let et: InstEvents = writer.events("core");
+        let panic = catch_unwind(AssertUnwindSafe(|| calls(&writer, &et))).expect_err(label);
+        let message = (panic.downcast_ref::<String>().cloned())
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        assert!(message.contains(error), "{label}: {message}");
+    }
+}
+
+#[test]
+fn a_window_writes_a_wait_going_on_when_it_opens() {
+    // A wait recorded in every cycle from 2 to 6, coalesced: the window opening at cycle 4 writes it there, at the
+    // first cycle it holds.
+    let path = temp("window-wait");
+    let writer = open(&path).chunk_bytes(1).coalesce_blocking().windowed().open().unwrap();
+    let et: InstEvents = writer.events("core");
+    for cycle in 2..=6 {
+        if cycle == 4 {
+            writer.start_window(cycle);
+        }
+        et.stall(cycle, 2, Some(Id::new(1)));
+    }
+    writer.close().unwrap();
+    assert_eq!(chunk_cycles(&path), [4]);
+}
+
 /// The text the reader prints for the trace at `path`, one line per event.
 fn dump(manifest: &Path, path: &Path) -> String {
     let manifest = Manifest::load(manifest).unwrap();
@@ -386,7 +496,7 @@ fn a_coalescing_writer_writes_each_wait_where_it_begins() {
     assert_eq!(record("level", true, |b| b.coalesce_blocking()), edges);
     assert_eq!(record("level-ahead", true, |b| b.coalesce_blocking().unordered()), edges);
     assert_eq!(record("both", false, |b| b.coalesce_blocking()), edges);
-    assert_ne!(record("plain", true, |b| b), edges);
+    assert_ne!(record("level-uncoalesced", true, |b| b), edges);
 }
 
 #[test]

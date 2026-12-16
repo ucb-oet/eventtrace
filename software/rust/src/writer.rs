@@ -42,6 +42,7 @@ pub struct Builder {
     ordered: bool,
     coalesce_blocking: bool,
     chunk_bytes: usize,
+    windowed: bool,
 }
 
 /// One events trait registered under one scope: its events' sites start at `base`.
@@ -84,6 +85,13 @@ impl Builder {
     /// Sets the size at which a chunk is written, 1 MiB by default.
     pub fn chunk_bytes(mut self, bytes: usize) -> Self {
         self.chunk_bytes = bytes.max(1);
+        self
+    }
+
+    /// Starts the writer with its recording window closed: it writes nothing until the model calls
+    /// `Writer::start_window`. Without it, the window is open from the first cycle.
+    pub fn windowed(mut self) -> Self {
+        self.windowed = true;
         self
     }
 
@@ -154,6 +162,8 @@ impl Builder {
             chunk_cycle: None,
             chunk_last: 0,
             chunk_bytes: self.chunk_bytes,
+            window_start: if self.windowed { None } else { Some(0) },
+            window_stop: None,
             closed: false,
             scratch: Vec::new(),
             registered: self.registered,
@@ -208,6 +218,7 @@ impl Writer {
             ordered: true,
             coalesce_blocking: false,
             chunk_bytes: 1 << 20,
+            windowed: false,
         }
     }
 
@@ -247,6 +258,39 @@ impl Writer {
             panic!("advance({cycle}) after advance({})", inner.waterline);
         }
         inner.advance_to(cycle);
+    }
+
+    /// Opens the recording window at `cycle`, the first cycle it writes. Only a writer opened `.windowed()` starts
+    /// with its window closed, and the window opens once. Panics for a writer that is not windowed, a second start, a
+    /// start after the window stopped, a cycle before the waterline, which may already be written, or after `close`.
+    pub fn start_window(&self, cycle: u64) {
+        let mut inner = self.shared.borrow_mut();
+        inner.check_window_cycle("start_window", cycle);
+        if inner.window_stop.is_some() {
+            panic!("start_window(): the window has stopped, and never opens again");
+        }
+        if inner.window_start.is_some() {
+            panic!("start_window(): the window is already open");
+        }
+        inner.window_start = Some(cycle);
+    }
+
+    /// Closes the recording window after `cycle`, the last cycle it writes; the window never opens again. Panics for a
+    /// window that has not started or has stopped, a cycle before the window's start or before the waterline, which
+    /// may already be written, or after `close`.
+    pub fn stop_window(&self, cycle: u64) {
+        let mut inner = self.shared.borrow_mut();
+        inner.check_window_cycle("stop_window", cycle);
+        if inner.window_stop.is_some() {
+            panic!("stop_window(): the window has already stopped");
+        }
+        let Some(start) = inner.window_start else {
+            panic!("stop_window(): the window has not started")
+        };
+        if cycle < start {
+            panic!("stop_window({cycle}) is before the window's start, cycle {start}");
+        }
+        inner.window_stop = Some(cycle);
     }
 
     /// Writes the chunks of the cycles already appended (rule 6). Returns the run's first write error, if any.
@@ -395,6 +439,10 @@ struct Inner {
     chunk_cycle: Option<u64>,
     chunk_last: u64,
     chunk_bytes: usize,
+    /// The recording window's first cycle, once the model gives it; 0 for a writer that is not windowed.
+    window_start: Option<u64>,
+    /// The recording window's last cycle, once the model gives it.
+    window_stop: Option<u64>,
     closed: bool,
     /// The event being recorded.
     scratch: Vec<u8>,
@@ -446,6 +494,15 @@ impl Inner {
         }
     }
 
+    /// Panics if the writer is closed, or if `cycle`, given to `call`, is before the waterline, so that the writer
+    /// may already have written it.
+    fn check_window_cycle(&self, call: &str, cycle: u64) {
+        self.check_open();
+        if cycle < self.waterline {
+            panic!("{call}({cycle}) is before cycle {}, which the writer may have written", self.waterline);
+        }
+    }
+
     /// Takes the scratch buffer's event, at `site` and `cycle`. An ordered writer holds one cycle, `latest`, and first
     /// advances to the event's cycle when it is a later one; an unordered writer holds its cycles in `pending`.
     fn commit(&mut self, site: u32, cycle: u64) {
@@ -483,11 +540,25 @@ impl Inner {
         self.waterline = self.waterline.max(cycle);
     }
 
-    /// Appends one cycle's events, in site order and one site's in recording order, to the chunk, and writes the
-    /// chunk once it reaches its size. A coalescing writer first leaves out repeated blocking records, and appends
-    /// nothing for a cycle left with none. A cycle that would make the chunk's payload pass 4 GiB, the most its header
-    /// can give, ends the trace after the chunk of the cycles before it, as a write error does.
+    /// Appends one cycle's events, in site order and one site's in recording order, to the chunk, if the recording
+    /// window holds the cycle, and writes the chunk once it reaches its size. A coalescing writer first leaves out
+    /// repeated blocking records, only within the window, so it starts afresh at the window's first cycle, and appends
+    /// nothing for a cycle left with none. Once the window's last cycle is reached, its chunk is written at once. A
+    /// cycle that would make the chunk's payload pass 4 GiB, the most its header can give, ends the trace after the
+    /// chunk of the cycles before it, as a write error does.
     fn append(&mut self, cycle: u64, mut held: CycleEvents) {
+        let holds = self.window_start.is_some_and(|start| start <= cycle)
+            && self.window_stop.is_none_or(|stop| cycle <= stop);
+        let last = self.window_stop.is_some_and(|stop| cycle >= stop);
+        if !holds {
+            held.bytes.clear();
+            held.events.clear();
+            self.spare.push(held);
+            if last {
+                self.write_chunk();
+            }
+            return;
+        }
         // Recorded in site order already, the encodings are back to back in the trace's order.
         let in_order = held.events.is_sorted_by_key(|&(site, _, _)| site);
         if !in_order {
@@ -526,7 +597,7 @@ impl Inner {
         held.bytes.clear();
         held.events.clear();
         self.spare.push(held);
-        if self.chunk.len() >= self.chunk_bytes {
+        if last || self.chunk.len() >= self.chunk_bytes {
             self.write_chunk();
         }
     }

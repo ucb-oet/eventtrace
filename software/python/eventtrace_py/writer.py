@@ -42,6 +42,7 @@ class Writer:
         chunk_bytes=1 << 20,
         ordered=True,
         coalesce_blocking=False,
+        windowed=False,
     ):
         """Writes the manifest of `sources`, (class, scope) pairs, and opens the trace.
 
@@ -52,9 +53,12 @@ class Writer:
         cycle order, so each event advances the writer to its cycle; one that is not
         records events ahead and calls advance(). With `coalesce_blocking`, a
         blocking event identical to one recorded in its own cycle or the cycle
-        before is left out of the trace. Raises for a declaration it cannot
-        record, such as a conflicting or duplicate one, a design name that is no
-        file name, a `chunk_bytes` below 1, or a path ending in .gz or .zst.
+        before is left out of the trace. A `windowed` writer starts with its
+        recording window closed, and writes nothing until the model calls
+        start_window(); without it, the window is open from the first cycle.
+        Raises for a declaration it cannot record, such as a conflicting or
+        duplicate one, a design name that is no file name, a `chunk_bytes` below
+        1, or a path ending in .gz or .zst.
         """
         if not design or "/" in design:
             raise ValueError(f"design {design!r} must name a file, without a /")
@@ -174,6 +178,10 @@ class Writer:
                     if f.enum.__name__ in enums and enums[f.enum.__name__] != variants:
                         raise ValueError(f"conflicting enum {f.enum.__name__}")
                     enums[f.enum.__name__] = variants
+        # The recording window, from its first cycle to its last, both written; None until the model gives them. A
+        # writer that is not windowed is open from the first cycle.
+        self._window_start = None if windowed else 0
+        self._window_stop = None
         self.manifest = {
             "events": [schemas[n] for n in sorted(schemas)],
             "objects": [objects[n] for n in sorted(objects)],
@@ -282,21 +290,74 @@ class Writer:
         if self._closed:
             raise ValueError("trace writer is closed")
 
+    def start_window(self, cycle):
+        """Opens the recording window at `cycle`, the first cycle it writes.
+
+        Only a writer opened with `windowed=True` starts with its window closed, and
+        the window opens once. Raises for a writer that is not windowed, a second
+        start, a start after the window stopped, and a cycle before the waterline,
+        which may already be written.
+        """
+        self._check_open()
+        cycle = self._window_cycle("start_window", cycle)
+        if self._window_stop is not None:
+            raise ValueError("start_window(): the window has stopped, and never opens again")
+        if self._window_start is not None:
+            raise ValueError("start_window(): the window is already open")
+        self._window_start = cycle
+
+    def stop_window(self, cycle):
+        """Closes the recording window after `cycle`, the last cycle it writes.
+
+        The window never opens again. Raises for a window that has not started or
+        has stopped, a cycle before the window's start, and a cycle before the
+        waterline, which may already be written.
+        """
+        self._check_open()
+        cycle = self._window_cycle("stop_window", cycle)
+        if self._window_stop is not None:
+            raise ValueError("stop_window(): the window has already stopped")
+        if self._window_start is None:
+            raise ValueError("stop_window(): the window has not started")
+        if cycle < self._window_start:
+            raise ValueError(f"stop_window({cycle}) is before the window's start, cycle {self._window_start}")
+        self._window_stop = cycle
+
+    def _window_cycle(self, call, cycle):
+        """Returns `cycle`, given to `call`, raising unless it is a cycle the writer has not written yet."""
+        cycle = self._cycle(cycle)
+        if cycle < self._waterline:
+            raise ValueError(f"{call}({cycle}) is before cycle {self._waterline}, which the writer may have written")
+        return cycle
+
     def _add_cycle(self, cycle, events):
-        """Adds the events of `cycle`, a later cycle than the chunk's, in site order.
+        """Adds the events of `cycle`, a later cycle than the chunk's, in site order, if the recording window holds it.
+
+        A coalescing writer leaves out repeated blocking records of the cycles the
+        window holds only, so it starts afresh at the window's first cycle. Once the
+        window's last cycle is reached, its chunk is written at once.
+        """
+        events.sort(key=lambda e: e[0])
+        if self._in_window(cycle):
+            self._append(cycle, self._coalesced(cycle, events) if self._coalesce else events)
+        if self._window_stop is not None and cycle >= self._window_stop:
+            self._write_chunk()
+
+    def _in_window(self, cycle):
+        """Whether the recording window holds `cycle`: from its first cycle through its last, both included."""
+        start, stop = self._window_start, self._window_stop
+        return start is not None and start <= cycle and (stop is None or cycle <= stop)
+
+    def _append(self, cycle, events):
+        """Appends the events of `cycle`, if any, to the chunk.
 
         The chunk starts at its first cycle, and each later cycle follows a marker
         with its distance from the one before. A chunk that reaches its size is
-        written. A coalescing writer first leaves out repeated blocking records, and
-        a cycle left with none is not added. A cycle that would make the chunk's
-        payload pass 4 GiB, the most its header can give, ends the trace after the
-        chunk of the cycles before it.
+        written. A cycle that would make the chunk's payload pass 4 GiB, the most
+        its header can give, ends the trace after the chunk of the cycles before it.
         """
-        events.sort(key=lambda e: e[0])
-        if self._coalesce:
-            events = self._coalesced(cycle, events)
-            if not events:
-                return
+        if not events:
+            return
         marker = b""
         if self._chunk_cycle is not None:
             marker = varint(CYCLE_CODE) + varint(cycle - self._chunk_last)
