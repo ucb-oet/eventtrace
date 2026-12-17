@@ -1,9 +1,11 @@
-//! `eventtrace dump`: prints a trace as text to standard output, one line per event, as `text::write_line` writes it.
+//! `eventtrace dump`: prints a trace as text to standard output, one line per event and per wait's end, as
+//! `text::write_line` and `text::write_end` write them.
 
 use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::PathBuf;
 
-use eventtrace_reader::{Events, Manifest, Result, text};
+use eventtrace_reader::waits::Ended;
+use eventtrace_reader::{Events, Manifest, Record, Result, Waits, text};
 
 use crate::{bundle, output};
 
@@ -16,13 +18,25 @@ pub struct Args {
     inputs: Vec<PathBuf>,
 }
 
-/// Prints every event of the trace to standard output.
+/// Prints every event and every wait's end of the trace to standard output.
 pub fn run(args: Args) -> Result<()> {
     let (manifest, trace) = bundle::inputs(&args.inputs)?;
     let manifest = Manifest::load(&manifest)?;
     let mut out = BufWriter::new(io::stdout().lock());
-    for event in Events::open(&manifest, &trace)? {
-        if let Err(e) = text::write_line(&manifest, &event?, &mut out) {
+    let mut waits = Waits::new(&manifest);
+    for record in Events::open(&manifest, &trace)? {
+        let record = record?;
+        let ended = waits.record(&record);
+        let written = match &record {
+            Record::Event(event) => text::write_line(&manifest, event, &mut out),
+            Record::End(end) => {
+                // The wait its end record ends, which its reader checked is open.
+                let wait = ended.iter().find(|w| w.ended == Ended::Record).expect("an end record ends an open wait");
+                text::write_end(&manifest, end.cycle, &wait.begin, &mut out)
+            }
+            Record::LastCycle(_) => Ok(()),
+        };
+        if let Err(e) = written {
             return write_error(e);
         }
     }

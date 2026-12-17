@@ -331,12 +331,14 @@ int main(int argc, char** argv) {
   for (std::size_t n; (n = std::fread(buffer, 1, sizeof buffer, pipe)) > 0;) dump.append(buffer, n);
   expect(pclose(pipe) == 0, "the reader reads the trace with its manifest");
   // Each cycle's records are in site order, whatever order the handler emitted them in. The blocked decode takes the
-  // blocking site after its slot's, 1. Object IDs count per type from 0; the reader numbers events in trace order.
+  // blocking site after its slot's, 1, and begins a wait, which ends in cycle 2, without a report, before its events.
+  // Object IDs count per type from 0; the reader numbers events in trace order.
   const std::string want =
       "eventtrace cycle=0 event_id=0 site_id=0 instruction.decode subject=instruction#0 pc=256 stage=Decode\n"
       "eventtrace cycle=0 event_id=1 site_id=2 instruction.decode subject=instruction#1 pc=260 stage=Decode\n"
       "eventtrace cycle=1 event_id=2 site_id=1 instruction.decode subject=instruction#2 by=instruction#0 pc=264 stage=Decode\n"
       "eventtrace cycle=1 event_id=3 site_id=4 instruction.issue subject=instruction#0 stage=Execute\n"
+      "eventtrace cycle=2 end begin_id=2 instruction.decode subject=instruction#2\n"
       "eventtrace cycle=2 event_id=4 site_id=6 instruction.writeback subject=instruction#0 result=-3 stage=Writeback\n"
       "eventtrace cycle=2 event_id=5 site_id=16 tick count=7 delta=-2 stamp=0xffffffffffffffff\n"
       "eventtrace cycle=3 event_id=6 site_id=8 instruction.retire subject=instruction#0\n"
@@ -347,7 +349,7 @@ int main(int argc, char** argv) {
       "eventtrace cycle=5 event_id=11 site_id=4 instruction.issue subject=instruction#3 stage=Execute\n"
       "eventtrace cycle=6 event_id=12 site_id=14 request.issue subject=request#0 insn=instruction#3 write=1\n"
       "eventtrace cycle=6 event_id=13 site_id=16 tick count=9 delta=3 stamp=0x0000000000000006\n";
-  expect(dump == want, "the trace reads back as the pipeline's 14 records:\n" + dump);
+  expect(dump == want, "the trace reads back as the pipeline's 14 events and one end:\n" + dump);
 
   // The manifest, in ManifestGen's layout; some of its lines.
   const std::string manifest = slurp("build/oet_bundle/oet_test.eventtrace.json");

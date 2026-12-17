@@ -33,6 +33,13 @@ sorted by name:
 eventtrace cycle=399 event_id=0 site_id=1 instruction.decode subject=instruction#0 bits=0x00000517 pc=0x00010000 stage=Decode
 ```
 
+and one line per end of a [wait](formats.md#waits): its cycle, and the ID, name, and subject of the event that began
+it:
+
+```
+eventtrace cycle=407 end begin_id=12 instruction.stall subject=instruction#3
+```
+
 Every command writes a value the same way:
 
 - an enum value by its variant name, or as `Stage(6)` for a value that no variant has;
@@ -110,6 +117,11 @@ that the view hides, are marked at their cycle on its track. An Id field names a
 object's type, the field draws an arrow from a mark on that object's track to the event, for example from the blocker
 to a stall.
 
+A [wait](formats.md#waits) that an event the view does not hide begins is a slice inside its object's slice, named
+after the event, with the event's fields as arguments, from the wait's first cycle to its end; the blocker's arrow ends
+at it. Slices on a track nest, so a wait is cut where its object's slice changes, and where a wait of the object that
+began before it ends; each piece continues it, and only the first ends its arrows.
+
 Time is one nanosecond per cycle, so Perfetto's time axis reads in cycles. Objects that hold the same value at the
 same time get separate lanes.
 
@@ -125,11 +137,8 @@ order: each object is followed by its children, the objects that name it as thei
 A row's fields are the object's `const` fields, as its create event set them. For a manifest that gives no properties,
 as a software producer's does, they are all of the create event's fields but the stage.
 
-Waterfall format remains version 1. `Segment.held` counts explicitly blocked
-cycles from the start of that display segment. Stage residence alone does not
-imply blocking. A stall that starts partway through a stage introduces a display
-segment with the same stage ID; it does not create a stage-change event. Actual
-stage changes and object termination clear blocking. Blocking observations hatch
-their own cycle; the cycle that makes the transition or ends the object is not
-held. Repeated blocking events coalesce, and a wait still active at trace end is drawn through the recorded
-window. Existing viewers can read these files without an update.
+An object's blocked cycles are those that any of its [waits](formats.md#waits) holds, whatever its stage. Each run of
+them within a stage starts a display segment of that stage, whose `held` counts the run; the cycles after it, up to
+the next run or stage, are not held. A stage change neither ends a wait nor counts as blocked unless a wait holds
+there, and a wait still open when the trace ends is held through its last cycle. The waterfall format stays at
+version 1, so existing viewers read these files without an update.

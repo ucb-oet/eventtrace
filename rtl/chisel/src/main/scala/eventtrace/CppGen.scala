@@ -74,11 +74,20 @@ private[eventtrace] object CppGen {
       }
       s"constexpr FieldInfo kEvent${i}Fields[] = {${fields.mkString(", ")}};  // ${commentText(e.name)}"
     }
-    val siteEvents = if (ordered.isEmpty) """{"", nullptr, 0, false}""" else ordered.map { s =>
+    val siteEvents = if (ordered.isEmpty) """{"", nullptr, 0, false, false}""" else ordered.map { s =>
       val e = schemas(s.name)
       val fields = if (e.fields.isEmpty) "nullptr" else s"info::kEvent${eventIndex(s.name)}Fields"
-      s"""{"${cString(s.name)}", $fields, ${e.fields.length}, ${e.subject.isDefined}}"""
+      val ends = e.lifecycle.exists(l => l == "complete" || l == "abort")
+      s"""{"${cString(s.name)}", $fields, ${e.fields.length}, ${e.subject.isDefined}, $ends}"""
     }.mkString(",\n    ")
+    // Whether each site's records report a wait, and the fields, by position in the manifest's order, that they
+    // assign to their subject.
+    val blocks = if (ordered.isEmpty) "false" else ordered.map(_.blocks).mkString(", ")
+    val assigns = if (ordered.isEmpty) "0" else ordered.map { s =>
+      val names = s.plan.toSeq.flatMap(_.assigned.map(_.name)).toSet
+      val positions = schemas(s.name).fields.map(_.name).zipWithIndex.collect { case (n, i) if names(n) && i < 64 => i }
+      hex(positions.foldLeft(BigInt(0))((mask, i) => mask.setBit(i)))
+    }.mkString(", ")
     // Events without a subject sit in `generated`; the others in a namespace named after their object type.
     val eventTypes = events.groupBy(_.subject).toSeq.sortBy(_._1.getOrElse("")).map {
       case (None, group)       => group.map(eventType).mkString("\n")
@@ -152,6 +161,13 @@ private[eventtrace] object CppGen {
        |// Payload words per site, indexed by site ID.
        |constexpr unsigned kPayloadWords[] = {$words};
        |
+       |// Whether each site's records find their subject blocked, reporting a wait, indexed by site ID.
+       |constexpr bool kBlocks[] = {$blocks};
+       |
+       |// The fields each site's records assign to their subject, one bit each by position in the manifest's order,
+       |// indexed by site ID.
+       |constexpr uint64_t kAssigns[] = {$assigns};
+       |
        |// Each site's event, indexed by site ID: its name, its fields in the manifest's order, and whether it has a
        |// subject.
        |namespace info {
@@ -180,6 +196,8 @@ private[eventtrace] object CppGen {
        |  unsigned site_count() const override { return kSiteCount; }
        |  unsigned payload_words(unsigned site) const override { return kPayloadWords[site]; }
        |  const EventInfo& event(unsigned site) const override { return kSiteEvents[site]; }
+       |  bool blocks(unsigned site) const override { return kBlocks[site]; }
+       |  uint64_t assigns(unsigned site) const override { return kAssigns[site]; }
        |  unsigned object_type_count() const override { return kObjectTypeCount; }
        |  const char* manifest() const override { return kManifest; }
        |  const char* manifest_sha256() const override { return kManifestSha256; }

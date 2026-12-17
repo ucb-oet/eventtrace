@@ -1,6 +1,7 @@
 //! The writer: opens a trace and its manifest, holds each cycle's events until it may append them, and writes them in
-//! chunks, following the timing rules of `docs/software/producers.md`. Also the handle that an events trait's handle
-//! records through, and the writer a thread has enabled for `obj.et()`.
+//! chunks, following the timing rules of `docs/software/producers.md`. Above its encoder, the level form of waits
+//! turns a wait reported in every cycle it holds into the records that begin and end it. Also the handle that an
+//! events trait's handle records through, and the writer a thread has enabled for `obj.et()`.
 
 use std::any::TypeId;
 use std::cell::{RefCell, RefMut};
@@ -13,16 +14,18 @@ use std::rc::{Rc, Weak};
 
 use sha2::{Digest, Sha256};
 
-use crate::decl::Declaration;
+use crate::decl::{Declaration, Lifecycle};
 use crate::{Value, manifest};
 
 /// The trace's magic, `UCBOET`.
 const MAGIC: &[u8; 6] = b"UCBOET";
 /// The trace format's version.
-const VERSION: u16 = 2;
+const VERSION: u16 = 3;
 /// A record's code for a cycle marker.
 const CYCLE_CODE: u64 = 0;
-/// The code of site 0's events; codes 1 to 3 are reserved.
+/// A record's code for the end of a wait.
+const END_CODE: u64 = 1;
+/// The code of site 0's events; codes 2 and 3 are reserved.
 const FIRST_SITE_CODE: u64 = 4;
 
 /// The handle that `#[events]` makes of a trait, as it implements this, so that a writer can register it and hand it
@@ -40,7 +43,6 @@ pub struct Builder {
     design: String,
     registered: Vec<Registration>,
     ordered: bool,
-    coalesce_blocking: bool,
     chunk_bytes: usize,
     windowed: bool,
 }
@@ -72,13 +74,6 @@ impl Builder {
     /// Makes the writer unordered: recording never advances it, and the model calls `Writer::advance`.
     pub fn unordered(mut self) -> Self {
         self.ordered = false;
-        self
-    }
-
-    /// Makes the writer leave out a blocking event identical to one recorded in its own cycle or the cycle before, so
-    /// that the model may record a wait in every cycle it holds.
-    pub fn coalesce_blocking(mut self) -> Self {
-        self.coalesce_blocking = true;
         self
     }
 
@@ -128,27 +123,24 @@ impl Builder {
         out.write_all(MAGIC).map_err(OpenError::Io)?;
         out.write_all(&VERSION.to_le_bytes()).map_err(OpenError::Io)?;
         out.write_all(&Sha256::digest(text.as_bytes())).map_err(OpenError::Io)?;
-        let site_names = self
-            .registered
-            .iter()
-            .flat_map(|r| r.decl.events.iter().map(move |e| format!("{}.{}", r.decl.name, e.name)))
-            .collect::<Vec<_>>();
-        // Each blocking site's event, numbered by its first site, so that sites of one event in several scopes match.
+        // Each site's event; a blocking site's event is numbered by its first site, so that the sites of one event in
+        // several scopes report the same waits.
         let mut first_sites = HashMap::new();
-        let blocking_events = if self.coalesce_blocking {
-            self.registered
-                .iter()
-                .flat_map(|r| r.decl.events.iter())
-                .zip(&site_names)
-                .enumerate()
-                .map(|(site, (event, name))| {
-                    let first = *first_sites.entry(name.as_str()).or_insert(site as u32);
-                    event.blocks.then_some(first)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut sites = Vec::new();
+        for r in &self.registered {
+            for event in r.decl.events {
+                let name = format!("{}.{}", r.decl.name, event.name);
+                let first = *first_sites.entry(name.clone()).or_insert(sites.len() as u32);
+                let held = r.decl.object.unwrap_or_default();
+                sites.push(SiteInfo {
+                    name,
+                    object: r.decl.object.map(|_| r.decl.name),
+                    blocking: event.blocks.then_some(first),
+                    ends: matches!(event.lifecycle, Some(Lifecycle::Complete | Lifecycle::Abort)),
+                    assigns: event.fields.iter().map(|f| f.name).filter(|n| held.iter().any(|h| h.name == *n)).collect(),
+                });
+            }
+        }
         let inner = Inner {
             out: Some(out),
             error: None,
@@ -167,11 +159,15 @@ impl Builder {
             closed: false,
             scratch: Vec::new(),
             registered: self.registered,
-            site_names,
-            blocking_events,
-            blocking: HashSet::new(),
-            blocking_seen: HashSet::new(),
-            blocking_cycle: None,
+            sites,
+            last_recorded: None,
+            last_written: None,
+            level: LevelWaits::default(),
+            waits: HashMap::new(),
+            waiting: HashMap::new(),
+            written: 0,
+            window_begun: false,
+            window_ended: false,
         };
         Ok(Writer {
             shared: Rc::new(RefCell::new(inner)),
@@ -216,7 +212,6 @@ impl Writer {
             design: design.to_owned(),
             registered: Vec::new(),
             ordered: true,
-            coalesce_blocking: false,
             chunk_bytes: 1 << 20,
             windowed: false,
         }
@@ -356,7 +351,7 @@ impl Handle {
         let mut inner = shared.borrow_mut();
         inner.check_open();
         if cycle < inner.waterline {
-            let name = &inner.site_names[site as usize];
+            let name = &inner.sites[site as usize].name;
             if inner.ordered {
                 panic!(
                     "{name}: cycle {cycle} is before cycle {}, the last event's",
@@ -370,16 +365,19 @@ impl Handle {
         }
         inner.scratch.clear();
         varint(&mut inner.scratch, u64::from(site) + FIRST_SITE_CODE);
-        Some(Record { inner, site, cycle })
+        Some(Record { inner, site, cycle, subject: None, assigns: false })
     }
 }
 
 /// One event being recorded: its encoding grows in the writer's scratch buffer, and only `finish` hands it to the
-/// writer, so a panic part way leaves the trace as it was.
+/// writer, so a panic part way leaves the trace as it was. It also keeps its subject's ID and whether it assigns one
+/// of its subject's fields.
 pub struct Record<'a> {
     inner: RefMut<'a, Inner>,
     site: u32,
     cycle: u64,
+    subject: Option<u64>,
+    assigns: bool,
 }
 
 /// The checks of each event against its declaration, which debug builds make and release builds skip.
@@ -388,10 +386,11 @@ impl Record<'_> {
     /// type's IDs.
     pub fn subject(&mut self, id: u64, width: u32) {
         if cfg!(debug_assertions) && width < 64 && id >> width != 0 {
-            let event = &self.inner.site_names[self.site as usize];
+            let event = &self.inner.sites[self.site as usize].name;
             panic!("{event}: the subject's ID {id} does not fit its {width} bits");
         }
         varint(&mut self.inner.scratch, id);
+        self.subject = Some(id);
     }
 
     /// Encodes the mask of the event's absent optional fields: bit j for its j-th optional field.
@@ -404,17 +403,130 @@ impl Record<'_> {
     pub fn field<V: Value + ?Sized>(&mut self, value: &V, width: u32, name: &str) {
         let checked = if cfg!(debug_assertions) { width } else { 64 };
         let Some(encoded) = value.encode(checked) else {
-            let event = &self.inner.site_names[self.site as usize];
+            let event = &self.inner.sites[self.site as usize].name;
             panic!("{event}: {name} does not fit its {width} bits");
         };
         varint(&mut self.inner.scratch, encoded);
+        if !self.assigns && self.inner.sites[self.site as usize].assigns.contains(&name) {
+            self.assigns = true;
+        }
     }
 
     /// Hands the event to the writer, which an ordered writer first advances to its cycle.
     pub fn finish(mut self) {
-        let (site, cycle) = (self.site, self.cycle);
-        self.inner.commit(site, cycle);
+        let (site, cycle, subject, assigns) = (self.site, self.cycle, self.subject, self.assigns);
+        self.inner.commit(site, cycle, subject, assigns);
     }
+}
+
+/// What the writer knows of a site: its event's name, as `instruction.fetch`, for messages; its subject's object type,
+/// if it has one; for a blocking site, its event, numbered by its first site; whether its event ends its subject; and
+/// the subject's fields its event assigns.
+struct SiteInfo {
+    name: String,
+    object: Option<&'static str>,
+    blocking: Option<u32>,
+    ends: bool,
+    assigns: Vec<&'static str>,
+}
+
+/// An object, as its type and ID.
+type Subject = (&'static str, u64);
+
+/// A wait: its event, numbered by its first site, then its subject's ID, absent mask, and values, as encoded.
+type WaitKey = (u32, Vec<u8>);
+
+/// The level form: a model reports a wait in every cycle it holds, and this works out where each begins and ends. It
+/// takes complete cycles in increasing order. A wait's first report passes on as its begin, and its next reports are
+/// left out while it holds, unless an event of a cycle after its begin assigned a field of its subject: then the report
+/// is written as the wait's end and a new begin in the same cycle, so that no assignment is lost. A wait ends in the
+/// first cycle without its report; its subject's end ends it with no end record.
+#[derive(Default)]
+struct LevelWaits {
+    /// The open waits: each one's subject, the cycle of its begin, and the cycle of its last report.
+    open: HashMap<WaitKey, (Subject, u64, u64)>,
+    /// Each subject's open waits.
+    waiting: HashMap<Subject, HashSet<WaitKey>>,
+    /// Each subject with open waits, and the last cycle in which an event assigned one of its fields.
+    assigned: HashMap<Subject, u64>,
+}
+
+impl LevelWaits {
+    /// Removes the waits whose last report was before `cycle` − 1, and returns their ends, each (cycle, wait), in
+    /// increasing order of cycle: each ends in the cycle after its last report, which had none.
+    fn ends_before(&mut self, cycle: u64) -> Vec<(u64, WaitKey)> {
+        let mut gone: Vec<(u64, WaitKey)> =
+            self.open.iter().filter(|(_, w)| w.2 + 1 < cycle).map(|(key, w)| (w.2 + 1, key.clone())).collect();
+        gone.sort();
+        for (_, key) in &gone {
+            self.forget(key);
+        }
+        gone
+    }
+
+    /// Takes the events of `cycle`, the next complete cycle, after `ends_before(cycle)`, in site order, each with its
+    /// wait if its site blocks. Returns the waits that end in it, and keeps in `held` the events to write.
+    fn complete(&mut self, cycle: u64, held: &mut Vec<Held>, sites: &[SiteInfo]) -> Vec<WaitKey> {
+        let reported: HashSet<&WaitKey> = held.iter().filter_map(|h| h.wait.as_ref()).collect();
+        let mut ends: Vec<WaitKey> = self.open.keys().filter(|key| !reported.contains(key)).cloned().collect();
+        for key in &ends {
+            self.forget(key);
+        }
+        held.retain(|h| {
+            let (Some(key), Some(subject)) = (&h.wait, h.subject) else { return true };
+            match self.open.get_mut(key) {
+                None => {
+                    self.open.insert(key.clone(), (subject, cycle, cycle));
+                    self.waiting.entry(subject).or_default().insert(key.clone());
+                    true
+                }
+                Some(wait) if wait.2 < cycle => {
+                    wait.2 = cycle;
+                    if self.assigned.get(&subject).is_some_and(|&at| at > wait.1) {
+                        wait.1 = cycle;
+                        ends.push(key.clone());
+                        true
+                    } else {
+                        false
+                    }
+                }
+                Some(_) => false,
+            }
+        });
+        for h in held.iter() {
+            if let Some(subject) = h.subject {
+                if h.assigns && self.waiting.contains_key(&subject) {
+                    self.assigned.insert(subject, cycle);
+                }
+                if sites[h.site as usize].ends {
+                    for key in self.waiting.remove(&subject).unwrap_or_default() {
+                        self.open.remove(&key);
+                    }
+                    self.assigned.remove(&subject);
+                }
+            }
+        }
+        ends
+    }
+
+    /// Removes the open wait `key`, and its subject's last assignment once the subject has no open waits.
+    fn forget(&mut self, key: &WaitKey) {
+        let (subject, _, _) = self.open.remove(key).expect("the wait is open");
+        let waits = self.waiting.get_mut(&subject).expect("its subject waits");
+        waits.remove(key);
+        if waits.is_empty() {
+            self.waiting.remove(&subject);
+            self.assigned.remove(&subject);
+        }
+    }
+}
+
+/// A wait the encoder has begun: the number of the event that began it, or `None` while that is unwritten, and that
+/// event, to write it at the window's first cycle.
+struct OpenWait {
+    begin: Option<u64>,
+    event: Held,
+    bytes: Vec<u8>,
 }
 
 /// The writer's state, shared by the `Writer` and every handle.
@@ -447,24 +559,37 @@ struct Inner {
     /// The event being recorded.
     scratch: Vec<u8>,
     registered: Vec<Registration>,
-    /// Each site's event name, as `instruction.fetch`, for messages.
-    site_names: Vec<String>,
-    /// For a coalescing writer, each blocking site's event, numbered by its first site, and `None` for other sites;
-    /// empty for a writer that does not coalesce.
-    blocking_events: Vec<Option<u32>>,
-    /// The keys of the blocking records of `blocking_cycle`, the last cycle appended: each one's event, and its
-    /// encoding after the site's code.
-    blocking: HashSet<(u32, Vec<u8>)>,
-    /// The keys of the cycle being appended, kept to reuse its allocation.
-    blocking_seen: HashSet<(u32, Vec<u8>)>,
-    blocking_cycle: Option<u64>,
+    sites: Vec<SiteInfo>,
+    /// The last cycle an event was recorded at, and the last cycle written, in any chunk.
+    last_recorded: Option<u64>,
+    last_written: Option<u64>,
+    level: LevelWaits,
+    /// The encoder's open waits, each subject's, and the number of events written.
+    waits: HashMap<WaitKey, OpenWait>,
+    waiting: HashMap<Subject, HashSet<WaitKey>>,
+    written: u64,
+    /// Whether a cycle of the window has been appended, and whether the window's stop cycle is complete and written.
+    window_begun: bool,
+    window_ended: bool,
 }
 
-/// One cycle's events: their encodings back to back, and each one's site and place.
+/// One cycle's events: their encodings back to back, and each one's place and what the level form needs of it.
 #[derive(Default)]
 struct CycleEvents {
     bytes: Vec<u8>,
-    events: Vec<(u32, u32, u32)>,
+    events: Vec<Held>,
+}
+
+/// One event a cycle holds: its site, the place of its encoding, its subject, the wait it reports if its site blocks,
+/// and whether it assigns one of its subject's fields.
+#[derive(Clone)]
+struct Held {
+    site: u32,
+    start: u32,
+    len: u32,
+    subject: Option<Subject>,
+    wait: Option<WaitKey>,
+    assigns: bool,
 }
 
 impl Inner {
@@ -505,7 +630,13 @@ impl Inner {
 
     /// Takes the scratch buffer's event, at `site` and `cycle`. An ordered writer holds one cycle, `latest`, and first
     /// advances to the event's cycle when it is a later one; an unordered writer holds its cycles in `pending`.
-    fn commit(&mut self, site: u32, cycle: u64) {
+    fn commit(&mut self, site: u32, cycle: u64, subject: Option<u64>, assigns: bool) {
+        let info = &self.sites[site as usize];
+        let subject = info.object.zip(subject);
+        // A blocking record's wait: its event, then its encoding after the site's code.
+        let code = varint_len(u64::from(site) + FIRST_SITE_CODE);
+        let wait = info.blocking.map(|event| (event, self.scratch[code..].to_vec()));
+        self.last_recorded = Some(self.last_recorded.map_or(cycle, |last| last.max(cycle)));
         let held = if self.ordered {
             if self.latest.as_ref().is_none_or(|(c, _)| *c != cycle) {
                 self.advance_to(cycle);
@@ -521,113 +652,165 @@ impl Inner {
         };
         let start = held.bytes.len() as u32;
         held.bytes.extend_from_slice(&self.scratch);
-        held.events.push((site, start, self.scratch.len() as u32));
+        held.events.push(Held { site, start, len: self.scratch.len() as u32, subject, wait, assigns });
     }
 
-    /// Appends the cycles held before `cycle`, in order, and moves the waterline to it.
+    /// Appends the cycles held before `cycle`, in order, and the ends of the waits that no longer hold in them, and
+    /// moves the waterline to it. Once the window's stop cycle is complete, writes its chunks and its last cycle.
     fn advance_to(&mut self, cycle: u64) {
         if self.latest.as_ref().is_some_and(|(c, _)| *c < cycle) {
             let (c, events) = self.latest.take().expect("checked");
-            self.append(c, events);
+            self.complete(c, events);
         }
         while let Some(entry) = self.pending.first_entry() {
             if *entry.key() >= cycle {
                 break;
             }
             let (c, events) = entry.remove_entry();
-            self.append(c, events);
+            self.complete(c, events);
+        }
+        self.ends_before(cycle);
+        if let Some(stop) = self.window_stop
+            && stop < cycle
+            && !self.window_ended
+        {
+            self.window_ended = true;
+            self.write_last(stop);
         }
         self.waterline = self.waterline.max(cycle);
     }
 
-    /// Appends one cycle's events, in site order and one site's in recording order, to the chunk, if the recording
-    /// window holds the cycle, and writes the chunk once it reaches its size. A coalescing writer first leaves out
-    /// repeated blocking records, only within the window, so it starts afresh at the window's first cycle, and appends
-    /// nothing for a cycle left with none. Once the window's last cycle is reached, its chunk is written at once. A
-    /// cycle that would make the chunk's payload pass 4 GiB, the most its header can give, ends the trace after the
-    /// chunk of the cycles before it, as a write error does.
-    fn append(&mut self, cycle: u64, mut held: CycleEvents) {
-        let holds = self.window_start.is_some_and(|start| start <= cycle)
+    /// Appends the complete cycle `cycle`, after the ends of the cycles before it, with the ends the level form finds
+    /// in it and the events it keeps, in site order and one site's in recording order.
+    fn complete(&mut self, cycle: u64, mut held: CycleEvents) {
+        self.ends_before(cycle);
+        // In site order, so that the first site to report a wait in a cycle begins it.
+        held.events.sort_by_key(|h| h.site);
+        let ends = self.level.complete(cycle, &mut held.events, &self.sites);
+        self.append(cycle, &ends, &mut held);
+        held.bytes.clear();
+        held.events.clear();
+        self.spare.push(held);
+    }
+
+    /// Appends the ends that the level form finds before `cycle`, each in a cycle of its own ends.
+    fn ends_before(&mut self, cycle: u64) {
+        let ends = self.level.ends_before(cycle);
+        let mut at = 0;
+        while at < ends.len() {
+            let c = ends[at].0;
+            let keys: Vec<WaitKey> = ends[at..].iter().take_while(|(e, _)| *e == c).map(|(_, k)| k.clone()).collect();
+            at += keys.len();
+            self.append(c, &keys, &mut CycleEvents::default());
+        }
+    }
+
+    /// Appends `cycle`, a later cycle than any appended, with the waits `ends` ends and its events in `held`, in site
+    /// order and one site's in recording order: the encoder ends the waits, begins those of the events from blocking
+    /// sites, and ends its subjects' waits after an event that ends them, and writes what the recording window holds.
+    /// An end names its wait's begin by how many events back it is, so the ends of waits whose begin was never written
+    /// are left out. At the window's first cycle, the waits begun before it that still hold are written again, as their
+    /// begins. The chunk is written once it reaches its size, and at once at the window's last cycle. A cycle that would
+    /// make the chunk's payload pass 4 GiB, the most its header can give, ends the trace after the chunk of the cycles
+    /// before it, as a write error does.
+    fn append(&mut self, cycle: u64, ends: &[WaitKey], held: &mut CycleEvents) {
+        let window = self.window_start.is_some_and(|start| start <= cycle)
             && self.window_stop.is_none_or(|stop| cycle <= stop);
-        let last = self.window_stop.is_some_and(|stop| cycle >= stop);
-        if !holds {
-            held.bytes.clear();
-            held.events.clear();
-            self.spare.push(held);
-            if last {
-                self.write_chunk();
+        let mut begins = Vec::new();
+        for key in ends {
+            let Some(wait) = self.waits.remove(key) else { continue };
+            if let Some(subject) = wait.event.subject
+                && let Some(waits) = self.waiting.get_mut(&subject)
+            {
+                waits.remove(key);
             }
+            if window && let Some(begin) = wait.begin {
+                begins.push(begin);
+            }
+        }
+        begins.sort_unstable();
+        let mut payload = Vec::new();
+        for begin in begins {
+            varint(&mut payload, END_CODE);
+            varint(&mut payload, self.written - begin);
+        }
+        if window && !self.window_begun {
+            self.window_begun = true;
+            let unwritten: Vec<WaitKey> =
+                self.waits.iter().filter(|(_, w)| w.begin.is_none()).map(|(key, _)| key.clone()).collect();
+            for key in unwritten {
+                let wait = self.waits.remove(&key).expect("listed");
+                let start = held.bytes.len() as u32;
+                held.bytes.extend_from_slice(&wait.bytes);
+                held.events.push(Held { start, ..wait.event });
+            }
+            held.events.sort_by_key(|h| h.site);
+        }
+        for h in &held.events {
+            let bytes = &held.bytes[h.start as usize..(h.start + h.len) as usize];
+            if let (Some(key), Some(subject)) = (&h.wait, h.subject) {
+                let begin = window.then_some(self.written);
+                self.waits.insert(key.clone(), OpenWait { begin, event: h.clone(), bytes: bytes.to_vec() });
+                self.waiting.entry(subject).or_default().insert(key.clone());
+            }
+            if window {
+                payload.extend_from_slice(bytes);
+                self.written += 1;
+            }
+        }
+        for h in &held.events {
+            if let Some(subject) = h.subject
+                && self.sites[h.site as usize].ends
+            {
+                for key in self.waiting.remove(&subject).unwrap_or_default() {
+                    self.waits.remove(&key);
+                }
+            }
+        }
+        if !window || payload.is_empty() {
             return;
         }
-        // Recorded in site order already, the encodings are back to back in the trace's order.
-        let in_order = held.events.is_sorted_by_key(|&(site, _, _)| site);
-        if !in_order {
-            held.events.sort_by_key(|&(site, _, _)| site);
-        }
-        let recorded = held.events.len();
-        self.coalesce(cycle, &mut held);
         let marker = self.chunk_cycle.map_or(0, |_| 1 + varint_len(cycle - self.chunk_last));
-        let bytes: usize = held.events.iter().map(|&(_, _, len)| len as usize).sum();
-        if self.chunk.len() + marker + bytes > u32::MAX as usize {
+        if self.chunk.len() + marker + payload.len() > u32::MAX as usize {
             self.write_chunk();
             self.fail(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("cycle {cycle} would make a chunk's payload pass 4 GiB, the most a chunk holds"),
             ));
-            held.events.clear();
+            return;
         }
-        if !held.events.is_empty() {
-            match self.chunk_cycle {
-                None => self.chunk_cycle = Some(cycle),
-                Some(_) => {
-                    varint(&mut self.chunk, CYCLE_CODE);
-                    varint(&mut self.chunk, cycle - self.chunk_last);
-                }
-            }
-            self.chunk_last = cycle;
-            if in_order && held.events.len() == recorded {
-                self.chunk.extend_from_slice(&held.bytes);
-            } else {
-                for &(_, start, len) in &held.events {
-                    self.chunk
-                        .extend_from_slice(&held.bytes[start as usize..(start + len) as usize]);
-                }
+        match self.chunk_cycle {
+            None => self.chunk_cycle = Some(cycle),
+            Some(_) => {
+                varint(&mut self.chunk, CYCLE_CODE);
+                varint(&mut self.chunk, cycle - self.chunk_last);
             }
         }
-        held.bytes.clear();
-        held.events.clear();
-        self.spare.push(held);
-        if last || self.chunk.len() >= self.chunk_bytes {
+        self.chunk_last = cycle;
+        self.last_written = Some(cycle);
+        self.chunk.extend_from_slice(&payload);
+        if self.window_stop.is_some_and(|stop| cycle >= stop) || self.chunk.len() >= self.chunk_bytes {
             self.write_chunk();
         }
     }
 
-    /// Removes `cycle`'s repeated blocking records from `held`, whose events are in site order. A blocking record is
-    /// repeated when an identical one, the same event, subject, and values from any site, came earlier in this cycle or
-    /// in the cycle before, whether that one was written or itself left out. Cycles are appended in increasing order,
-    /// so the cycle before is the last one appended or, if that is an earlier one, had no events. Does nothing for a
-    /// writer that does not coalesce.
-    fn coalesce(&mut self, cycle: u64, held: &mut CycleEvents) {
-        if self.blocking_events.is_empty() {
+    /// Writes the trace's last cycle, `cycle`, as a final empty chunk, after the chunk being built, unless it is the
+    /// last cycle written; nothing is written after it.
+    fn write_last(&mut self, cycle: u64) {
+        self.write_chunk();
+        if self.last_written.is_some_and(|last| cycle <= last) {
             return;
         }
-        if self.blocking_cycle.and_then(|c| c.checked_add(1)) != Some(cycle) {
-            self.blocking.clear();
+        if !self.failed
+            && let Some(out) = self.out.as_mut()
+        {
+            let mut header = [0u8; 12];
+            header[..8].copy_from_slice(&cycle.to_le_bytes());
+            if let Err(e) = out.write_all(&header) {
+                self.fail(e);
+            }
         }
-        self.blocking_seen.clear();
-        let (events, bytes) = (&mut held.events, &held.bytes);
-        events.retain(|&(site, start, len)| {
-            let Some(event) = self.blocking_events[site as usize] else {
-                return true;
-            };
-            let code = varint_len(u64::from(site) + FIRST_SITE_CODE);
-            let key = (event, bytes[start as usize + code..(start + len) as usize].to_vec());
-            let repeated = self.blocking.contains(&key) || self.blocking_seen.contains(&key);
-            self.blocking_seen.insert(key);
-            !repeated
-        });
-        std::mem::swap(&mut self.blocking, &mut self.blocking_seen);
-        self.blocking_cycle = Some(cycle);
+        self.last_written = Some(cycle);
     }
 
     /// Writes the chunk, if it has events: its first cycle, its length, and its payload.
@@ -674,15 +857,29 @@ impl Inner {
         self.error.take().map_or(Ok(()), Err)
     }
 
-    /// Appends every cycle held, writes the last chunk, and closes the trace. Returns the run's first write error.
+    /// Appends every cycle held, writes the last chunk, and closes the trace. The trace's last cycle is the later of
+    /// the last recorded and the one before the waterline; a wait still open there is left open, and the trace ends
+    /// with that cycle, as a final empty chunk, when it is after the last cycle written. Returns the run's first write
+    /// error.
     fn close(&mut self) -> io::Result<()> {
         if self.closed {
             return Ok(());
         }
-        self.advance_to(u64::MAX);
-        // Events at cycle u64::MAX, the one cycle advance_to cannot pass.
-        if let Some((cycle, events)) = self.latest.take().or_else(|| self.pending.pop_first()) {
-            self.append(cycle, events);
+        let last = match self.waterline {
+            0 => self.last_recorded,
+            w => Some(self.last_recorded.map_or(w - 1, |recorded| recorded.max(w - 1))),
+        };
+        if let Some(last) = last {
+            self.advance_to(last.saturating_add(1));
+            // Events at cycle u64::MAX, the one cycle advance_to cannot pass.
+            if let Some((cycle, events)) = self.latest.take().or_else(|| self.pending.pop_first()) {
+                self.complete(cycle, events);
+            }
+            let holds = self.window_start.is_some_and(|start| start <= last)
+                && self.window_stop.is_none_or(|stop| last <= stop);
+            if holds && !self.window_ended {
+                self.write_last(last);
+            }
         }
         self.write_chunk();
         self.closed = true;

@@ -5,7 +5,7 @@ package eventtrace.examples.collections
 import chisel3._
 import chisel3.util.PopCount
 import circt.stage.ChiselStage
-import eventtrace.{EventTrace, Utils}
+import eventtrace.EventTrace
 import eventtrace.EventTrace.syntax._
 
 import java.nio.file.{Files, Paths}
@@ -94,9 +94,8 @@ class Pipeline extends Module {
       i.event("squash") { active.remove(i); i.abort(by = br) }
     }
   }
-  // Site 5: an object reference as a field, naming what blocks the subject.
-  val stallBegins = Utils.rising(stall)
-  when (stallBegins) {
+  // Site 5: an object reference as a field, naming what blocks the subject, in every cycle of the stall.
+  when (stall) {
     val waiting = active.where(_.stage === Stage.Decode).only
     val blocker = active.where(_.stage === Stage.Execute).only
     waiting.event("stall") { waiting.blocked(by = blocker) }

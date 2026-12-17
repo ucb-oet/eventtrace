@@ -17,9 +17,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.1.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v5.0.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v4.1.0#subdirectory=software/python"
+uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v5.0.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -129,17 +129,14 @@ with its type. `*args` and `**kwargs` are not allowed. The event's name is the o
 - A field with the name of one of the subject's fields records it, from the next cycle, and has its type. A `Field`
   is read from the object, as `pc` in `fetch`. An `Extra` field is a parameter, with or without a default, as `stage`
   in `issue`, or a constant given to `@event`, as `stage=Stage.Fetch` in `fetch`.
-- `blocks=True` says that the event finds its subject blocked, waiting rather than making progress. Record it when the
-  wait begins, and again only if its cause changes, or in every cycle of the wait with a writer opened with
-  `coalesce_blocking=True`; the subject's next change of the stage that the view draws, or its end, ends the wait. A
-  field with `Role.BLOCKED_BY` names what it waits on:
+- `blocks=True` says that the event finds its subject blocked, waiting rather than making progress. Record it in every
+  cycle the wait holds; the writer writes where each wait begins and ends, as [Waits](producers.md#waits) describes.
+  Only an object's event blocks. A field with `Role.BLOCKED_BY` names what it waits on:
 
   ```python
   @event(blocks=True)
   def stall(self, cycle: int, by: Annotated[Id[Instruction] | None, Role.BLOCKED_BY] = None): ...
   ```
-
-  [The manifest's `blocks`](../formats.md#the-manifest) gives the exact rule, which every producer shares.
 
 ## Sources without a subject
 
@@ -176,9 +173,6 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
 - The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default and at least 1, at the end of
   a cycle. The writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends
   without `close()` loses at most those.
-- `coalesce_blocking=True` lets the model record a wait in every cycle it holds: the writer keeps only the blocking
-  events where each wait begins or changes, as [Coalescing blocking events](producers.md#coalescing-blocking-events)
-  describes. It is off by default.
 - `windowed=True` starts the writer with its [recording window](producers.md#recording-window) closed. The model
   opens it with `writer.start_window(cycle)` and closes it with `writer.stop_window(cycle)`, both cycles written, as
   in `if pc == roi_begin: writer.start_window(cycle)`. Without `windowed`, the window is open from the first cycle,
@@ -227,7 +221,7 @@ When the writer opens:
 - that an event has at most 64 optional fields;
 - that every `Id` field's type is registered;
 - that declarations of one object type, event, or enum name agree;
-- that a counter event has one `Counter` field and no subject, and a lifecycle event a subject;
+- that a counter event has one `Counter` field and no subject, and a lifecycle or blocking event a subject;
 - that no class is registered twice under one scope, that `design` names a file, without a `/`, that the trace and
   the manifest have different paths, and that `chunk_bytes` is at least 1.
 
@@ -239,8 +233,8 @@ raises before recording anything, so the trace stays as it was.
 Under `python -O`, which clears `__debug__`, the writer skips the checks of values and identities, and a wrong one
 makes a trace the reader refuses. It still checks the rest.
 
-The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, and
-that an object is created before its other events and has none after it ends.
+The producer keeps no state of the objects, beyond the waits they report, so the model guarantees the rest: that IDs
+are unique within a type, and that an object is created before its other events and has none after it ends.
 
 ## Converting a recording
 

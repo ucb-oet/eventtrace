@@ -7,11 +7,12 @@
 //! normally, and the field naming its parent. Rows are in parent order: objects created before the trace begins
 //! first, by type and ID, then the others in the order they were created; each followed by its children, the objects
 //! naming it as their parent, in the same order. An object whose parent is not in the file is a root. An object set
-//! to a stage at cycle c is in it from cycle c+1, and one destroyed at cycle c leaves after cycle c. Stage residence
-//! lasts until a later transition and does not imply blocking. An object created at cycle c is drawn in c only in the
-//! stage the view gives its create event, which the stage it enters continues when the two are the same. A row's
-//! fields are the object's const fields, as its create event set them, or, with a manifest that does not list the
-//! object's fields, every field its create event set; the stage is left out either way.
+//! to a stage at cycle c is in it from cycle c+1, and one destroyed at cycle c leaves after cycle c. An object created
+//! at cycle c is drawn in c only in the stage the view gives its create event, which the stage it enters continues
+//! when the two are the same. An object's blocked cycles are those that any of its waits holds, whatever its stage;
+//! each run of them within a stage segment starts a display segment of that stage, whose `held` counts the run. A
+//! row's fields are the object's const fields, as its create event set them, or, with a manifest that does not list
+//! the object's fields, every field its create event set; the stage is left out either way.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -20,7 +21,7 @@ use std::path::PathBuf;
 use eventtrace_reader::manifest::{FieldSchema, FieldType, Lifecycle, Property, Role};
 use eventtrace_reader::objects::Key;
 use eventtrace_reader::text;
-use eventtrace_reader::{Error, Event, Events, Manifest, Result, Value};
+use eventtrace_reader::{Error, Event, Events, Manifest, Record, Result, Value, Waits};
 use indexmap::IndexMap;
 use prost::Message;
 
@@ -118,20 +119,45 @@ struct Origin<'a> {
 fn convert<W: Write>(
     views: &[View],
     manifest: &Manifest,
-    events: impl Iterator<Item = Result<Event>>,
+    records: impl Iterator<Item = Result<Record>>,
     title: String,
     mut out: W,
 ) -> Result<()> {
-    // The whole file is one message, so the drawn objects' events are read first.
+    // The whole file is one message, so the drawn objects' events and waits are read first.
     let (mut first, mut last) = (None, None);
-    let mut mine = Vec::new();
-    for event in events {
-        let event = event?;
-        first.get_or_insert(event.cycle);
-        last = Some(event.cycle);
-        if Key::subject(manifest, &event).is_some_and(|key| views.iter().any(|v| v.object == key.object_type)) {
+    let mut mine: Vec<Event> = Vec::new();
+    let mut waits = Waits::new(manifest);
+    let mut ended = Vec::new();
+    for record in records {
+        let record = record?;
+        first.get_or_insert(record.cycle());
+        last = Some(record.cycle());
+        ended.extend(waits.record(&record));
+        if let Record::Event(event) = record
+            && Key::subject(manifest, &event).is_some_and(|key| views.iter().any(|v| v.object == key.object_type))
+        {
             mine.push(event);
         }
+    }
+    ended.extend(waits.finish());
+    // Each drawn object's blocked cycles, as runs [from, to) in increasing order: the union of its waits.
+    let mut blocked: HashMap<Key, Vec<(u64, u64)>> = HashMap::new();
+    for wait in &ended {
+        let Some(key) = Key::subject(manifest, &wait.begin) else { continue };
+        if views.iter().any(|v| v.object == key.object_type) && wait.from < wait.to {
+            blocked.entry(key).or_default().push((wait.from, wait.to));
+        }
+    }
+    for runs in blocked.values_mut() {
+        runs.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(runs.len());
+        for &(from, to) in runs.iter() {
+            match merged.last_mut() {
+                Some(last) if from <= last.1 => last.1 = last.1.max(to),
+                _ => merged.push((from, to)),
+            }
+        }
+        *runs = merged;
     }
 
     let mut texts = Texts { index: IndexMap::from([(String::new(), 0)]) };
@@ -309,7 +335,7 @@ fn convert<W: Write>(
                 _ => 0,
             });
         }
-        // Reassigning the same stage does not begin another residence or clear a stall.
+        // Reassigning the same stage does not begin another residence.
         let mut segments: Vec<pb::Segment> = Vec::new();
         for segment in row.segments.drain(..) {
             if row.end.is_some_and(|end| segment.from >= end) { continue; }
@@ -317,27 +343,26 @@ fn convert<W: Write>(
                 segments.push(segment);
             }
         }
-        // A blocked suffix is represented by another display segment of the same
-        // stage, whose held prefix covers the remaining residence. This uses v1
-        // unchanged; only actual stage changes clear a stall.
+        // Each run of blocked cycles within a stage segment starts a display segment of the same stage, whose held
+        // prefix is the run; the cycles after it, up to the next run or stage, are not held.
+        let runs = blocked.get(key).map(Vec::as_slice).unwrap_or_default();
         let mut displayed = Vec::new();
         for (i, segment) in segments.iter().enumerate() {
             let to = segments.get(i + 1).map(|s| s.from).or(row.end).unwrap_or(last.unwrap_or(0) + 1);
-            // A block observes this cycle. The edge that makes progress is the
-            // final cycle of the residence, and is not itself held. An open wait
-            // has no such progress edge and extends through the recorded window.
-            let closes = i + 1 < segments.len() || row.end.is_some();
-            let held_to = if closes { to.saturating_sub(1) } else { to };
-            let blocked_from = row.events.iter()
-                .filter(|e| manifest.sites[e.site as usize].blocks)
-                .map(|e| e.cycle)
-                .find(|&from| from >= segment.from && from < held_to);
-            match blocked_from {
-                Some(from) => {
-                    if from > segment.from { displayed.push(segment.clone()); }
-                    displayed.push(pb::Segment { from, stage: segment.stage, held: held_to - from });
+            let within = runs.iter().filter_map(|&(from, until)| {
+                let (from, until) = (from.max(segment.from), until.min(to));
+                (from < until).then_some((from, until))
+            });
+            let mut first = true;
+            for (from, until) in within {
+                if first && from > segment.from {
+                    displayed.push(*segment);
                 }
-                None => displayed.push(segment.clone()),
+                displayed.push(pb::Segment { from, stage: segment.stage, held: until - from });
+                first = false;
+            }
+            if first {
+                displayed.push(*segment);
             }
         }
         row.segments = displayed;

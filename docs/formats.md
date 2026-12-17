@@ -10,8 +10,8 @@ when), names what the trace's numbers refer to: each site's event, each event's 
 enums.
 
 To read traces from Rust, use the reader's library rather than parsing them yourself. It is the `eventtrace-reader`
-crate in `reader/`, imported as `eventtrace_reader`: `Manifest::load` reads a manifest, and `Events::open` reads a trace
-with it, one decoded event at a time.
+crate in `reader/`, imported as `eventtrace_reader`: `Manifest::load` reads a manifest, `Events::open` reads a trace
+with it, one decoded record at a time, and `Waits` pairs the records that begin and end each wait.
 
 ## Bundles
 
@@ -75,29 +75,18 @@ views use as the order of an enum's stages:
 
 `sites`: one line per site, mapping the site ID that every event carries to its event name, its module's instance
 path, and its source location. `instance` and `source` are optional: a producer whose sites have no single place in
-the design leaves them out. A site whose records find their subject blocked has `"blocks": true`:
+the design leaves them out. A site whose records find their subject blocked, and so begin [waits](#waits), has
+`"blocks": true`:
 
 ```json
 {"site_id": 0, "event_name": "fetch.lookup", "instance": "TestHarness.chiptop0.system.tile_prci_domain.element_reset_domain.rockettile.frontend", "source": "generators/rocket-chip/src/main/scala/rocket/Frontend.scala:399"}
 ```
 
-`blocks: true` observes blocking during the event's own cycle `c`. Unlike an
-object-field assignment, this observation is not delayed to `c+1`. Emit once on
-entering a wait, or when its cause changes; repeated observations coalesce.
-Blocking clears on an actual change of the view's stage field or on object
-termination. Reassigning the same stage leaves it active. The cycle containing
-the stage-changing or ending event is the progress/departure cycle and is not
-counted as held; its field/lifetime effects still take effect from `c+1`.
-For example, blocking observed at 3 and issue at 6 yields held cycles 3, 4, 5,
-with the next stage starting at 7. No separate resume event is required. A wait
-without a closing transition is drawn through the recorded window. This rule is
-shared by all producers.
-
 ## The trace
 
 A trace is an ETBF file, written as the simulation runs: a header, then chunks of records. Records carry no field
-names or tags, since the manifest gives each site's layout, and no cycle per event, since each cycle's events follow
-a cycle marker.
+names or tags, since the manifest gives each site's layout, and no cycle per record, since each cycle's records
+follow a cycle marker. A record is an event, or the end of a [wait](#waits).
 
 Integers are either fixed-size, little-endian, or varints: unsigned LEB128, seven bits per byte from the lowest, with
 the top bit set on every byte but the last, at most 10 bytes, and a value that fits 64 bits.
@@ -109,7 +98,7 @@ The first 40 bytes:
 | Bytes | Contents |
 |---|---|
 | 0–5 | The magic, the ASCII text `UCBOET`. |
-| 6–7 | The format's version, 2, as a 16-bit integer. |
+| 6–7 | The format's version, 3, as a 16-bit integer. |
 | 8–39 | The SHA-256 of the manifest file's bytes, exactly as written, as 32 bytes. |
 
 A reader refuses a trace with another magic or version, or whose hash does not match its manifest.
@@ -120,21 +109,29 @@ The rest of the file is chunks, one after another. A chunk is a 12-byte header a
 
 | Bytes | Contents |
 |---|---|
-| 0–7 | The cycle of the chunk's first events, as a 64-bit integer. |
+| 0–7 | The cycle of the chunk's first records, as a 64-bit integer. |
 | 8–11 | The payload's length in bytes, as a 32-bit integer. |
 
-A chunk holds at least one event and ends at the end of a cycle, so a cycle's events are never split between chunks,
-and a reader can decode any chunk by itself. A reader can also skip a chunk by its length, to find the one holding a
-given cycle without decoding the others. The writer chooses the chunks' sizes; a writer keeps one chunk in memory
-until it is complete, so a small size, such as 1 MiB, also bounds what a crash loses.
+A chunk holds at least one record and ends at the end of a cycle, so a cycle's records are never split between
+chunks, and a reader can decode any chunk by itself; pairing an end with the event that began its wait takes the
+chunks before it. A reader can also skip a chunk by its length, to find the one holding a given cycle without decoding
+the others. The writer chooses the chunks' sizes; a writer keeps one chunk in memory until it is complete, so a small
+size, such as 1 MiB, also bounds what a crash loses.
+
+The last chunk alone may have an empty payload. Its cycle, after the last cycle of the chunks before it, is the
+trace's last cycle: the last cycle its writer completed, when no record of it was written. Writers write it when they
+close the trace, and when the recording window stops.
 
 ### Records
 
 A payload is a sequence of records, each starting with a varint code:
 
-- `0`, a cycle marker, followed by a varint Δ of at least 1: the events after it are at the previous cycle plus Δ.
-  A payload starts with an event, at the chunk's cycle.
-- `1`, `2`, and `3` are reserved. A reader refuses a trace with one.
+- `0`, a cycle marker, followed by a varint Δ of at least 1: the records after it are at the previous cycle plus Δ.
+  A payload starts with a record other than a cycle marker, at the chunk's cycle.
+- `1`, the end of a wait, followed by a varint d of at least 1: with N events before it in the trace, it ends the
+  wait that event N − d began. It is not an event, and takes no number. A cycle's ends come before its events, in the
+  order of the events that began their waits, and a cycle may hold ends only.
+- `2` and `3` are reserved. A reader refuses a trace with one.
 - Any other code `c` is an event of the site `c − 4`, which the manifest must list, followed by:
   1. its subject's ID, as a varint, if the event has a subject;
   2. its absent mask, as a varint, if the event has optional fields: bit j is set when its j-th optional field, in
@@ -149,8 +146,10 @@ Cycles increase through the trace, and each appears once. Every value fits its f
 
 Event IDs are not stored. Events are numbered from 0 in the order the trace holds them, through the whole trace.
 
-A reader refuses a trace that breaks a rule of this section, of its chunks, or of its varints. It gives the events
-before the first record that breaks one, and then stops with an error.
+A reader refuses a trace that breaks a rule of this section, of its chunks, or of its varints. That includes an end
+whose d is 0 or more than the events before it, an end naming an event that began no wait still open (one not from a
+blocking site, or whose wait an end or its subject's end already ended), and an end after an event of its cycle. It
+gives the records before the first record that breaks one, and then stops with an error.
 
 A trace may end in the middle of a chunk, if its simulation stopped without finishing it. A reader decodes the
 chunk's complete records and reports that the trace is cut off. A trace may also be compressed as a whole, with gzip
@@ -170,6 +169,25 @@ or zstd; readers detect it by its first bytes.
 - A trace may hold only a window of the simulation. Objects keep the IDs they had from the start of the simulation,
   and an object created before the window appears without its create event, so a reader only knows the fields that
   later events give.
+
+### Waits
+
+A wait is a time its subject is blocked: waiting, rather than making progress. The trace and the manifest alone say
+when, whatever a view draws.
+
+- A wait is identified by its subject, its blocking event's name, and that event's field values, from any site of the
+  event with `"blocks": true`. A record from such a site begins a wait, and holds from its cycle on.
+- An end at cycle e ends the wait whose beginning it names: the wait holds through cycle e − 1.
+- An event at cycle c that completes or aborts a subject ends the subject's open waits at c + 1, with no end.
+- A wait still open when the trace ends holds through the trace's last cycle: the cycle of the final empty chunk, if
+  the trace has one, else the last cycle decoded. This holds alike for a trace closed normally, one cut off, and one
+  whose recording window stopped.
+- A subject is blocked in exactly the cycles that any of its waits holds. Stages take no part: a wait goes on across a
+  change of stage, and a stage need not end one.
+
+A producer reports a wait in every cycle it holds, and its writer writes the first report, which begins the wait, and
+an end in the first cycle without one, as [Waits](software/producers.md#waits) describes for every writer. A wait
+begun before a recording window opens and still holding there is written at the window's first cycle.
 
 ## Optional metadata from software producers
 

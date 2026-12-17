@@ -17,7 +17,7 @@ by its tag, to the model's `Cargo.toml`:
 
 ```toml
 [dependencies]
-eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v4.1.0" }
+eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v5.0.0" }
 ```
 
 To work on the crate itself, depend on an EventTrace checkout instead, as
@@ -121,17 +121,14 @@ parameter is a field. The event's name is the object type's name and the method'
   held field, `#[field]` or `#[parent]`, is read from the object, as `pc` in `fetch`. An extra field is a parameter,
   as `stage` in `issue`, or a constant given to `#[event]`, as `stage = Stage::Fetch` in `fetch`.
 - Any other parameter is a field of the event alone. `#[width(n)]` narrows it.
-- `#[event(blocks)]` says that the event finds its subject blocked, waiting rather than making progress. Record it when
-  the wait begins, and again only if its cause changes, or in every cycle of the wait with a writer opened with
-  `.coalesce_blocking()`; the subject's next change of the stage that the view draws, or its end, ends the wait. A
-  field marked `#[blocked_by]` names what it waits on:
+- `#[event(blocks)]` says that the event finds its subject blocked, waiting rather than making progress. Record it in
+  every cycle the wait holds; the writer writes where each wait begins and ends, as [Waits](producers.md#waits)
+  describes. Only an object's event blocks. A field marked `#[blocked_by]` names what it waits on:
 
   ```rust
   #[event(blocks)]
   fn stall(&self, cycle: u64, #[blocked_by] by: Option<Id<Instruction>>);
   ```
-
-  [The manifest's `blocks`](../formats.md#the-manifest) gives the exact rule, which every producer shares.
 - A field marked `#[aborted_by]` names the object that aborted the subject.
 
 The macro replaces the trait with a struct of its name, the plain handle, and gives the object `et()`, which the
@@ -181,9 +178,6 @@ registers.write(7, 3, 0x2a); // at cycle 7, register 3 holds 0x2a
   trait before the trace opens: the trace's header holds a hash of the manifest, so no declaration can be added during
   the run.
 - `.unordered()` makes the writer unordered, as [Timing](#timing) describes.
-- `.coalesce_blocking()` lets the model record a wait in every cycle it holds: the writer keeps only the blocking
-  events where each wait begins or changes, as [Coalescing blocking events](producers.md#coalescing-blocking-events)
-  describes. It is off by default.
 - `.chunk_bytes(n)` sets the chunk size, 1 MiB by default; a size of 0 counts as 1.
 - `.windowed()` starts the writer with its [recording window](producers.md#recording-window) closed. The model opens
   it with `writer.start_window(cycle)` and closes it with `writer.stop_window(cycle)`, both cycles written, as in
@@ -239,7 +233,7 @@ When the model compiles:
 - that an event's constants set its object's extra fields, that a parameter named after an object field has its type,
   and that a create event records the object's parent, if it has one;
 - that an event has at most 64 optional fields, that a counter has no subject and one `#[counter]` field, and that an
-  event without a subject has no lifecycle;
+  event without a subject has no lifecycle and does not block;
 - that `obj.et()` is not given a field the object holds.
 
 When the writer opens:
@@ -257,8 +251,8 @@ it was. `obj.et()` also panics if the enabled writer did not register the object
 Release builds, without `debug_assertions`, skip the checks of values and subject IDs, and a wrong one makes a trace
 the reader refuses. They still check the rest.
 
-The producer keeps no state of the objects, so the model guarantees the rest: that IDs are unique within a type, and
-that an object is created before its other events and has none after it ends.
+The producer keeps no state of the objects, beyond the waits they report, so the model guarantees the rest: that IDs
+are unique within a type, and that an object is created before its other events and has none after it ends.
 
 ## Converting a recording
 

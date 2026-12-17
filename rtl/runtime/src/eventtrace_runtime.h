@@ -1,4 +1,5 @@
-// EventTrace runtime: turns cycle-stamped records from any transport into an ordered stream of numbered events.
+// EventTrace runtime: turns cycle-stamped records from any transport into an ordered stream of numbered events, and
+// works out where each wait that a blocking site reports in every cycle it holds begins and ends.
 // It depends on no simulator; an adapter feeds it, and the frontend's generated header supplies the sites.
 #pragma once
 
@@ -6,7 +7,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <map>
+#include <optional>
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -32,12 +37,13 @@ struct FieldInfo {
   bool optional;                // some site leaves it absent, so the trace's absent mask has a bit for it
 };
 
-// The event a site emits: its name, its fields, and whether it has a subject.
+// The event a site emits: its name, its fields, whether it has a subject, and whether it ends it.
 struct EventInfo {
   const char* name;         // as the manifest names it, such as instruction.decode
   const FieldInfo* fields;  // in the manifest's order, or null if it has none
   unsigned field_count;
   bool has_subject;         // the trace gives each of its events a subject's ID
+  bool ends_subject;        // it completes or aborts its subject, whose waits end after its cycle
 };
 
 // The generated half of the runtime, as sites::Tracker: the site table, a handler per site, and the tracked
@@ -53,6 +59,12 @@ class Sites {
   virtual unsigned payload_words(unsigned site) const = 0;
   // A site's event: its name, and its fields in the manifest's order.
   virtual const EventInfo& event(unsigned site) const = 0;
+
+  // Whether a site's records find their subject blocked, as the manifest's `blocks` says: each reports a wait.
+  virtual bool blocks(unsigned site) const = 0;
+
+  // The fields that a site's records assign to their subject, one bit each by position in the manifest's order.
+  virtual uint64_t assigns(unsigned site) const = 0;
 
   // The number of object types; each type's index, below it, selects its own count of object IDs.
   virtual unsigned object_type_count() const = 0;
@@ -91,6 +103,58 @@ struct Trigger {
   bool matches(unsigned site, const std::string& values, uint64_t absent) const;
 };
 
+// An object, as its type, numbered among the sites' subject types, and its ID.
+using Subject = std::pair<unsigned, unsigned long long>;
+
+// One event a handler emitted: its site, the place of its encoding in its cycle's bytes, its subject, and what the
+// waits need of it.
+struct Emitted {
+  unsigned site;
+  std::size_t start;
+  std::size_t size;
+  std::optional<Subject> subject;
+  std::string wait;  // for a blocking site's record, its wait: its event's number, then its encoding after the code
+  bool ends;         // it ends its subject
+  bool assigns;      // it assigns one of its subject's fields a value
+};
+
+// The events of one cycle, in the order handlers emitted them: their encodings back to back, and each one's place.
+struct CycleEvents {
+  std::string bytes;
+  std::vector<Emitted> events;
+};
+
+// The level form of waits: a blocking site reports a wait in every cycle it holds, and this works out where each
+// begins and ends. It takes complete cycles in increasing order. A wait's first report passes on as its begin, and its
+// next reports are left out while it holds, unless an event of a cycle after its begin assigned a field of its
+// subject: then the report is written as the wait's end and a new begin in the same cycle, so that no assignment is
+// lost. A wait ends in the first cycle without its report; its subject's end ends it with no end record.
+class LevelWaits {
+ public:
+  // Removes the waits whose last report was before `cycle` - 1, and returns their ends, each (cycle, wait), in
+  // increasing order of cycle: each ends in the cycle after its last report, which had none.
+  std::vector<std::pair<uint64_t, std::string>> ends_before(uint64_t cycle);
+
+  // Takes the events of `cycle`, the next complete cycle, after ends_before(cycle). Returns the waits that end in it,
+  // and keeps in `events` the events to write.
+  std::vector<std::string> complete(uint64_t cycle, std::vector<Emitted>& events);
+
+ private:
+  // An open wait: its subject, the cycle of its begin, and the cycle of its last report.
+  struct Open {
+    Subject subject;
+    uint64_t begin;
+    uint64_t last;
+  };
+
+  // Removes the open wait `key`, and its subject's last assignment once the subject has no open waits.
+  void forget(const std::string& key);
+
+  std::unordered_map<std::string, Open> open_;
+  std::map<Subject, std::set<std::string>> waiting_;  // each subject's open waits
+  std::map<Subject, uint64_t> assigned_;  // the last cycle an event assigned a field of a subject with open waits
+};
+
 // Encodes each event as docs/formats.md describes the trace. Handlers write each event they emit: its site, its subject
 // if it has one, the positions of its absent fields, and the values of its present fields in the manifest's order. The
 // trace holds them in that order; a handler may give them in any order, since the writer keeps each part apart.
@@ -124,8 +188,11 @@ class TraceWriter {
   // 64 hex digits.
   static std::string header(const char* manifest_sha256);
 
-  // The cycle's events, encoded one after another, or nothing if it had none; then starts the next cycle.
-  std::string take_cycle();
+  // Numbers the sites' events and subject types, by name, for the waits and subjects of the events they emit.
+  void number(const Sites& sites);
+
+  // The cycle's events; then starts the next cycle.
+  CycleEvents take_cycle();
 
   // Appends `v` to `s` as a varint: seven bits per byte, least significant first.
   static void put_varint(std::string& s, uint64_t v);
@@ -135,11 +202,13 @@ class TraceWriter {
 
   const Sites* sites_ = nullptr;    // the design's sites, which give each event's subject and optional fields
   std::vector<Trigger*> watching_;  // event triggers that each event is matched against
+  std::vector<unsigned> events_of_;    // each site's event, numbered by name
+  std::vector<unsigned> subjects_of_;  // each site's subject type, numbered by name
   unsigned site_ = 0;
   unsigned long long subject_ = 0;
   uint64_t absent_ = 0;  // by the fields' positions in the manifest's order
   std::string values_;   // packed varints
-  std::string events_;   // the cycle's events so far
+  CycleEvents cycle_;    // the cycle's events so far
 };
 
 // Takes each record of a cycle in any order. Once the cycle is complete, it handles them in site-ID order, which
@@ -224,11 +293,26 @@ class Runtime {
   void begin_cycle(uint64_t cycle);
 
   // Handles the buffered cycle, if any: its payload records in site-ID order, stopping if a site fired twice, then
-  // its handlers by order, then the commit. Adds the cycle's events to the chunk while the recording window is open,
-  // moves the window on, and clears the buffers for the next cycle.
+  // its handlers by order, then the commit. Appends the ends of the waits that no longer hold, then the cycle's
+  // events less the repeated reports of waits, moves the window on, and clears the buffers for the next cycle.
   void complete_cycle();
 
-  // Writes the chunk being built, if it has any events, and starts the next. Const so that a failure can write what
+  // Appends the ends that the level form finds before `cycle`, each in a cycle of its own ends, which the window holds
+  // while it is open and its stop cycle, if it has one, is not passed.
+  void ends_before(uint64_t cycle);
+
+  // Appends `cycle`, a later cycle than any appended, with the waits `ends` ends and its `events`, if `window`, the
+  // recording window, holds it: ends the waits, begins those of the events from blocking sites, and ends the waits of
+  // the subjects its events end. An end names its wait's begin by how many events back it is, so the ends of waits
+  // whose begin was never written are left out. At the window's first cycle, the waits begun before it that still
+  // hold are written again, as their begins.
+  void append(uint64_t cycle, bool window, const std::vector<std::string>& ends, CycleEvents& events);
+
+  // Writes the trace's last cycle, `cycle`, as a final empty chunk, after the chunk being built, unless it is the last
+  // cycle written; nothing is written after it.
+  void write_last(uint64_t cycle);
+
+  // Writes the chunk being built, if it has any records, and starts the next. Const so that a failure can write what
   // was recorded before it stops the run. False at a write error, after which nothing more is written.
   bool write_chunk() const;
 
@@ -252,8 +336,20 @@ class Runtime {
   // The size at which a chunk is written, at the end of a cycle. By default 1 MiB: large enough that chunk headers cost
   // nothing, small enough that a crash loses little.
   std::size_t chunk_bytes_ = std::size_t{1} << 20;
-  uint64_t chunk_cycle_ = 0;        // the cycle of the chunk's first events
-  uint64_t chunk_last_cycle_ = 0;   // the cycle of the chunk's last events
+  uint64_t chunk_cycle_ = 0;        // the cycle of the chunk's first records
+  uint64_t chunk_last_cycle_ = 0;   // the cycle of the chunk's last records
+  std::optional<uint64_t> last_written_;  // the last cycle written, in any chunk
+  LevelWaits level_;
+  // A wait the encoder has begun: the number of the event that began it, unless that is unwritten, and that event.
+  struct OpenWait {
+    std::optional<unsigned long long> begin;
+    Emitted event;
+    std::string bytes;
+  };
+  std::unordered_map<std::string, OpenWait> waits_;
+  std::map<Subject, std::set<std::string>> waiting_;  // each subject's waits in waits_
+  unsigned long long written_ = 0;  // the events written: the next event's number in the trace
+  bool window_begun_ = false;       // whether a cycle of the window has been appended
   uint64_t cycle_ = 0;              // the cycle being buffered, once `buffering_`
   bool buffering_ = false;          // whether a record has arrived, so that `cycle_` holds a cycle
   std::vector<Record> records_;

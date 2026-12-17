@@ -1,5 +1,5 @@
 // EventTrace runtime's implementation: the trace's encoding into chunks, the per-cycle buffering that orders records,
-// and the recording window's triggers.
+// the level form of waits, and the recording window's triggers.
 #include "eventtrace_runtime.h"
 
 #include <algorithm>
@@ -17,9 +17,10 @@ namespace eventtrace {
 // The trace format of docs/formats.md.
 namespace {
 constexpr char kMagic[] = "UCBOET";
-constexpr unsigned kFormatVersion = 2;
+constexpr unsigned kFormatVersion = 3;
 constexpr uint64_t kCycleCode = 0;      // a record's code for a cycle marker
-constexpr uint64_t kFirstSiteCode = 4;  // the code of site 0's events; codes 1 to 3 are reserved
+constexpr uint64_t kEndCode = 1;        // a record's code for the end of a wait
+constexpr uint64_t kFirstSiteCode = 4;  // the code of site 0's events; codes 2 and 3 are reserved
 
 // The value of hex digit `c`, or -1 if it is not one.
 int hex_digit(char c) {
@@ -76,8 +77,11 @@ void TraceWriter::begin(unsigned site) {
 // j stands for its j-th optional field, then its present values.
 void TraceWriter::end() {
   const EventInfo& info = sites_->event(site_);
-  put_varint(events_, site_ + kFirstSiteCode);
-  if (info.has_subject) put_varint(events_, subject_);
+  std::string& out = cycle_.bytes;
+  const std::size_t start = out.size();
+  put_varint(out, site_ + kFirstSiteCode);
+  const std::size_t code = out.size() - start;
+  if (info.has_subject) put_varint(out, subject_);
   uint64_t mask = 0;
   unsigned optional = 0;
   for (unsigned f = 0; f < info.field_count; ++f) {
@@ -85,10 +89,31 @@ void TraceWriter::end() {
     if (f < 64 && optional < 64 && (absent_ >> f & 1)) mask |= uint64_t{1} << optional;
     ++optional;
   }
-  if (optional) put_varint(events_, mask);
-  events_ += values_;
+  if (optional) put_varint(out, mask);
+  out += values_;
+  Emitted e{site_, start, out.size() - start, std::nullopt, {}, info.has_subject && info.ends_subject,
+            (sites_->assigns(site_) & ~absent_) != 0};
+  if (info.has_subject) e.subject = Subject{subjects_of_[site_], subject_};
+  if (info.has_subject && sites_->blocks(site_)) {
+    // The wait's event, by its number, then its subject, absent mask, and values.
+    put_fixed(e.wait, events_of_[site_], 4);
+    e.wait.append(out, start + code, e.size - code);
+  }
+  cycle_.events.push_back(std::move(e));
   for (Trigger* t : watching_)
     if (!t->hit && t->matches(site_, values_, absent_)) t->hit = true;
+}
+
+void TraceWriter::number(const Sites& sites) {
+  sites_ = &sites;
+  std::map<std::string, unsigned> events, subjects;
+  for (unsigned s = 0; s < sites.site_count(); ++s) {
+    const std::string name = sites.event(s).name;
+    events_of_.push_back(events.emplace(name, events.size()).first->second);
+    // An event with a subject is named after the subject's type, as instruction.decode.
+    const std::string type = name.substr(0, name.find('.'));
+    subjects_of_.push_back(subjects.emplace(type, subjects.size()).first->second);
+  }
 }
 
 std::string TraceWriter::header(const char* manifest_sha256) {
@@ -103,14 +128,79 @@ std::string TraceWriter::header(const char* manifest_sha256) {
   return manifest_sha256[64] == '\0' ? header : std::string();
 }
 
-std::string TraceWriter::take_cycle() {
-  std::string events;
-  events.swap(events_);
+CycleEvents TraceWriter::take_cycle() {
+  CycleEvents events;
+  std::swap(events, cycle_);
   return events;
 }
 
+std::vector<std::pair<uint64_t, std::string>> LevelWaits::ends_before(uint64_t cycle) {
+  std::vector<std::pair<uint64_t, std::string>> gone;
+  for (const auto& [key, wait] : open_)
+    if (wait.last + 1 < cycle) gone.emplace_back(wait.last + 1, key);
+  std::sort(gone.begin(), gone.end());
+  for (const auto& end : gone) forget(end.second);
+  return gone;
+}
+
+std::vector<std::string> LevelWaits::complete(uint64_t cycle, std::vector<Emitted>& events) {
+  std::set<std::string> reported;
+  for (const Emitted& e : events)
+    if (!e.wait.empty()) reported.insert(e.wait);
+  std::vector<std::string> ends;
+  for (const auto& [key, wait] : open_)
+    if (!reported.count(key)) ends.push_back(key);
+  for (const std::string& key : ends) forget(key);
+  std::vector<Emitted> kept;
+  for (Emitted& e : events) {
+    if (e.wait.empty()) {
+      kept.push_back(std::move(e));
+      continue;
+    }
+    const auto open = open_.find(e.wait);
+    if (open == open_.end()) {
+      open_.emplace(e.wait, Open{*e.subject, cycle, cycle});
+      waiting_[*e.subject].insert(e.wait);
+      kept.push_back(std::move(e));
+    } else if (open->second.last < cycle) {
+      open->second.last = cycle;
+      const auto assigned = assigned_.find(*e.subject);
+      if (assigned != assigned_.end() && assigned->second > open->second.begin) {
+        open->second.begin = cycle;
+        ends.push_back(e.wait);
+        kept.push_back(std::move(e));
+      }
+    }
+  }
+  events = std::move(kept);
+  for (const Emitted& e : events) {
+    if (!e.subject) continue;
+    if (e.assigns && waiting_.count(*e.subject)) assigned_[*e.subject] = cycle;
+    if (e.ends) {
+      const auto waits = waiting_.find(*e.subject);
+      if (waits == waiting_.end()) continue;
+      for (const std::string& key : waits->second) open_.erase(key);
+      waiting_.erase(waits);
+      assigned_.erase(*e.subject);
+    }
+  }
+  return ends;
+}
+
+void LevelWaits::forget(const std::string& key) {
+  const auto open = open_.find(key);
+  const Subject subject = open->second.subject;
+  open_.erase(open);
+  const auto waits = waiting_.find(subject);
+  waits->second.erase(key);
+  if (waits->second.empty()) {
+    waiting_.erase(waits);
+    assigned_.erase(subject);
+  }
+}
+
 Runtime::Runtime(Sites& sites) : sites_(sites), next_object_ids_(sites.object_type_count(), 0) {
-  writer_.sites_ = &sites;
+  writer_.number(sites);
 }
 
 void Runtime::open(const char* path, const char* start, const char* stop, const char* chunk_bytes) {
@@ -191,6 +281,8 @@ void Runtime::finish() {
   complete_cycle();
   finished_ = true;
   if (!out_) return;
+  // The trace's last cycle is the last one any record arrived in; a wait still open there is left open.
+  if (buffering_ && window_ == Window::Open) write_last(cycle_);
   if (!write_chunk()) io_error(errno);
   std::FILE* const out = out_;
   out_ = nullptr;
@@ -214,36 +306,27 @@ void Runtime::complete_cycle() {
   std::stable_sort(handlers_.begin(), handlers_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   for (const auto& h : handlers_) h.second();
   sites_.commit(*this);
-  const std::string events = writer_.take_cycle();
+  CycleEvents events = writer_.take_cycle();
+  // The waits that ended in the cycles since the last one with records, which the window holds as it stood then.
+  ends_before(cycle_);
   // Whether t has fired by this cycle: a cycle trigger once its cycle is reached, an event trigger if one of this
   // cycle's events matched it.
   const auto fires = [this](const Trigger& t) {
     return t.mode == Trigger::Mode::Cycle ? cycle_ >= t.cycle : t.hit;
   };
   if (window_ == Window::Waiting && fires(start_)) window_ = Window::Open;
-  // A stop cycle without records closes the window before the next cycle that has some.
-  if (window_ == Window::Open && stop_.mode == Trigger::Mode::Cycle && cycle_ > stop_.cycle) window_ = Window::Closed;
-  if (window_ == Window::Open) {
-    if (!events.empty()) {
-      // A chunk starts at its first cycle; each later cycle follows a marker with its distance from the one before.
-      std::string marker;
-      if (!chunk_.empty()) {
-        TraceWriter::put_varint(marker, kCycleCode);
-        TraceWriter::put_varint(marker, cycle_ - chunk_last_cycle_);
-      }
-      // A chunk's header gives its payload's length in 32 bits.
-      if (chunk_.size() + marker.size() + events.size() > 0xffffffffu)
-        fail("cycle %llu would make a chunk's payload pass 4 GiB, the most a chunk holds", ull(cycle_));
-      if (chunk_.empty()) chunk_cycle_ = cycle_;
-      chunk_ += marker;
-      chunk_ += events;
-      chunk_last_cycle_ = cycle_;
-      if (chunk_.size() >= chunk_bytes_ && !write_chunk()) io_error(errno);
-    }
-    if (stop_.mode != Trigger::Mode::None && fires(stop_)) {
-      window_ = Window::Closed;
-      flush();
-    }
+  // A stop cycle without records closes the window before the next cycle that has some, and is the trace's last.
+  if (window_ == Window::Open && stop_.mode == Trigger::Mode::Cycle && cycle_ > stop_.cycle) {
+    window_ = Window::Closed;
+    write_last(stop_.cycle);
+  }
+  const std::vector<std::string> ends = level_.complete(cycle_, events.events);
+  append(cycle_, window_ == Window::Open, ends, events);
+  // The window's last cycle ends its trace: its chunk is written, and the cycle with it.
+  if (window_ == Window::Open && stop_.mode != Trigger::Mode::None && fires(stop_)) {
+    window_ = Window::Closed;
+    write_last(cycle_);
+    flush();
   }
   start_.hit = stop_.hit = false;
   watch();
@@ -253,6 +336,97 @@ void Runtime::complete_cycle() {
 }
 
 // A chunk's header is its first cycle and its payload's length, 8 and 4 bytes.
+void Runtime::ends_before(uint64_t cycle) {
+  const auto ends = level_.ends_before(cycle);
+  for (std::size_t at = 0; at < ends.size();) {
+    const uint64_t end = ends[at].first;
+    std::vector<std::string> keys;
+    for (; at < ends.size() && ends[at].first == end; ++at) keys.push_back(ends[at].second);
+    const bool passed = stop_.mode == Trigger::Mode::Cycle && end > stop_.cycle;
+    CycleEvents none;
+    append(end, window_ == Window::Open && !passed, keys, none);
+  }
+}
+
+void Runtime::append(uint64_t cycle, bool window, const std::vector<std::string>& ends, CycleEvents& events) {
+  std::vector<unsigned long long> begins;
+  for (const std::string& key : ends) {
+    const auto wait = waits_.find(key);
+    if (wait == waits_.end()) continue;
+    waiting_[*wait->second.event.subject].erase(key);
+    if (window && wait->second.begin) begins.push_back(*wait->second.begin);
+    waits_.erase(wait);
+  }
+  std::sort(begins.begin(), begins.end());
+  std::string payload;
+  for (const unsigned long long begin : begins) {
+    TraceWriter::put_varint(payload, kEndCode);
+    TraceWriter::put_varint(payload, written_ - begin);
+  }
+  if (window && !window_begun_) {
+    window_begun_ = true;
+    for (auto wait = waits_.begin(); wait != waits_.end();) {
+      if (wait->second.begin) {
+        ++wait;
+        continue;
+      }
+      Emitted e = wait->second.event;
+      e.start = events.bytes.size();
+      events.bytes += wait->second.bytes;
+      events.events.push_back(std::move(e));
+      wait = waits_.erase(wait);
+    }
+    std::stable_sort(events.events.begin(), events.events.end(),
+                     [](const Emitted& a, const Emitted& b) { return a.site < b.site; });
+  }
+  for (const Emitted& e : events.events) {
+    if (!e.wait.empty()) {
+      std::optional<unsigned long long> begin;
+      if (window) begin = written_;
+      waits_[e.wait] = OpenWait{begin, e, events.bytes.substr(e.start, e.size)};
+      waiting_[*e.subject].insert(e.wait);
+    }
+    if (window) {
+      payload.append(events.bytes, e.start, e.size);
+      ++written_;
+    }
+  }
+  for (const Emitted& e : events.events) {
+    if (!e.ends || !e.subject) continue;
+    const auto waits = waiting_.find(*e.subject);
+    if (waits == waiting_.end()) continue;
+    for (const std::string& key : waits->second) waits_.erase(key);
+    waiting_.erase(waits);
+  }
+  if (!window || payload.empty()) return;
+  // A chunk starts at its first cycle; each later cycle follows a marker with its distance from the one before.
+  std::string marker;
+  if (!chunk_.empty()) {
+    TraceWriter::put_varint(marker, kCycleCode);
+    TraceWriter::put_varint(marker, cycle - chunk_last_cycle_);
+  }
+  // A chunk's header gives its payload's length in 32 bits.
+  if (chunk_.size() + marker.size() + payload.size() > 0xffffffffu)
+    fail("cycle %llu would make a chunk's payload pass 4 GiB, the most a chunk holds", ull(cycle));
+  if (chunk_.empty()) chunk_cycle_ = cycle;
+  chunk_ += marker;
+  chunk_ += payload;
+  chunk_last_cycle_ = cycle;
+  last_written_ = cycle;
+  if (chunk_.size() >= chunk_bytes_ && !write_chunk()) io_error(errno);
+}
+
+void Runtime::write_last(uint64_t cycle) {
+  if (!out_) return;
+  if (!write_chunk()) io_error(errno);
+  if (last_written_ && cycle <= *last_written_) return;
+  std::string header;
+  TraceWriter::put_fixed(header, cycle, 8);
+  TraceWriter::put_fixed(header, 0, 4);
+  if (std::fwrite(header.data(), 1, header.size(), out_) != header.size()) io_error(errno);
+  last_written_ = cycle;
+}
+
 bool Runtime::write_chunk() const {
   if (!out_ || io_failed_ || chunk_.empty()) return !io_failed_;
   std::string header;

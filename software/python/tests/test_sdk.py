@@ -197,7 +197,7 @@ class SDKTests(unittest.TestCase):
         )
         self.assertEqual(manifest["counters"][0]["value"], "value")
         digest = hashlib.sha256(writer.manifest_path.read_bytes()).digest()
-        self.assertEqual(writer.path.read_bytes()[:40], b"UCBOET\x02\x00" + digest)
+        self.assertEqual(writer.path.read_bytes()[:40], b"UCBOET\x03\x00" + digest)
 
     def test_disabled_methods_do_not_extract_fields(self):
         a = Instruction(42, 0x100)
@@ -270,56 +270,102 @@ class SDKTests(unittest.TestCase):
         ahead, in_order = record("ahead.etbf", True), record("in_order", False)
         self.assertEqual(ahead, in_order)
 
-    def test_a_coalescing_writer_writes_each_wait_where_it_begins(self):
-        def record(name, level, **kwargs):
-            # Each wait is (object, blocker, first cycle, last cycle). b's two waits on a
-            # are apart by cycle 4, which has other events; c's on b by cycle 7, which has
-            # none. From cycle 8, c waits on a and b at once.
-            writer = self.writer(name, **kwargs)
-            a, b, c = (Instruction(i, 0x100 + 4 * i, writer) for i in (1, 2, 3))
-            waits = [(b, a, 2, 3), (c, a, 2, 4), (b, a, 5, 5), (c, b, 5, 6)]
-            waits += [(c, b, 8, 10), (c, a, 8, 10)]
-            for x in (a, b, c):
-                x.et.fetch(1)
-            for cycle in range(2, 11):
-                for x, by, first, last in waits:
-                    # A level is reported in every cycle of the wait, and twice in each.
-                    for _ in range(2 if level else 1):
-                        if first <= cycle <= last and (level or cycle == first):
-                            x.et.blocked(cycle, by=by)
-                if cycle >= 9:
-                    a.et.sample(cycle, 5, True)  # not blocking, so each one is kept
-            for x in (a, b, c):
-                x.et.complete(11)
-            writer.close()
-            return writer.path.read_bytes()
+    def dump(self, writer):
+        """The trace of `writer`, as `eventtrace dump` prints it."""
+        command = [self.binary, "dump", str(writer.manifest_path), str(writer.path)]
+        return subprocess.check_output(command, text=True)
 
-        edges = record("edges/run.etbf", False)
-        self.assertEqual(record("level/run.etbf", True, coalesce_blocking=True), edges)
-        self.assertEqual(
-            record("ahead/run.etbf", True, coalesce_blocking=True, ordered=False), edges
-        )
-        self.assertEqual(record("both/run.etbf", False, coalesce_blocking=True), edges)
-        self.assertNotEqual(record("plain/run.etbf", True), edges)
-
-    def test_a_coalescing_writer_matches_a_wait_across_scopes(self):
-        def record(name, again):
+    def test_a_wait_reported_in_every_cycle_is_written_as_its_begin_and_end(self):
+        def record(name, ordered=True, twice=False):
+            # b waits on a in cycles 2 to 4, and again in cycle 6. The first wait ends in cycle 5, which has no events,
+            # and the second in cycle 7, before the next event, in cycle 9.
             writer = Writer(
-                self.root / name,
+                self.root / name / "run.etbf",
                 design="core",
                 sources=[(Instruction, "mxu0"), (Instruction, "mxu1")],
-                coalesce_blocking=True,
+                ordered=ordered,
             )
             a = Instruction(1, 0x100, writer, scope="mxu0")
             b = Instruction(2, 0x104, writer, scope="mxu0")
-            b.et.blocked(2, by=a)
-            if again:  # the same wait, seen from the other scope's site
-                b.bind_trace(writer, scope="mxu1")
-                b.et.blocked(3, by=a)
+            other = Instruction(2, 0x104, writer, scope="mxu1")  # b, seen from the other scope's site
+            calls = [(1, lambda c: a.et.fetch(c)), (1, lambda c: b.et.fetch(c)), (3, lambda c: a.et.sample(c, 5, True))]
+            calls += [(c, lambda c: b.et.blocked(c, by=a)) for c in (2, 3, 4, 6)]
+            if twice:  # each report again, from the other scope's site, which the first one's site precedes
+                calls += [(c, lambda c: other.et.blocked(c, by=a)) for c in (2, 3, 4, 6)]
+            calls.append((9, lambda c: a.et.sample(c, 5, True)))
+            calls.sort(key=lambda call: call[0], reverse=not ordered)
+            for cycle, call in calls:
+                call(cycle)
             writer.close()
-            return writer.path.read_bytes()
+            return writer
 
-        self.assertEqual(record("again/run.etbf", True), record("once/run.etbf", False))
+        once = record("once")
+        trace = once.path.read_bytes()
+        self.assertEqual(record("twice", twice=True).path.read_bytes(), trace)
+        self.assertEqual(record("ahead", ordered=False, twice=True).path.read_bytes(), trace)
+        if self.binary:
+            lines = [line.split(" ", 2)[1:] for line in self.dump(once).splitlines()]
+            self.assertEqual(
+                [cycle for cycle, _ in lines],
+                ["cycle=1", "cycle=1", "cycle=2", "cycle=3", "cycle=5", "cycle=6", "cycle=7", "cycle=9"],
+            )
+            self.assertTrue(lines[2][1].startswith("event_id=2 site_id=3 instruction.blocked subject=instruction#2"))
+            self.assertEqual(lines[4][1], "end begin_id=2 instruction.blocked subject=instruction#2")
+            self.assertEqual(lines[6][1], "end begin_id=4 instruction.blocked subject=instruction#2")
+
+    def test_a_wait_whose_subject_changed_is_written_again(self):
+        writer = self.writer()
+        a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
+        a.et.fetch(1)
+        b.et.fetch(1)
+        for cycle in range(2, 6):
+            b.et.blocked(cycle, by=a)
+            if cycle == 3:
+                b.et.issue(cycle)  # assigns b's location, so its wait's next report is written again
+        b.et.complete(7)
+        writer.close()
+        if self.binary:
+            lines = [line.split(" ", 2)[1:] for line in self.dump(writer).splitlines()]
+            waits = [(cycle, text.split(" ")[0]) for cycle, text in lines if "blocked" in text]
+            self.assertEqual(
+                waits,
+                [("cycle=2", "event_id=2"), ("cycle=4", "end"), ("cycle=4", "event_id=4"), ("cycle=6", "end")],
+            )
+
+    def test_a_subject_end_ends_its_waits_without_an_end_record(self):
+        writer = self.writer()
+        a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
+        a.et.fetch(1)
+        b.et.fetch(1)
+        for cycle in range(2, 5):
+            b.et.blocked(cycle, by=a)
+        b.et.abort(4)
+        a.et.sample(8, 5, True)
+        writer.close()
+        if self.binary:
+            self.assertNotIn(" end ", self.dump(writer))
+
+    def test_only_an_object_event_blocks(self):
+        class Bus(TraceSource):
+            class et(Events):
+                @event(blocks=True)
+                def busy(self, cycle: int, index: U32): ...
+
+        with self.assertRaisesRegex(TypeError, "a blocking event needs an object source"):
+            Writer(self.root / "bus.etbf", design="core", sources=[(Bus, "core")])
+
+    def test_close_leaves_a_wait_open_and_writes_the_last_cycle(self):
+        writer = self.writer(chunk_bytes=1, ordered=False)
+        a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
+        a.et.fetch(1)
+        for cycle in (2, 3):
+            b.et.blocked(cycle, by=a)  # ends in cycle 4, which has no events
+        a.et.blocked(3, by=b)  # still open when the trace ends
+        writer.advance(100)
+        writer.close()
+        trace = writer.path.read_bytes()
+        self.assertEqual(chunk_cycles(trace), [1, 2, 3, 4, 99])
+        self.assertEqual(trace[-12:], (99).to_bytes(8, "little") + bytes(4), "the last chunk is empty")
 
     def test_chunk_size_is_at_least_one_byte(self):
         for size in (0, -1, 1.5):
@@ -572,16 +618,20 @@ class SDKTests(unittest.TestCase):
                 calls(writer)
 
     def test_a_window_writes_a_wait_going_on_when_it_opens(self):
-        # A wait recorded in every cycle from 2 to 6, coalesced: the window opening at cycle 4
-        # writes it there, at the first cycle it holds.
-        writer = self.writer(chunk_bytes=1, coalesce_blocking=True, windowed=True)
+        # A wait reported in every cycle from 2 to 7: the window opening at cycle 4 writes its begin there, at the
+        # first cycle it holds, and the window stopping after cycle 5 writes no end, but its last cycle.
+        writer = self.writer(chunk_bytes=1, windowed=True)
         a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
-        for cycle in range(2, 7):
+        for cycle in range(2, 8):
             if cycle == 4:
                 writer.start_window(cycle)
             b.et.blocked(cycle, by=a)
+            if cycle == 5:
+                writer.stop_window(cycle)
         writer.close()
-        self.assertEqual(chunk_cycles(writer.path.read_bytes()), [4])
+        trace = writer.path.read_bytes()
+        self.assertEqual(chunk_cycles(trace), [4, 5])
+        self.assertEqual(trace[-12:], (5).to_bytes(8, "little") + bytes(4), "the last chunk is empty")
 
     def test_the_writer_writes_plain_etbf_only(self):
         for name in ("run.etbf.gz", "run.etbf.zst"):
@@ -605,26 +655,34 @@ class SDKTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "closed"):
             a.et.complete(3)
 
-    def test_waterfall_stalls_are_independent_of_stage_duration(self):
+    def test_waterfall_blocked_cycles_are_the_union_of_waits_cut_by_stages(self):
         if not self.binary or not shutil.which("protoc"):
             self.skipTest("set EVENTTRACE_BIN and install protoc for waterfall checks")
         writer = self.writer()
-        a, b, c, fast = [Instruction(i, i * 4, writer) for i in range(1, 5)]
-        for obj in (a, b, c, fast):
-            obj.et.fetch(1)
-        a.et.issue(2)
-        c.et.issue(2)
-        fast.et.enter_s1(2)
-        fast.et.complete(2)  # its next stage would start after its life ends
-        b.et.blocked(2)
-        a.et.blocked(4)
-        c.et.blocked(4)
-        b.et.abort(4)
-        a.et.blocked(5)  # repeated observations coalesce into the same interval
-        a.et.issue(6)  # assigning Execute again must not clear the stall
-        a.et.enter_s1(8)  # actual stage change clears it at 9
-        a.et.issue(10)
-        a.et.complete(20)  # long execution has no inferred blocking
+        a, b, c, fast, d = [Instruction(i, i * 4, writer) for i in range(1, 6)]
+        # Each wait is (object, blocker, first cycle, last cycle), reported in every cycle it holds.
+        waits = [(a, None, 4, 9), (b, None, 2, 2), (c, a, 4, 5), (c, b, 5, 6), (d, None, 15, 20)]
+        for cycle in range(1, 21):
+            for x, by, first, last in waits:
+                if first <= cycle <= last:
+                    x.et.blocked(cycle, by=by)
+            if cycle == 1:
+                for x in (a, b, c, fast, d):
+                    x.et.fetch(1)
+            if cycle == 2:
+                for x in (a, c, d):
+                    x.et.issue(2)
+                fast.et.enter_s1(2)
+                fast.et.complete(2)  # its next stage would start after its life ends
+            if cycle == 4:
+                b.et.abort(4)
+            if cycle == 7:
+                a.et.enter_s1(7)  # a's wait goes on into S1
+            if cycle == 10:
+                a.et.issue(10)
+            if cycle == 20:
+                for x in (a, c):
+                    x.et.complete(20)  # d's wait is still open when the trace ends
         writer.close()
         view = self.root / "view.json"
         view.write_text(
@@ -676,10 +734,11 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(
             segments,
             [
-                [(1, 0, 0), (3, 2, 0), (4, 2, 4), (9, 1, 0), (11, 2, 0)],
-                [(1, 0, 0), (2, 0, 2)],
-                [(1, 0, 0), (3, 2, 0), (4, 2, 17)],
+                [(1, 0, 0), (3, 2, 0), (4, 2, 4), (8, 1, 2), (11, 2, 0)],
+                [(1, 0, 0), (2, 0, 1)],
+                [(1, 0, 0), (3, 2, 0), (4, 2, 3)],
                 [(1, 0, 0)],
+                [(1, 0, 0), (3, 2, 0), (15, 2, 6)],
             ],
         )
 

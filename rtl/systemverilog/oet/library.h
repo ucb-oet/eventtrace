@@ -84,6 +84,10 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   unsigned payload_words(unsigned) const override { return 0; }
   // The manifest event that `site` records.
   const eventtrace::EventInfo& event(unsigned site) const override { return infos_[site_events_[site].event]; }
+  // Whether `site` is the blocking site of its call index and event, whose records report a wait.
+  bool blocks(unsigned site) const override { return site_events_[site].blocks; }
+  // The manifest fields that the event of `site` takes from its subject's fields, which its records assign.
+  uint64_t assigns(unsigned site) const override { return assigns_[site_events_[site].event]; }
   // The declared object types, each with its own ID counter.
   unsigned object_type_count() const override { return static_cast<unsigned>(types.size()); }
   // The manifest's JSON, built when the trace opens, which the runtime writes beside the trace.
@@ -121,6 +125,7 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   std::vector<SiteEvent> site_events_;
   std::vector<EventBase*> manifest_events_;  // the events with sites, sorted by name
   std::vector<eventtrace::EventInfo> infos_;
+  std::vector<uint64_t> assigns_;  // by manifest event, its subject fields, one bit each by position
   std::vector<std::vector<eventtrace::FieldInfo>> field_infos_;
   std::vector<std::vector<eventtrace::EnumVariant>> variant_infos_;
   std::vector<std::optional<uint64_t>> last_cycle_;  // per call slot, for the once-per-cycle rule

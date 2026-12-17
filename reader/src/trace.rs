@@ -1,8 +1,10 @@
-//! Reading a trace, as docs/formats.md describes it: its header's checks, then each event with its fields decoded,
-//! chunk by chunk. The stream is read as it arrives, so a trace may come through a pipe.
+//! Reading a trace, as docs/formats.md describes it: its header's checks, then each record, chunk by chunk: each event
+//! with its fields decoded, each wait's end naming the event that began it, and the trace's last cycle when a final
+//! empty chunk gives it. The stream is read as it arrives, so a trace may come through a pipe.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Cursor, ErrorKind, Read};
+use std::io::{BufRead, BufReader, Cursor, ErrorKind, Read};
 use std::path::Path;
 
 use flate2::read::MultiGzDecoder;
@@ -11,7 +13,7 @@ use crate::manifest::{FieldSchema, FieldType, Manifest};
 use crate::{Error, Result};
 
 /// The version of the trace format that this reader knows.
-pub const FORMAT_VERSION: u16 = 2;
+pub const FORMAT_VERSION: u16 = 3;
 
 /// The bytes a trace starts with.
 const MAGIC: &[u8; 6] = b"UCBOET";
@@ -22,8 +24,41 @@ const HEADER_BYTES: usize = 40;
 /// A record's code for a cycle marker.
 const CYCLE_CODE: u64 = 0;
 
-/// The code of site 0's events; the codes between the marker's and this one are reserved.
+/// A record's code for the end of a wait.
+const END_CODE: u64 = 1;
+
+/// The code of site 0's events; the codes between the end's and this one are reserved.
 const FIRST_SITE_CODE: u64 = 4;
+
+/// One record of a trace, as `Events` gives it.
+#[derive(Debug, Clone)]
+pub enum Record {
+    /// An event.
+    Event(Event),
+    /// The end of a wait, which an event from a blocking site began.
+    End(End),
+    /// The trace's last cycle, which a final empty chunk gives when it is after the cycle of the last record.
+    LastCycle(u64),
+}
+
+impl Record {
+    /// The record's cycle.
+    pub fn cycle(&self) -> u64 {
+        match self {
+            Record::Event(e) => e.cycle,
+            Record::End(end) => end.cycle,
+            Record::LastCycle(cycle) => *cycle,
+        }
+    }
+}
+
+/// The end of a wait: from its cycle on, the wait no longer holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct End {
+    pub cycle: u64,
+    /// The event that began the wait, by its number in the trace.
+    pub begin: u64,
+}
 
 /// One event of a trace, with its fields decoded.
 #[derive(Debug, Clone)]
@@ -79,7 +114,7 @@ impl Event {
     }
 }
 
-/// The events of a trace, in order.
+/// The records of a trace, in order.
 pub struct Events<'m, R> {
     manifest: &'m Manifest,
     name: String,
@@ -87,16 +122,24 @@ pub struct Events<'m, R> {
     /// The payload of the chunk being decoded, and the position of its next record.
     chunk: Vec<u8>,
     pos: usize,
-    /// The cycle of the chunk's first events, and of the events being decoded.
+    /// The cycle of the chunk's first records, and of the records being decoded.
     chunk_cycle: u64,
     cycle: u64,
     /// The last cycle of the chunks before, which the next chunk must follow.
     last_cycle: Option<u64>,
     /// Whether the chunk is shorter than its header says, because the trace ends inside it.
     cut: bool,
-    /// Whether the events are over, after the end of the trace or an error.
+    /// Whether the records are over, after the end of the trace or an error.
     done: bool,
     next_id: u64,
+    /// Whether the cycle being decoded has had an event, after which no end may come in it.
+    cycle_has_event: bool,
+    /// The waits still open, by the number of the event that began each, with that event's subject; and the open
+    /// waits of each subject, which its end closes.
+    open: HashMap<u64, (&'m str, u64)>,
+    waiting: HashMap<(&'m str, u64), HashSet<u64>>,
+    /// The subjects that an event of the cycle being decoded ends, whose waits end with the cycle.
+    ending: Vec<(&'m str, u64)>,
 }
 
 impl<'m> Events<'m, Box<dyn Read>> {
@@ -145,6 +188,10 @@ impl<'m, R: Read> Events<'m, R> {
             cut: false,
             done: false,
             next_id: 0,
+            cycle_has_event: false,
+            open: HashMap::new(),
+            waiting: HashMap::new(),
+            ending: Vec::new(),
         };
         let mut header = [0u8; HEADER_BYTES];
         events.input.read_exact(&mut header).map_err(|e| events.read_error(e, "its header"))?;
@@ -174,9 +221,9 @@ impl<'m, R: Read> Events<'m, R> {
         }
     }
 
-    /// Reads the next chunk into `chunk`, or returns false at the end of the trace. A chunk the trace ends inside is
-    /// kept as far as it goes, and marked cut.
-    fn read_chunk(&mut self) -> Result<bool> {
+    /// Reads the next chunk into `chunk`, or says that the trace ended, after its last chunk or at a final empty one.
+    /// A chunk the trace ends inside is kept as far as it goes, and marked cut.
+    fn read_chunk(&mut self) -> Result<Chunk> {
         let mut header = [0u8; 12];
         let mut size = 0;
         while size < header.len() {
@@ -187,7 +234,7 @@ impl<'m, R: Read> Events<'m, R> {
             size += n;
         }
         if size == 0 {
-            return Ok(false);
+            return Ok(Chunk::Finished);
         }
         if size < header.len() {
             return Err(Error(format!("{} is cut off: it ends inside a chunk's header", self.name)));
@@ -207,17 +254,24 @@ impl<'m, R: Read> Events<'m, R> {
         self.pos = 0;
         self.chunk_cycle = first;
         self.cycle = first;
+        self.next_cycle();
+        if length == 0 {
+            let more = match self.input.fill_buf() {
+                Ok(rest) => !rest.is_empty(),
+                Err(e) => return Err(self.read_error(e, "a chunk")),
+            };
+            if more {
+                return Err(Error(format!("{}: the empty chunk at cycle {first} is not the last", self.name)));
+            }
+            return Ok(Chunk::Last(first));
+        }
         if self.chunk.is_empty() {
-            return Err(if self.cut {
-                Error(format!("{} is cut off in the chunk at cycle {first}", self.name))
-            } else {
-                Error(format!("{}: the chunk at cycle {first} holds no events", self.name))
-            });
+            return Err(Error(format!("{} is cut off in the chunk at cycle {first}", self.name)));
         }
         if self.chunk[0] as u64 == CYCLE_CODE {
             return Err(Error(format!("{}: the chunk at cycle {first} starts with a cycle marker", self.name)));
         }
-        Ok(true)
+        Ok(Chunk::Records)
     }
 
     /// The next varint of the chunk, or an error naming `what` if the chunk ends inside it.
@@ -275,7 +329,57 @@ impl<'m, R: Read> Events<'m, R> {
         }
         let event_id = self.next_id;
         self.next_id += 1;
+        self.cycle_has_event = true;
+        if let (Some(object), Some(id)) = (schema.subject.as_deref(), subject) {
+            // A blocking site's record begins a wait, and an ending event ends its subject's waits after this cycle.
+            if manifest.site_blocks(site_id) {
+                self.open.insert(event_id, (object, id));
+                self.waiting.entry((object, id)).or_default().insert(event_id);
+            }
+            if schema.lifecycle.is_some_and(|l| l.ends()) {
+                self.ending.push((object, id));
+            }
+        }
         Ok(Event { cycle: self.cycle, event_id, site_id, event, subject, values })
+    }
+
+    /// Starts decoding a later cycle: the waits of the subjects that the cycle before ended are over.
+    fn next_cycle(&mut self) {
+        self.cycle_has_event = false;
+        for subject in self.ending.drain(..) {
+            for begin in self.waiting.remove(&subject).unwrap_or_default() {
+                self.open.remove(&begin);
+            }
+        }
+    }
+
+    /// Decodes an end record, after its code: the distance back to the event that began its wait. Fails unless that
+    /// event began a wait still open, or when an event of its cycle came before it.
+    fn end(&mut self) -> Result<End> {
+        let distance = self.varint("an end's distance")?;
+        if self.cycle_has_event {
+            return Err(Error(format!("{}: an end at cycle {} comes after an event of its cycle", self.name, self.cycle)));
+        }
+        if distance == 0 || distance > self.next_id {
+            return Err(Error(format!(
+                "{}: an end at cycle {} goes back {distance} events, but {} came before it",
+                self.name, self.cycle, self.next_id
+            )));
+        }
+        let begin = self.next_id - distance;
+        let Some(subject) = self.open.remove(&begin) else {
+            return Err(Error(format!(
+                "{}: an end at cycle {} names event {begin}, which began no wait still open",
+                self.name, self.cycle
+            )));
+        };
+        if let Some(waits) = self.waiting.get_mut(&subject) {
+            waits.remove(&begin);
+            if waits.is_empty() {
+                self.waiting.remove(&subject);
+            }
+        }
+        Ok(End { cycle: self.cycle, begin })
     }
 
     /// The value of `field` that the trace encodes as `v`, checking that it fits the field's width. An SInt is
@@ -297,8 +401,8 @@ impl<'m, R: Read> Events<'m, R> {
         })
     }
 
-    /// The next event, reading chunks and following cycle markers as needed; None at the end of the trace.
-    fn advance(&mut self) -> Result<Option<Event>> {
+    /// The next record, reading chunks and following cycle markers as needed; None at the end of the trace.
+    fn advance(&mut self) -> Result<Option<Record>> {
         loop {
             if self.pos >= self.chunk.len() {
                 if self.cut {
@@ -307,8 +411,14 @@ impl<'m, R: Read> Events<'m, R> {
                 if !self.chunk.is_empty() {
                     self.last_cycle = Some(self.cycle);
                 }
-                if !self.read_chunk()? {
-                    return Ok(None);
+                match self.read_chunk()? {
+                    Chunk::Records => {}
+                    Chunk::Last(cycle) => {
+                        self.chunk.clear();
+                        self.done = true;
+                        return Ok(Some(Record::LastCycle(cycle)));
+                    }
+                    Chunk::Finished => return Ok(None),
                 }
             }
             let code = self.varint("a record's code")?;
@@ -320,7 +430,11 @@ impl<'m, R: Read> Events<'m, R> {
                 self.cycle = self.cycle.checked_add(delta).ok_or_else(|| {
                     Error(format!("{}: a cycle marker after cycle {} passes the last cycle", self.name, self.cycle))
                 })?;
+                self.next_cycle();
                 continue;
+            }
+            if code == END_CODE {
+                return self.end().map(|end| Some(Record::End(end)));
             }
             if code < FIRST_SITE_CODE {
                 return Err(Error(format!("{}: cycle {} has a record with the reserved code {code}", self.name, self.cycle)));
@@ -328,16 +442,24 @@ impl<'m, R: Read> Events<'m, R> {
             let site = u32::try_from(code - FIRST_SITE_CODE).map_err(|_| {
                 Error(format!("{}: cycle {} has an event from site {}, beyond any site", self.name, self.cycle, code - FIRST_SITE_CODE))
             })?;
-            return self.decode(site).map(Some);
+            return self.decode(site).map(|event| Some(Record::Event(event)));
         }
     }
 }
 
-impl<R: Read> Iterator for Events<'_, R> {
-    type Item = Result<Event>;
+/// What reading a chunk's header found: a chunk of records, the final empty chunk with the trace's last cycle, or the
+/// end of the trace.
+enum Chunk {
+    Records,
+    Last(u64),
+    Finished,
+}
 
-    /// The next event, or an error, after which there are none; None at the end of the trace.
-    fn next(&mut self) -> Option<Result<Event>> {
+impl<R: Read> Iterator for Events<'_, R> {
+    type Item = Result<Record>;
+
+    /// The next record, or an error, after which there are none; None at the end of the trace.
+    fn next(&mut self) -> Option<Result<Record>> {
         if self.done {
             return None;
         }

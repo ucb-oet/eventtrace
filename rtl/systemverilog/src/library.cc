@@ -205,8 +205,9 @@ void Library::finalize() {
   }
   last_cycle_.assign(slot, std::nullopt);
 
-  // What the recording window's event triggers and the trace's encoding read.
+  // What the recording window's event triggers, the trace's encoding, and the waits read.
   infos_.clear();
+  assigns_.assign(manifest_events_.size(), 0);
   field_infos_.assign(manifest_events_.size(), {});
   variant_infos_.clear();
   std::size_t variant_lists = 0;
@@ -227,10 +228,13 @@ void Library::finalize() {
         variants = variant_infos_.back().data();
         count = static_cast<unsigned>(variant_infos_.back().size());
       }
+      const std::size_t position = field_infos_[i].size();
+      if (f.source == EventBase::ManifestField::Source::Subject && position < 64) assigns_[i] |= uint64_t{1} << position;
       field_infos_[i].push_back({f.name.c_str(), f.type.kind == Kind::SInt, variants, count, f.optional});
     }
+    const bool ends = e->lifecycle == Lifecycle::Complete || e->lifecycle == Lifecycle::Abort;
     infos_.push_back({names_.back().c_str(), field_infos_[i].empty() ? nullptr : field_infos_[i].data(),
-                      static_cast<unsigned>(field_infos_[i].size()), e->subject != nullptr});
+                      static_cast<unsigned>(field_infos_[i].size()), e->subject != nullptr, ends});
   }
 
   manifest_ = build_manifest();

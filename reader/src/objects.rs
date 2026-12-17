@@ -7,45 +7,53 @@ use std::collections::HashMap;
 use std::iter::Peekable;
 
 use crate::manifest::{Lifecycle, Manifest};
-use crate::trace::Event;
+use crate::trace::{End, Event, Record};
 use crate::Result;
 
-/// The events of one cycle, in the trace's order, which is by site and not causal.
+/// The records of one cycle: the waits it ends, then its events, in the trace's order, which is by site and not
+/// causal. The trace's last cycle, when a final empty chunk gives it, is a cycle with neither.
 pub struct Cycle {
     pub cycle: u64,
+    pub ends: Vec<End>,
     pub events: Vec<Event>,
 }
 
-/// Groups a trace's events by cycle.
-pub struct Cycles<I: Iterator<Item = Result<Event>>> {
-    events: Peekable<I>,
+/// Groups a trace's records by cycle.
+pub struct Cycles<I: Iterator<Item = Result<Record>>> {
+    records: Peekable<I>,
 }
 
-impl<I: Iterator<Item = Result<Event>>> Cycles<I> {
-    /// Groups `events`, in the trace's order, into runs of one cycle each.
-    pub fn new(events: I) -> Self {
-        Cycles { events: events.peekable() }
+impl<I: Iterator<Item = Result<Record>>> Cycles<I> {
+    /// Groups `records`, in the trace's order, into runs of one cycle each.
+    pub fn new(records: I) -> Self {
+        Cycles { records: records.peekable() }
     }
 }
 
-impl<I: Iterator<Item = Result<Event>>> Iterator for Cycles<I> {
+impl<I: Iterator<Item = Result<Record>>> Iterator for Cycles<I> {
     type Item = Result<Cycle>;
 
-    /// The next cycle's events. A read error comes in place of a cycle, after the events before it.
+    /// The next cycle's records. A read error comes in place of a cycle, after the records before it.
     fn next(&mut self) -> Option<Result<Cycle>> {
-        let first = match self.events.next()? {
-            Ok(event) => event,
+        let first = match self.records.next()? {
+            Ok(record) => record,
             Err(e) => return Some(Err(e)),
         };
-        let cycle = first.cycle;
-        let mut events = vec![first];
-        while let Some(Ok(event)) = self.events.peek() {
-            if event.cycle != cycle {
+        let at = first.cycle();
+        let (mut ends, mut events) = (Vec::new(), Vec::new());
+        let mut add = |record| match record {
+            Record::Event(event) => events.push(event),
+            Record::End(end) => ends.push(end),
+            Record::LastCycle(_) => {}
+        };
+        add(first);
+        while let Some(Ok(record)) = self.records.peek() {
+            if record.cycle() != at {
                 break;
             }
-            events.push(self.events.next().unwrap().unwrap());
+            add(self.records.next().unwrap().unwrap());
         }
-        Some(Ok(Cycle { cycle, events }))
+        Some(Ok(Cycle { cycle: at, ends, events }))
     }
 }
 

@@ -51,7 +51,7 @@ test-full:
 
 # The fast tier, and the full tier: the fast tier, a Chisel build without tracing, an SV build without OET_ENABLE, and
 # the Rust producer's release build, which skips its value checks.
-fast: runtime systemverilog chisel stage1 collections structures python rust
+fast: runtime systemverilog chisel stage1 collections structures python rust reader
 full: fast disabled sv-off rust-release
 
 # The one sbt session. Each design is elaborated into an empty directory, since its simulator build compiles every
@@ -73,7 +73,7 @@ FORCE:
 $(EVENTTRACE): $(READER_SOURCES)
 	cargo build --release --quiet --manifest-path reader/Cargo.toml
 
-.PHONY: runtime systemverilog chisel stage1 collections structures python rust disabled sv-off rust-release
+.PHONY: runtime systemverilog chisel stage1 collections structures python rust reader disabled sv-off rust-release
 runtime:
 	$(MAKE) -C rtl/runtime test
 
@@ -92,6 +92,10 @@ collections: $(ELABORATED) $(EVENTTRACE)
 
 structures: $(ELABORATED) $(EVENTTRACE)
 	$(MAKE) -C rtl/examples/structures check check-sv
+
+# The reader's own tests, on traces they build byte by byte.
+reader:
+	cargo test --quiet --manifest-path reader/Cargo.toml
 
 python: $(EVENTTRACE)
 	$(PYTHON_TESTS) -m unittest discover -s software/python/tests
