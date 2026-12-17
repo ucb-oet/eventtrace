@@ -366,6 +366,8 @@ class SDKTests(unittest.TestCase):
         trace = writer.path.read_bytes()
         self.assertEqual(chunk_cycles(trace), [1, 2, 3, 4, 99])
         self.assertEqual(trace[-12:], (99).to_bytes(8, "little") + bytes(4), "the last chunk is empty")
+        if self.binary:
+            self.assertEqual(self.dump(writer).splitlines()[-1], "eventtrace cycle=99 last")
 
     def test_chunk_size_is_at_least_one_byte(self):
         for size in (0, -1, 1.5):

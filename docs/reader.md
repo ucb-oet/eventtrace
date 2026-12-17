@@ -40,6 +40,12 @@ it:
 eventtrace cycle=407 end begin_id=12 instruction.stall subject=instruction#3
 ```
 
+When the trace ends with a final empty chunk, which gives its last cycle, the last line says so:
+
+```
+eventtrace cycle=1000 last
+```
+
 Every command writes a value the same way:
 
 - an enum value by its variant name, or as `Stage(6)` for a value that no variant has;

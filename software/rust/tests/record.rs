@@ -1,6 +1,5 @@
 // Records with eventtrace-rs and reads the recordings back with the reader's library.
 
-use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
@@ -266,7 +265,7 @@ fn dump(manifest: &Path, path: &Path) -> String {
                 let wait = ended.iter().find(|w| w.ended == Ended::Record).unwrap();
                 text::write_end(&manifest, end.cycle, &wait.begin, &mut out).unwrap();
             }
-            Record::LastCycle(cycle) => writeln!(out, "last cycle={cycle}").unwrap(),
+            Record::LastCycle(cycle) => text::write_last(*cycle, &mut out).unwrap(),
         }
     }
     String::from_utf8(out).unwrap()

@@ -1,5 +1,5 @@
-//! `eventtrace dump`: prints a trace as text to standard output, one line per event and per wait's end, as
-//! `text::write_line` and `text::write_end` write them.
+//! `eventtrace dump`: prints a trace as text to standard output, one line per event and per wait's end, and its last
+//! cycle when a final empty chunk gives it, as `text::write_line`, `text::write_end`, and `text::write_last` write them.
 
 use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::PathBuf;
@@ -18,7 +18,8 @@ pub struct Args {
     inputs: Vec<PathBuf>,
 }
 
-/// Prints every event and every wait's end of the trace to standard output.
+/// Prints every event and every wait's end of the trace, then its last cycle if a final empty chunk gives it, to
+/// standard output.
 pub fn run(args: Args) -> Result<()> {
     let (manifest, trace) = bundle::inputs(&args.inputs)?;
     let manifest = Manifest::load(&manifest)?;
@@ -34,7 +35,7 @@ pub fn run(args: Args) -> Result<()> {
                 let wait = ended.iter().find(|w| w.ended == Ended::Record).expect("an end record ends an open wait");
                 text::write_end(&manifest, end.cycle, &wait.begin, &mut out)
             }
-            Record::LastCycle(_) => Ok(()),
+            Record::LastCycle(cycle) => text::write_last(*cycle, &mut out),
         };
         if let Err(e) = written {
             return write_error(e);
