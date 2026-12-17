@@ -1,7 +1,7 @@
 <!-- The rules every software producer follows, whatever its language: when the writer writes each cycle, in the
      ordered and unordered modes, what its calls require and check, how a run ends, its plain output and how to
-     compress it, its recording window, and how it coalesces blocking events. Each producer's page gives its own
-     names for them. -->
+     compress it, its recording window, and how it writes the waits a model reports. Each producer's page gives its
+     own names for them. -->
 
 # Software producers
 
@@ -36,7 +36,8 @@ waterline W, which starts at 0: no event may be recorded before cycle W.
 6. **Flush.** `flush()` writes the chunks of the cycles already appended, all of them before W, and never a cycle the
    writer holds, then flushes the file. After `close()` it does nothing.
 7. **Close.** `close()` appends every cycle the writer holds, in increasing order, writes the last chunk, and closes
-   the trace. After it, recording or advancing fails, and a second `close()` does nothing.
+   the trace, which ends with its last cycle (see [Waits](#waits)). After it, recording or advancing fails, and a
+   second `close()` does nothing.
 8. **Failures.** A call that fails changes neither the trace nor the events the writer holds.
 9. **Checks.** A software model's values are host values, not fixed-width wires, so the writer checks each event
    against its declaration: each value's type and width, that only an optional field is left absent, and the
@@ -98,32 +99,33 @@ for cycle in range(cycles):
   have written already, fails too. These checks stay on in every build.
 - The writer applies the window to whole cycles as it appends them, so ordered and unordered writers give the same
   trace, and an unordered model may set the window after recording the events it plans.
-- A coalescing writer leaves out repeated blocking events only within the window, so it starts afresh at the window's
-  first cycle, and a wait going on when the window opens is written there.
-- Once the window's last cycle is appended, its chunk is written at once. Objects keep the IDs the model gave them;
-  one created before the window appears without its create event.
+- A wait begun before the window opens and still holding at its first cycle is written there, as its begin. A wait
+  still open after the window's last cycle gets no end.
+- Once the window's last cycle is appended, its chunk is written at once, and the trace ends with that cycle, as a
+  final empty chunk, unless a record of it was written. Objects keep the IDs the model gave them; one created before
+  the window appears without its create event.
 
-## Coalescing blocking events
+## Waits
 
-A blocking event is meant to be recorded when a wait begins and again only when its cause changes (see
-[the manifest's `blocks`](../formats.md#the-manifest)). A model that finds its waits afresh each cycle would have to
-keep state of its own to do that. A writer opened to coalesce blocking events does it instead, so the model can record
-a wait in every cycle it holds.
+A blocking event says that its subject is blocked, and the model records it in every cycle the wait holds (see
+[Waits](../formats.md#waits)). The writer works out where each wait begins and ends, as the RTL runtime does, as it
+appends each cycle, so ordered and unordered writers give the same trace:
 
-Such a writer leaves out a blocking event when an identical one, the same event with the same subject and field
-values, was recorded earlier in its cycle or in the cycle before, whether that one was written or itself left out.
-The site does not count, so the same wait recorded under two scopes is one wait. The writer does this as it appends
-each cycle, so ordered and unordered writers give the same trace.
-
-- A wait that holds for many cycles is written once, at its first cycle.
-- A wait whose cause changes is written again, since its blocker or another field differs. An object waiting on two
-  things at once has one event for each, written when that wait begins.
-- A wait that stops for a cycle and then resumes is written again.
+- A wait is its subject, its event, and its field values. The site does not count, so the same wait recorded under
+  two scopes, or twice in one cycle, is one wait, written once, from the first site.
+- A wait's first report is written: it is the event that begins the wait. Its next reports are left out while it
+  holds, with one exception: a report after an event of a later cycle than the wait's begin assigned a field of its
+  subject is written as the wait's end and a new begin, in the report's cycle, so that the trace loses no assignment.
+  The blocked cycles stay the same.
+- The first cycle without a report ends the wait: the writer writes an end there, before the cycle's events, even in
+  a cycle without events.
+- An object waiting on two things at once has a wait for each. A wait whose cause changes is a new wait, since its
+  blocker or another field differs, and the old one ends.
+- The subject's end, by an event that completes or aborts it, ends its waits with no end.
+- At `close()`, a wait still reported in the trace's last cycle stays open, with no end. That last cycle is the later
+  of the last cycle recorded and the one before W, and the trace ends with it, as a final empty chunk, unless a record
+  of it was written.
 - Events that do not block are never left out.
 
-A model that records only where waits begin gets the same trace from either writer. Coalescing is off unless the model
-opens the writer with it.
-
-With a coalescing writer, do not record a wait in the cycle the object's stage changes. That cycle counts as progress,
-not as waiting, and the writer cannot see the stage: it would leave out the same wait in the next cycle, so the new
-stage would show none.
+A blocking event that creates its subject cannot be reported again, so its wait lasts the one cycle of the create.
+Report a longer wait through another event, such as `stall`, in every cycle it holds.

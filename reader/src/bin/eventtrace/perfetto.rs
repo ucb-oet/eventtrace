@@ -7,13 +7,17 @@
 //! the track field, less those the view hides, are marked at their cycle on the subject's track. An Id field naming an
 //! object of a type drawn, in any event the view does not hide, draws an arrow from a mark on that object's track,
 //! such as "stall of instruction#13" on its blocker's, to the event's mark, or, for an event not marked, to the slice
-//! it begins.
+//! it or its wait begins.
 //!
 //! An object set to a value at cycle c holds it from cycle c+1, and leaves it at the cycle after the event that moves
 //! or destroys it. An object created at cycle c holds, in c, the value the view gives its create event, if any, which
 //! the value it enters continues when the two are the same; the create event's arrows end at that slice. Time is one
 //! nanosecond per cycle, so Perfetto's time axis reads in cycles. Objects that hold one value at the same time get
 //! lanes: a track gains a sibling while they overlap.
+//!
+//! A wait that a shown event begins is a slice nested in its object's slice, named after the event, with its fields as
+//! arguments, from the wait's first cycle to its end. Slices on a track nest, so a wait is cut where its object's slice
+//! changes, and where a wait that began before it ends; each piece continues it, and only the first ends its arrows.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -22,7 +26,7 @@ use std::path::PathBuf;
 use eventtrace_reader::manifest::{EventSchema, FieldSchema, FieldType, Lifecycle};
 use eventtrace_reader::objects::{Cycles, Key, Objects};
 use eventtrace_reader::text;
-use eventtrace_reader::{Error, Event, Events, Manifest, Result, Value};
+use eventtrace_reader::{Error, Event, Events, Manifest, Record, Result, Value};
 use indexmap::IndexMap;
 use prost::Message;
 
@@ -240,12 +244,47 @@ fn begin<'a, W: Write>(
     writer.event(at, Type::SliceBegin, track, Some(label), args, vec![], flows)
 }
 
-/// Converts `events` into a Perfetto trace on `out`, as the module describes, with a track under Counters for each
+/// A wait of a drawn object: its event's short name and fields, and the arrows its first slice ends.
+struct WaitSlice {
+    begin: u64,
+    name: String,
+    args: Vec<(String, String)>,
+    flows: Vec<u64>,
+}
+
+/// Begins a slice for each of `waits` at `at` on `track`, nested in its object's slice in the order the waits began.
+/// A wait's first slice ends its arrows.
+fn draw<W: Write>(writer: &mut Writer<W>, track: u64, at: u64, waits: &mut [WaitSlice]) -> Result<()> {
+    for w in waits {
+        let flows = std::mem::take(&mut w.flows);
+        writer.event(at, Type::SliceBegin, track, Some(w.name.clone()), w.args.clone(), vec![], flows)?;
+    }
+    Ok(())
+}
+
+/// Ends, at `at` on `track`, the slices of the last `count` waits drawn there.
+fn undraw<W: Write>(writer: &mut Writer<W>, track: u64, at: u64, count: usize) -> Result<()> {
+    for _ in 0..count {
+        writer.event(at, Type::SliceEnd, track, None, vec![], vec![], vec![])?;
+    }
+    Ok(())
+}
+
+/// An object's stage changes, which take effect at the cycle `at` after the events that made them: the objects whose
+/// slice ends, with the event that ended the object, if one did, and the objects that begin a slice, with its value and
+/// the arrows it ends.
+struct Changes<'a> {
+    at: u64,
+    ends: IndexMap<Key<'a>, Option<&'a str>>,
+    begins: IndexMap<Key<'a>, (Value, Vec<u64>)>,
+}
+
+/// Converts `records` into a Perfetto trace on `out`, as the module describes, with a track under Counters for each
 /// counter's scope and keys.
 fn convert<W: Write>(
     views: &[View],
     manifest: &Manifest,
-    events: impl Iterator<Item = Result<Event>>,
+    records: impl Iterator<Item = Result<Record>>,
     out: W,
 ) -> Result<()> {
     let mut writer = Writer { out, next_uuid: 1 };
@@ -322,16 +361,44 @@ fn convert<W: Write>(
     };
     let mut objects = Objects::new(manifest);
     let mut slices: IndexMap<Key, Slice> = IndexMap::new();
+    // Each drawn object's open waits, in the order they began, and each wait's object, by its begin's number.
+    let mut waits: HashMap<Key, Vec<WaitSlice>> = HashMap::new();
+    let mut waiter: HashMap<u64, Key> = HashMap::new();
+    let mut pending: Option<Changes> = None;
     let mut next_flow = 1;
     let mut last = 0;
 
-    for cycle in Cycles::new(events) {
+    for cycle in Cycles::new(records) {
         let cycle = cycle?;
         last = cycle.cycle;
+        // The cycle before's stage changes take effect at its next cycle, after the waits that end there.
+        if let Some(changes) = pending.take_if(|c| c.at < cycle.cycle) {
+            apply(&mut writer, manifest, &mut drawn, &objects, &mut slices, &mut waits, &mut waiter, changes)?;
+        }
+        for end in &cycle.ends {
+            let Some(key) = waiter.remove(&end.begin) else { continue };
+            let list = waits.get_mut(&key).unwrap();
+            let i = list.iter().position(|w| w.begin == end.begin).unwrap();
+            // Slices on a track nest, so the waits that began after this one end and begin again around its end.
+            match slices.get(&key) {
+                Some(slice) => {
+                    undraw(&mut writer, slice.track, end.cycle, list.len() - i)?;
+                    list.remove(i);
+                    draw(&mut writer, slice.track, end.cycle, &mut list[i..])?;
+                }
+                None => {
+                    list.remove(i);
+                }
+            }
+        }
+        if let Some(changes) = pending.take() {
+            apply(&mut writer, manifest, &mut drawn, &objects, &mut slices, &mut waits, &mut waiter, changes)?;
+        }
         // Every event of a cycle sees the state before its clock edge; their changes start at the next cycle.
         let mut ends: IndexMap<Key, Option<&str>> = IndexMap::new();
         let mut creates: Vec<(Key, Value, Vec<u64>)> = Vec::new();
         let mut begins: IndexMap<Key, (Value, Vec<u64>)> = IndexMap::new();
+        let mut waits_begun: Vec<(Key, WaitSlice)> = Vec::new();
         for e in &cycle.events {
             if let Some(counter) = counter_schemas.get(&e.event) {
                 let keys = counter.keys.iter().map(|key| {
@@ -364,10 +431,13 @@ fn convert<W: Write>(
             } else {
                 None
             };
-            // The event's arrows end at its mark, on the subject's track, or at the slice it begins.
-            let mark = slices.get(&key).filter(|_| marked.contains(&e.event)).map(|slice| slice.track);
+            // A shown event from a blocking site begins a wait, drawn as slices in the object's slices.
+            let waits_here = manifest.site_blocks(e.site_id) && arrows.contains_key(&e.event);
+            let drawable = slices.contains_key(&key) || created.is_some();
+            // The event's arrows end at its mark, on the subject's track, or at the slice it or its wait begins.
+            let mark = slices.get(&key).filter(|_| marked.contains(&e.event) && !waits_here).map(|slice| slice.track);
             let mut flows = Vec::new();
-            if mark.is_some() || value.is_some() || created.is_some() {
+            if mark.is_some() || value.is_some() || created.is_some() || (waits_here && drawable) {
                 for &(id, object_type) in arrows.get(&e.event).into_iter().flatten() {
                     let Some(other) = e.get(manifest, id).and_then(Value::unsigned) else { continue };
                     if let Some(other) = slices.get(&Key { object_type, id: other }) {
@@ -382,6 +452,11 @@ fn convert<W: Write>(
                 let args = fields(manifest, e);
                 let flows = std::mem::take(&mut flows);
                 writer.event(cycle.cycle, Type::Instant, track, Some(schema.short_name().to_string()), args, vec![], flows)?;
+            }
+            if waits_here {
+                let name = schema.short_name().to_string();
+                let flows = std::mem::take(&mut flows);
+                waits_begun.push((key, WaitSlice { begin: e.event_id, name, args: fields(manifest, e), flows }));
             }
             if destroys {
                 ends.insert(key, Some(schema.short_name()));
@@ -409,22 +484,62 @@ fn convert<W: Write>(
             let d = drawn.get_mut(key.object_type).unwrap();
             begin(&mut writer, manifest, d, &objects, &mut slices, key, value, cycle.cycle, flows)?;
         }
-        for (key, how) in ends {
-            if let Some(slice) = slices.shift_remove(&key) {
-                let args = how.map(|how| vec![("end".to_string(), how.to_string())]).unwrap_or_default();
-                writer.event(cycle.cycle + 1, Type::SliceEnd, slice.track, None, args, vec![], vec![])?;
-                drawn.get_mut(key.object_type).unwrap().resources.release(slice.value, slice.lane);
+        for (key, wait) in waits_begun {
+            waiter.insert(wait.begin, key);
+            let list = waits.entry(key).or_default();
+            list.push(wait);
+            if let Some(slice) = slices.get(&key) {
+                let n = list.len();
+                draw(&mut writer, slice.track, cycle.cycle, &mut list[n - 1..])?;
             }
         }
-        for (key, (value, flows)) in begins {
-            let d = drawn.get_mut(key.object_type).unwrap();
-            begin(&mut writer, manifest, d, &objects, &mut slices, key, value, cycle.cycle + 1, flows)?;
-        }
+        pending = Some(Changes { at: cycle.cycle + 1, ends, begins });
     }
-    // Objects still live when the trace ends keep their last slice open to its end.
-    for slice in slices.values() {
+    if let Some(changes) = pending.take() {
+        apply(&mut writer, manifest, &mut drawn, &objects, &mut slices, &mut waits, &mut waiter, changes)?;
+    }
+    // Objects still live when the trace ends keep their last slice, and their waits, open to its end.
+    for (key, slice) in &slices {
+        undraw(&mut writer, slice.track, last + 1, waits.get(key).map_or(0, Vec::len))?;
         let args = vec![("end".to_string(), "live at the end of the trace".to_string())];
         writer.event(last + 1, Type::SliceEnd, slice.track, None, args, vec![], vec![])?;
     }
     writer.out.flush().map_err(output::error)
+}
+
+/// Applies one cycle's stage `changes`: ends the slices of the objects they move or end, with their waits' slices
+/// first, then begins the objects' new slices, with their waits' slices inside. An ended object's waits end with it.
+#[allow(clippy::too_many_arguments)]
+fn apply<'a, W: Write>(
+    writer: &mut Writer<W>,
+    manifest: &'a Manifest,
+    drawn: &mut IndexMap<&str, Drawn<'a>>,
+    objects: &Objects<'a>,
+    slices: &mut IndexMap<Key<'a>, Slice>,
+    waits: &mut HashMap<Key<'a>, Vec<WaitSlice>>,
+    waiter: &mut HashMap<u64, Key<'a>>,
+    changes: Changes<'a>,
+) -> Result<()> {
+    let at = changes.at;
+    for (key, how) in changes.ends {
+        if let Some(slice) = slices.shift_remove(&key) {
+            undraw(writer, slice.track, at, waits.get(&key).map_or(0, Vec::len))?;
+            let args = how.map(|how| vec![("end".to_string(), how.to_string())]).unwrap_or_default();
+            writer.event(at, Type::SliceEnd, slice.track, None, args, vec![], vec![])?;
+            drawn.get_mut(key.object_type).unwrap().resources.release(slice.value, slice.lane);
+        }
+        if how.is_some() {
+            for wait in waits.remove(&key).unwrap_or_default() {
+                waiter.remove(&wait.begin);
+            }
+        }
+    }
+    for (key, (value, flows)) in changes.begins {
+        let d = drawn.get_mut(key.object_type).unwrap();
+        begin(writer, manifest, d, objects, slices, key, value, at, flows)?;
+        if let Some(list) = waits.get_mut(&key) {
+            draw(writer, slices[&key].track, at, list)?;
+        }
+    }
+    Ok(())
 }

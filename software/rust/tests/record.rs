@@ -3,7 +3,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use eventtrace_reader::{Events, Manifest, text};
+use eventtrace_reader::waits::Ended;
+use eventtrace_reader::{Events, Manifest, Record, Waits, text};
 use eventtrace_rs::{Enum, Id, OpenError, Writer, events, object};
 
 #[derive(Enum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,27 +230,43 @@ fn a_recording_window_rejects_misuse() {
 
 #[test]
 fn a_window_writes_a_wait_going_on_when_it_opens() {
-    // A wait recorded in every cycle from 2 to 6, coalesced: the window opening at cycle 4 writes it there, at the
-    // first cycle it holds.
+    // A wait reported in every cycle from 2 to 7: the window opening at cycle 4 writes its begin there, at the first
+    // cycle it holds, and the window stopping after cycle 5 writes no end, but its last cycle.
     let path = temp("window-wait");
-    let writer = open(&path).chunk_bytes(1).coalesce_blocking().windowed().open().unwrap();
+    let writer = open(&path).chunk_bytes(1).windowed().open().unwrap();
     let et: InstEvents = writer.events("core");
-    for cycle in 2..=6 {
+    for cycle in 2..=7 {
         if cycle == 4 {
             writer.start_window(cycle);
         }
         et.stall(cycle, 2, Some(Id::new(1)));
+        if cycle == 5 {
+            writer.stop_window(cycle);
+        }
     }
     writer.close().unwrap();
-    assert_eq!(chunk_cycles(&path), [4]);
+    assert_eq!(chunk_cycles(&path), [4, 5]);
+    let trace = std::fs::read(&path).unwrap();
+    assert_eq!(trace[trace.len() - 12..], [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "the last chunk is empty");
 }
 
-/// The text the reader prints for the trace at `path`, one line per event.
+/// The text the reader prints for the trace at `path`: one line per event and per wait's end, as `eventtrace dump`
+/// prints them, and its last cycle, when a final empty chunk gives it.
 fn dump(manifest: &Path, path: &Path) -> String {
     let manifest = Manifest::load(manifest).unwrap();
+    let mut waits = Waits::new(&manifest);
     let mut out = Vec::new();
-    for event in Events::open(&manifest, path).unwrap() {
-        text::write_line(&manifest, &event.unwrap(), &mut out).unwrap();
+    for record in Events::open(&manifest, path).unwrap() {
+        let record = record.unwrap();
+        let ended = waits.record(&record);
+        match &record {
+            Record::Event(event) => text::write_line(&manifest, event, &mut out).unwrap(),
+            Record::End(end) => {
+                let wait = ended.iter().find(|w| w.ended == Ended::Record).unwrap();
+                text::write_end(&manifest, end.cycle, &wait.begin, &mut out).unwrap();
+            }
+            Record::LastCycle(cycle) => text::write_last(*cycle, &mut out).unwrap(),
+        }
     }
     String::from_utf8(out).unwrap()
 }
@@ -260,7 +277,8 @@ fn the_reader_reads_every_event_back() {
     let writer = record_plain(&path);
     let text = dump(writer.manifest_path(), &path);
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 13, "{text}");
+    // The 13 events, and the ends of 900's two waits, in cycles 3 and 4.
+    assert_eq!(lines.len(), 15, "{text}");
     assert!(
         lines[0].contains("cycle=1") && lines[0].contains("fetch.lookup subject=fetch#7"),
         "{}",
@@ -283,7 +301,9 @@ fn the_reader_reads_every_event_back() {
     assert!(text.contains("flag=1") && text.contains("flag=0"));
     assert!(text.contains("Registers.write index=7 value=0x000000000000007b"));
     assert!(text.contains("instruction.issue subject=instruction#42 stage=Execute"));
-    assert!(lines[12].contains("instruction.flush") && lines[12].contains("cycle=4"));
+    assert!(lines[8].contains("cycle=3 end begin_id=5 instruction.stall subject=instruction#900"), "{}", lines[8]);
+    assert!(lines[12].contains("cycle=4 end begin_id=9 instruction.stall subject=instruction#900"), "{}", lines[12]);
+    assert!(lines[14].contains("instruction.flush") && lines[14].contains("cycle=4"));
 }
 
 #[test]
@@ -369,7 +389,7 @@ fn the_manifest_declares_objects_without_properties() {
     assert_eq!(manifest["counters"][0]["keys"][0], "index");
     let header = std::fs::read(&path).unwrap();
     let digest = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(writer.manifest_path()).unwrap());
-    assert_eq!(&header[..8], b"UCBOET\x02\x00");
+    assert_eq!(&header[..8], b"UCBOET\x03\x00");
     assert_eq!(&header[8..40], &digest[..]);
 }
 
@@ -461,64 +481,119 @@ fn an_unordered_writer_writes_what_an_ordered_one_does() {
     assert_eq!(record("ahead", true), record("in-order", false));
 }
 
-#[test]
-fn a_coalescing_writer_writes_each_wait_where_it_begins() {
-    let record = |name: &str, level: bool, builder: fn(eventtrace_rs::Builder) -> eventtrace_rs::Builder| {
-        // Each wait is (object, blocker, first cycle, last cycle). 2's two waits on 1 are apart by cycle 4, which has
-        // other events; 3's on 2 by cycle 7, which has none. From cycle 8, 3 waits on 1 and 2 at once.
-        let path = temp(name);
-        let writer = builder(open(&path)).open().unwrap();
-        let et: InstEvents = writer.events("core");
-        let waits = [(2, 1, 2, 3), (3, 1, 2, 4), (2, 1, 5, 5), (3, 2, 5, 6), (3, 2, 8, 10), (3, 1, 8, 10)];
-        for id in 1..=3 {
-            et.fetch(1, id, Id::new(0), 0x100 + 4 * id, 0x13);
-        }
-        for cycle in 2..=10 {
-            for &(id, by, first, last) in &waits {
-                // A level is reported in every cycle of the wait, and twice in each.
-                for _ in 0..if level { 2 } else { 1 } {
-                    if (first..=last).contains(&cycle) && (level || cycle == first) {
-                        et.stall(cycle, id, Some(Id::new(by)));
-                    }
-                }
-            }
-            if cycle >= 9 {
-                et.sample(cycle, 1, 5, true); // not blocking, so each one is kept
-            }
-        }
-        for id in 1..=3 {
-            et.retire(11, id);
-        }
-        writer.close().unwrap();
-        std::fs::read(&path).unwrap()
-    };
-    let edges = record("edges", false, |b| b);
-    assert_eq!(record("level", true, |b| b.coalesce_blocking()), edges);
-    assert_eq!(record("level-ahead", true, |b| b.coalesce_blocking().unordered()), edges);
-    assert_eq!(record("both", false, |b| b.coalesce_blocking()), edges);
-    assert_ne!(record("level-uncoalesced", true, |b| b), edges);
+/// The lines of `dump`, each without its leading `eventtrace`, split at its first space after that: the cycle, then
+/// the rest.
+fn lines(manifest: &Path, path: &Path) -> Vec<(String, String)> {
+    dump(manifest, path)
+        .lines()
+        .map(|line| {
+            let line = line.strip_prefix("eventtrace ").unwrap_or(line);
+            let (cycle, rest) = line.split_once(' ').unwrap();
+            (cycle.to_owned(), rest.to_owned())
+        })
+        .collect()
 }
 
 #[test]
-fn a_coalescing_writer_matches_a_wait_across_scopes() {
-    let record = |name: &str, again: bool| {
+fn a_wait_reported_in_every_cycle_is_written_as_its_begin_and_end() {
+    let record = |name: &str, ordered: bool, twice: bool| {
+        // 2 waits on 1 in cycles 2 to 4, and again in cycle 6. The first wait ends in cycle 5, which has no events,
+        // and the second in cycle 7, before the next event, in cycle 9.
         let path = temp(name);
-        let writer = Writer::builder(&path, "core")
+        let builder = Writer::builder(&path, "core")
             .register::<PacketEvents>("core")
             .register::<InstEvents>("mxu0")
-            .register::<InstEvents>("mxu1")
-            .coalesce_blocking()
-            .open()
-            .unwrap();
+            .register::<InstEvents>("mxu1");
+        let writer = if ordered { builder } else { builder.unordered() }.open().unwrap();
         let (mxu0, mxu1): (InstEvents, InstEvents) = (writer.events("mxu0"), writer.events("mxu1"));
-        mxu0.stall(2, 2, Some(Id::new(1)));
-        if again {
-            mxu1.stall(3, 2, Some(Id::new(1))); // the same wait, seen from the other scope's site
+        type Call<'a> = (u64, Box<dyn Fn(u64) + 'a>);
+        let mut calls: Vec<Call> = vec![
+            (1, Box::new(|c| mxu0.fetch(c, 1, Id::new(0), 0x100, 0x13))),
+            (1, Box::new(|c| mxu0.fetch(c, 2, Id::new(0), 0x104, 0x13))),
+            (3, Box::new(|c| mxu0.sample(c, 1, 5, true))),
+            (9, Box::new(|c| mxu0.sample(c, 1, 5, true))),
+        ];
+        for cycle in [2, 3, 4, 6] {
+            calls.push((cycle, Box::new(|c| mxu0.stall(c, 2, Some(Id::new(1))))));
+            if twice {
+                // Each report again, from the other scope's site, which the first one's site precedes.
+                calls.push((cycle, Box::new(|c| mxu1.stall(c, 2, Some(Id::new(1))))));
+            }
+        }
+        calls.sort_by_key(|&(cycle, _)| if ordered { cycle } else { u64::MAX - cycle });
+        for (cycle, call) in &calls {
+            call(*cycle);
         }
         writer.close().unwrap();
-        std::fs::read(&path).unwrap()
+        (writer.manifest_path().to_owned(), path)
     };
-    assert_eq!(record("again", true), record("once", false));
+    let (manifest, once) = record("level-once", true, false);
+    let trace = std::fs::read(&once).unwrap();
+    assert_eq!(std::fs::read(record("level-twice", true, true).1).unwrap(), trace);
+    assert_eq!(std::fs::read(record("level-ahead", false, true).1).unwrap(), trace);
+    let lines = lines(&manifest, &once);
+    let cycles: Vec<&str> = lines.iter().map(|(cycle, _)| cycle.as_str()).collect();
+    assert_eq!(cycles, ["cycle=1", "cycle=1", "cycle=2", "cycle=3", "cycle=5", "cycle=6", "cycle=7", "cycle=9"]);
+    assert!(lines[2].1.starts_with("event_id=2 site_id=5 instruction.stall subject=instruction#2"), "{}", lines[2].1);
+    assert_eq!(lines[4].1, "end begin_id=2 instruction.stall subject=instruction#2");
+    assert_eq!(lines[6].1, "end begin_id=4 instruction.stall subject=instruction#2");
+}
+
+#[test]
+fn a_wait_whose_subject_changed_is_written_again() {
+    let path = temp("level-changed");
+    let writer = open(&path).open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    et.fetch(1, 2, Id::new(0), 0x104, 0x13);
+    for cycle in 2..=5 {
+        et.stall(cycle, 2, Some(Id::new(1)));
+        if cycle == 3 {
+            et.issue(cycle, 2, Stage::Execute); // assigns 2's stage, so its wait's next report is written again
+        }
+    }
+    et.retire(7, 2);
+    writer.close().unwrap();
+    let waits: Vec<(String, String)> = lines(writer.manifest_path(), &path)
+        .into_iter()
+        .filter(|(_, rest)| rest.contains("stall"))
+        .map(|(cycle, rest)| (cycle, rest.split(' ').next().unwrap().to_owned()))
+        .collect();
+    let expected = [("cycle=2", "event_id=2"), ("cycle=4", "end"), ("cycle=4", "event_id=4"), ("cycle=6", "end")];
+    assert_eq!(waits, expected.map(|(c, r)| (c.to_owned(), r.to_owned())));
+}
+
+#[test]
+fn a_subject_end_ends_its_waits_without_an_end_record() {
+    let path = temp("level-subject");
+    let writer = open(&path).open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    et.fetch(1, 2, Id::new(0), 0x104, 0x13);
+    for cycle in 2..=4 {
+        et.stall(cycle, 2, Some(Id::new(1)));
+    }
+    et.flush(4, 2, Id::new(1));
+    et.sample(8, 1, 5, true);
+    writer.close().unwrap();
+    assert!(!dump(writer.manifest_path(), &path).contains(" end "));
+}
+
+#[test]
+fn close_leaves_a_wait_open_and_writes_the_last_cycle() {
+    let path = temp("level-close");
+    let writer = open(&path).chunk_bytes(1).unordered().open().unwrap();
+    let et: InstEvents = writer.events("core");
+    et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    for cycle in [2, 3] {
+        et.stall(cycle, 2, Some(Id::new(1))); // ends in cycle 4, which has no events
+    }
+    et.stall(3, 1, Some(Id::new(2))); // still open when the trace ends
+    writer.advance(100);
+    writer.close().unwrap();
+    assert_eq!(chunk_cycles(&path), [1, 2, 3, 4, 99]);
+    let trace = std::fs::read(&path).unwrap();
+    assert_eq!(trace[trace.len() - 12..], [99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "the last chunk is empty");
 }
 
 #[test]

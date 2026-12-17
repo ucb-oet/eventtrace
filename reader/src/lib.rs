@@ -1,13 +1,16 @@
 //! Reads EventTrace traces. A trace is the stream that docs/formats.md describes, and the design's manifest names what
-//! its numbers refer to; `Manifest::load` reads the one, and `Events` the other with it.
+//! its numbers refer to; `Manifest::load` reads the one, and `Events` the other with it, record by record. `Waits`
+//! pairs the records that begin and end each wait.
 
 pub mod manifest;
 pub mod objects;
 pub mod text;
 pub mod trace;
+pub mod waits;
 
 pub use manifest::Manifest;
-pub use trace::{Event, Events, Value};
+pub use trace::{End, Event, Events, Record, Value};
+pub use waits::{Wait, Waits};
 
 /// What went wrong reading a manifest or a trace, as a message for the user.
 #[derive(Debug)]

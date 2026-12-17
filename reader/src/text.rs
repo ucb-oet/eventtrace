@@ -2,6 +2,14 @@
 //! subject, and present fields, as in
 //!
 //!   eventtrace cycle=399 event_id=0 site_id=1 instruction.decode subject=instruction#0 bits=0x00000517 pc=0x00010000 stage=Decode
+//!
+//! a wait's end is one line naming the event that began it:
+//!
+//!   eventtrace cycle=7 end begin_id=12 instruction.stall subject=instruction#3
+//!
+//! and the trace's last cycle, when a final empty chunk gives it, is the last line:
+//!
+//!   eventtrace cycle=1000 last
 
 use std::fmt;
 use std::io::{self, Write};
@@ -53,6 +61,22 @@ pub fn write_line(manifest: &Manifest, event: &Event, out: &mut impl Write) -> i
     }
     for (field, v) in event.present_fields(manifest) {
         write!(out, " {}={}", field.name, value(manifest, field, v))?;
+    }
+    writeln!(out)
+}
+
+/// Writes the trace's last cycle, which a final empty chunk gives, as the dump's last line.
+pub fn write_last(cycle: u64, out: &mut impl Write) -> io::Result<()> {
+    writeln!(out, "eventtrace cycle={cycle} last")
+}
+
+/// Writes the end of the wait that `begin` began, at cycle `cycle`, as one line of the dump: the begin's event ID,
+/// event, and subject.
+pub fn write_end(manifest: &Manifest, cycle: u64, begin: &Event, out: &mut impl Write) -> io::Result<()> {
+    let schema = &manifest.events[begin.event];
+    write!(out, "eventtrace cycle={cycle} end begin_id={} {}", begin.event_id, schema.name)?;
+    if let (Some(object), Some(id)) = (&schema.subject, begin.subject) {
+        write!(out, " subject={object}#{id}")?;
     }
     writeln!(out)
 }

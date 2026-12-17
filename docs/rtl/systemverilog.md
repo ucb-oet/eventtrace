@@ -313,6 +313,9 @@ squash.emit(i, oet::by(br));             // aborted by br
 An event that declares `oet::by<T>()` has the field `by`, an ID of type `T`, with the role `aborted_by` for an abort
 event and `blocked_by` otherwise. A record that names no cause leaves it out. An abort event is never emitted blocked.
 
+A blocked record reports a wait, as in Chisel OET: call the DPI function in every cycle the subject waits, and the
+runtime writes where each wait begins and ends (see [Blocked objects](chisel.md#blocked-objects)).
+
 ## Sites
 
 Each (call, index, event) has its own site, numbered in the order the calls are declared. An event with a subject has

@@ -28,8 +28,10 @@ the trace or converts it into views for [Perfetto](https://ui.perfetto.dev) or t
   holds its objects and names them itself.
 - **Effect.** A change an event makes to its subject: assigning a field, joining or leaving a collection, or ending
   its life.
-- **Block.** An event may say that its subject is blocked, waiting rather than making progress, and by which object.
-  Together with aborts, blocks are what viewers highlight.
+- **Wait.** An event may say that its subject is blocked, waiting rather than making progress, and by which object.
+  Such an event is reported in every cycle the wait holds, and the trace holds where each wait begins and ends; a
+  subject is blocked in exactly the cycles one of its waits holds, whatever its stage. Together with aborts, waits
+  are what viewers highlight.
 
 A short example, from a pipeline in Chisel:
 
@@ -74,6 +76,7 @@ cycle.
 2. **Simulation.** Each enabled sink hands its payload to the runtime, which is C++ compiled into the simulator. At
    the end of each cycle, the runtime evaluates the queries against the objects it tracks and checks the rules of
    the model. It numbers the events and new objects, applies the effects, and writes the cycle's events to the trace.
+   Of the reports of a wait, it writes the first, which begins it, and an end in the first cycle without one.
 3. **Reading.** The reader takes the trace and the manifest, and prints the events or converts them for a viewer.
 
 Queries run in the runtime, not in hardware. The hardware only sends what the sites capture, so tracking objects

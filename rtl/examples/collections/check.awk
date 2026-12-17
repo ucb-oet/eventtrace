@@ -6,6 +6,8 @@
 # order is ID order, and before each edge the collection holds exactly the instructions in writeback, execute, and
 # decode, oldest first. Within a cycle, records follow site order, and each site's records follow its view's order.
 # A record whose test fails is dropped and takes no event ID, so event IDs count only the records expected here.
+# A stall lasts one cycle, so the wait it begins ends in the next cycle, whose records it precedes; an end takes no
+# event ID.
 #
 # Sites 0 to 15 below are the Chisel build's. The C++ library, for the SystemVerilog version, gives each event with a
 # subject a blocking site after its own, so its sites table groups into the same 16: a site that blocks right after
@@ -16,27 +18,34 @@ function fail(message) {
   bad = 1
 }
 
-# One expected record of instruction `id` at site `site`; `fields` are its fields sorted by name, if any.
+# One expected record of instruction `id` at site `site`; `fields` are its fields sorted by name, if any. Records
+# count in r, and events, which number from 0, in m.
 function emit(site, name, id, fields) {
-  want[m] = sprintf("eventtrace cycle=%d event_id=%d site_id=%d instruction.%s subject=instruction#%d%s",
-                    k + 3, m, name == "stall" ? blocking[site] : plain[site], name, id, fields == "" ? "" : " " fields)
+  want[r++] = sprintf("eventtrace cycle=%d event_id=%d site_id=%d instruction.%s subject=instruction#%d%s",
+                      k + 3, m, name == "stall" ? blocking[site] : plain[site], name, id, fields == "" ? "" : " " fields)
   m++
   seen[name]++
 }
 
 # One expected record of request `id` at site `site`; `fields` are its fields sorted by name, if any.
 function emit_request(site, name, id, fields) {
-  want[m] = sprintf("eventtrace cycle=%d event_id=%d site_id=%d request.%s subject=request#%d%s",
-                    k + 3, m, plain[site], name, id, fields == "" ? "" : " " fields)
+  want[r++] = sprintf("eventtrace cycle=%d event_id=%d site_id=%d request.%s subject=request#%d%s",
+                      k + 3, m, plain[site], name, id, fields == "" ? "" : " " fields)
   m++
   seen["request." name]++
 }
 
 # One expected record of the subject-less event "idle".
 function emit_idle(site) {
-  want[m] = sprintf("eventtrace cycle=%d event_id=%d site_id=%d idle count=%d", k + 3, m, plain[site], k)
+  want[r++] = sprintf("eventtrace cycle=%d event_id=%d site_id=%d idle count=%d", k + 3, m, plain[site], k)
   m++
   seen["idle"]++
+}
+
+# The expected end of the wait that event `begin`, a stall of instruction `id`, began.
+function emit_end(begin, id) {
+  want[r++] = sprintf("eventtrace cycle=%d end begin_id=%d instruction.stall subject=instruction#%d", k + 3, begin, id)
+  seen["end"]++
 }
 
 FNR == NR {
@@ -55,13 +64,17 @@ FNR == NR {
 /^eventtrace / { got[n++] = $0 }
 
 END {
-  m = 0; next_id = 0
-  decV = 0; exeV = 0; wbV = 0; was_stalled = 0; pending = 0; next_request = 0
+  r = 0; m = 0; next_id = 0
+  decV = 0; exeV = 0; wbV = 0; waited = -1; pending = 0; next_request = 0
   for (k = 0; k <= 59; k++) {
     kill  = exeV && k % 11 == 5
     stall = decV && exeV && !kill && k % 7 == 3
     issue = decV && !stall && !kill
     enter = !stall && !kill
+
+    # The stall of the cycle before, which this one does not report, ends here.
+    if (waited >= 0) emit_end(stall_begin, waited)
+    waited = -1
 
     # The collection before the edge, in join order.
     members = 0
@@ -74,7 +87,10 @@ END {
     if (exeV)  emit(2, "writeback", exeId, sprintf("result=%d stage=Writeback", (exePc + 1) % 256))
     if (wbV)   emit(3, "retire", member[0], "")
     if (kill && decV) emit(4, "squash", decId, sprintf("by=instruction#%d", exeId))
-    if (stall && !was_stalled) emit(5, "stall", decId, sprintf("by=instruction#%d", exeId))
+    if (stall) {
+      stall_begin = m; waited = decId
+      emit(5, "stall", decId, sprintf("by=instruction#%d", exeId))
+    }
     if (k % 5 == 0) {
       for (pass = 0; pass <= 1; pass++)
         for (odd = 0; odd <= 1; odd++)
@@ -106,14 +122,13 @@ END {
     exeV = issue; exeId = decId; exePc = decPc
     decV = !kill
     if (enter) { decId = new_id; decPc = k }
-    was_stalled = stall
     if (issue_request) pending = 1
     if (request_done) pending = 0
   }
 
   if (groups != 16) fail("expected the sites table to group into 16 sites, got " groups + 0)
-  if (n != m) fail("expected " m " records, got " n)
-  for (i = 0; i < m && i < n; i++)
+  if (n != r) fail("expected " r " records, got " n)
+  for (i = 0; i < r && i < n; i++)
     if (got[i] != want[i]) { fail("record " i ": expected \"" want[i] "\", got \"" got[i] "\""); break }
 
   # Each entry's alternatives are separated by &.
@@ -133,15 +148,16 @@ END {
     for (a = 1; a <= alternatives; a++) if (index(manifest, alternative[a])) found = 1
     if (!found) fail("the manifest lacks " entries[i])
   }
-  split("decode issue writeback retire squash stall sample second youngest busy crowd idle request.issue request.done pick",
-        names, " ")
+  split("decode issue writeback retire squash stall end sample second youngest busy crowd idle request.issue " \
+        "request.done pick", names, " ")
   for (i in names)
     if (!seen[names[i]]) fail("the model never expects " names[i] ", so the run does not cover it")
 
   if (bad) exit 1
   print "PASS: " n " records match the pipeline model exactly: " seen["decode"] " instructions created, " \
     seen["retire"] " retired and " seen["squash"] " squashed through queries on one collection, " seen["stall"] \
-    " stalls naming their blockers, " seen["sample"] " samples in ranked order, and tests on view sizes keeping " \
+    " stalls naming their blockers, each a wait that ends in the next cycle, " seen["sample"] \
+    " samples in ranked order, and tests on view sizes keeping " \
     seen["busy"] " busy, " seen["crowd"] " crowd, and " seen["idle"] " idle records, and " seen["request.issue"] \
     " requests keeping the ID of the instruction that issued them; " seen["pick"] " picks by a query with a " \
     "hardware Bool as a term"

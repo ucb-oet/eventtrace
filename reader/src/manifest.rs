@@ -1,6 +1,6 @@
 //! The manifest, which the frontend writes at elaboration: each event with its subject, lifecycle, and fields, each
-//! object type with its fields and their properties, each enum, and each site, marking those that find their subject
-//! blocked. A field naming the object one came from, aborted it, or blocks it has a role. A manifest older than object
+//! object type with its fields and their properties, each enum, and each site, marking those whose records begin
+//! waits. A field naming the object one came from, aborted it, or blocks it has a role. A manifest older than object
 //! types lists none.
 
 use std::collections::HashMap;
@@ -26,9 +26,9 @@ pub struct Manifest {
     /// SHA-256 of the manifest's bytes, in hex, which a trace's header must carry.
     #[serde(skip)]
     pub sha256: String,
-    /// Each site's event, as an index into `events`, by site ID.
+    /// Each site's event, as an index into `events`, and whether its records begin waits, by site ID.
     #[serde(skip)]
-    site_events: Vec<Option<usize>>,
+    site_events: Vec<Option<(usize, bool)>>,
     /// Each enum's variant names by value.
     #[serde(skip)]
     variants: HashMap<String, HashMap<u64, String>>,
@@ -164,7 +164,7 @@ pub struct Site {
     pub instance: Option<String>,
     /// The site's source location, missing likewise.
     pub source: Option<String>,
-    /// Starts blocking in the current stage; a stage change or termination clears it.
+    /// Whether the site's records begin waits: each finds its subject blocked until the wait ends.
     #[serde(default)]
     pub blocks: bool,
 }
@@ -188,7 +188,7 @@ impl Manifest {
             if site_events.len() <= id {
                 site_events.resize(id + 1, None);
             }
-            site_events[id] = Some(event);
+            site_events[id] = Some((event, site.blocks));
         }
         manifest.site_events = site_events;
         manifest.variants = manifest
@@ -201,7 +201,12 @@ impl Manifest {
 
     /// The event a site emits, as an index into `events`.
     pub fn site_event(&self, site_id: u32) -> Option<usize> {
-        self.site_events.get(site_id as usize).copied().flatten()
+        Some(self.site_events.get(site_id as usize).copied().flatten()?.0)
+    }
+
+    /// Whether a site's records begin waits, as its `blocks` says; false for a site the manifest does not list.
+    pub fn site_blocks(&self, site_id: u32) -> bool {
+        self.site_events.get(site_id as usize).copied().flatten().is_some_and(|(_, blocks)| blocks)
     }
 
     /// The name of an enum's variant with this value.

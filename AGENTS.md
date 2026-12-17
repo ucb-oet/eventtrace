@@ -63,7 +63,7 @@ These apply to trace code in the designs EventTrace annotates, such as Rocket, S
 
   | When | Run |
   |---|---|
-  | After every change | `make test`, the fast tier: the runtime, SV oet, and Chisel OET tests, the examples in both bindings, and the Python and Rust tests |
+  | After every change | `make test`, the fast tier: the runtime, SV oet, and Chisel OET tests, the examples in both bindings, the reader's tests, and the Python and Rust tests |
   | Before a merge | `make test-full`: the fast tier, plus a Chisel build without tracing, an SV build without `OET_ENABLE`, and the Rust producer's release build |
 
 - A check kept in the repository must give independent evidence about something general. A comparison that only

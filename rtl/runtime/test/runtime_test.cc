@@ -28,12 +28,17 @@ struct Handled {
   unsigned long long object_id;  // for sites 2 and 3, which create objects of types 0 and 1
 };
 
-// Site 0 has no payload; sites 1 and 2 have one word, and site 3 has two. Only site 3's event, sample, has fields.
+// Site 0 has no payload; sites 1 and 2 have one word, and site 3 has two. Of those, only site 3's event, sample, has
+// fields. Sites 4 to 7 are about things, whose ID is the payload's first word: sites 4 and 7 report the same wait,
+// thing.stall, by the thing in the second word; site 5's thing.move assigns the thing's stage, the second word; and
+// site 6's thing.retire ends the thing.
 class FakeSites final : public eventtrace::Sites {
  public:
-  unsigned site_count() const override { return 4; }
+  unsigned site_count() const override { return 8; }
   unsigned payload_words(unsigned site) const override { return kWords[site]; }
   const eventtrace::EventInfo& event(unsigned site) const override { return kEvents[site]; }
+  bool blocks(unsigned site) const override { return site == 4 || site == 7; }
+  uint64_t assigns(unsigned site) const override { return site == 5 ? 1 : 0; }
   unsigned object_type_count() const override { return 2; }
   const char* manifest() const override { return "{\"design\": \"fake\"}\n"; }
   const char* manifest_sha256() const override { return kSha256; }
@@ -42,7 +47,8 @@ class FakeSites final : public eventtrace::Sites {
   void handle(eventtrace::Runtime& rt, unsigned site, const uint32_t* words) override {
     unsigned long long object_id = site == 2 ? rt.create(0) : site == 3 ? rt.create(1) : ~0ull;
     handled.push_back({rt.cycle(), rt.next_event_id(), site, site == 0 ? 0u : words[0], object_id});
-    // Site 3's events carry a subject, x from the payload, y of -2, and an absent z.
+    // Site 3's events carry a subject, x from the payload, y of -2, and an absent z. A thing's events carry the thing,
+    // then the second word if they have one.
     eventtrace::TraceWriter& w = rt.writer();
     w.begin(site);
     if (site == 3) {
@@ -51,6 +57,8 @@ class FakeSites final : public eventtrace::Sites {
       w.value_signed(-2);
       w.absent(2);
     }
+    if (site >= 4) w.subject(words[0]);
+    if (site >= 4 && kWords[site] == 2) w.value(words[1]);
     w.end();
   }
 
@@ -61,14 +69,20 @@ class FakeSites final : public eventtrace::Sites {
   const char* design_name = "fake";
 
  private:
-  static constexpr unsigned kWords[] = {0, 1, 1, 2};
+  static constexpr unsigned kWords[] = {0, 1, 1, 2, 2, 2, 1, 2};
   static constexpr eventtrace::EnumVariant kLevels[] = {{"Low", 0}, {"High", 1}};
   static constexpr eventtrace::FieldInfo kSampleFields[] = {
       {"x", false, nullptr, 0, false}, {"y", true, nullptr, 0, false}, {"z", false, kLevels, 2, true}};
-  static constexpr eventtrace::EventInfo kEvents[] = {{"tick", nullptr, 0, false},
-                                                       {"pulse", nullptr, 0, false},
-                                                       {"spawn", nullptr, 0, false},
-                                                       {"sample", kSampleFields, 3, true}};
+  static constexpr eventtrace::FieldInfo kByFields[] = {{"by", false, nullptr, 0, false}};
+  static constexpr eventtrace::FieldInfo kStageFields[] = {{"stage", false, nullptr, 0, false}};
+  static constexpr eventtrace::EventInfo kEvents[] = {{"tick", nullptr, 0, false, false},
+                                                       {"pulse", nullptr, 0, false, false},
+                                                       {"spawn", nullptr, 0, false, false},
+                                                       {"sample", kSampleFields, 3, true, false},
+                                                       {"thing.stall", kByFields, 1, true, false},
+                                                       {"thing.move", kStageFields, 1, true, false},
+                                                       {"thing.retire", nullptr, 0, true, true},
+                                                       {"thing.stall", kByFields, 1, true, false}};
   // The bytes 00 to 1f, in hex.
   static constexpr char kSha256[] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 };
@@ -82,11 +96,14 @@ void expect(bool ok, const char* what) {
   }
 }
 
-// The cycles that hold events in the trace at `path`, and the number of its chunks. Only site 3's events have a body:
-// a subject, a mask, and two values.
+// The cycles that hold records in the trace at `path`, the number of its chunks, and its records, each as
+// "<cycle>:s<site>" for an event or "<cycle>:end<distance>" for a wait's end, then "last:<cycle>" for a final empty
+// chunk. Site 3's events have a subject, a mask, and two values; a thing's events have the thing and as many values
+// as their payload has words after it.
 struct Contents {
   std::vector<uint64_t> cycles;
   std::size_t chunks = 0;
+  std::vector<std::string> records;
 };
 
 Contents contents_of(const std::string& path) {
@@ -107,19 +124,33 @@ Contents contents_of(const std::string& path) {
     }
   };
   Contents c;
+  const unsigned thing_values[] = {1, 1, 0, 1};  // for sites 4 to 7
   while (pos + 12 <= data.size()) {
     uint64_t cycle = fixed(8);
     const std::size_t length = fixed(4);
     const std::size_t end = pos + length;
     ++c.chunks;
+    if (length == 0) {
+      c.records.push_back("last:" + std::to_string(cycle));
+      continue;
+    }
     c.cycles.push_back(cycle);
     while (pos < end) {
       const uint64_t code = varint();
       if (code == 0) {
         cycle += varint();
         c.cycles.push_back(cycle);
-      } else if (code == 7) {
+        continue;
+      }
+      if (code == 1) {
+        c.records.push_back(std::to_string(cycle) + ":end" + std::to_string(varint()));
+        continue;
+      }
+      c.records.push_back(std::to_string(cycle) + ":s" + std::to_string(code - 4));
+      if (code == 7) {
         for (int i = 0; i < 4; ++i) varint();
+      } else if (code >= 8) {
+        for (unsigned i = 0; i <= thing_values[code - 8]; ++i) varint();
       }
     }
   }
@@ -223,10 +254,10 @@ int main() {
   }
   expect(sites.commits == std::vector<uint64_t>({5, 6}), "each cycle is committed once, after its records");
 
-  // The header: the magic, version 2, and the manifest's hash as bytes. Then one chunk: its first cycle and its
+  // The header: the magic, version 3, and the manifest's hash as bytes. Then one chunk: its first cycle and its
   // payload's length, then each event's code, site + 4. Only site 3's event, sample, has a subject and fields: its
   // optional field z is absent, mask 01, and -2 is ZigZag 03. Cycle 6 follows the marker 00 and its distance, 01.
-  std::vector<unsigned char> want_trace = {'U', 'C', 'B', 'O', 'E', 'T', 0x02, 0x00};
+  std::vector<unsigned char> want_trace = {'U', 'C', 'B', 'O', 'E', 'T', 0x03, 0x00};
   for (unsigned char b = 0; b < 32; ++b) want_trace.push_back(b);
   const std::vector<unsigned char> chunk = {
       0x05, 0, 0, 0, 0, 0, 0, 0, 0x0f, 0, 0, 0,  // chunk: cycle 5, 15 bytes
@@ -388,6 +419,65 @@ int main() {
   for (const char* size : {"0", "-1", "1k", "x"})
     expect_rejected("", "the chunk size is not a number of at least 1", size);
 
+  // A wait reported in every cycle it holds is written as its begin, the first report, and its end, in the first
+  // cycle without a report, naming its begin by how many events back it is.
+  {
+    FakeSites wsites;
+    eventtrace::Runtime w(wsites);
+    w.open("build/runtime_test_waits.etbf");
+    const auto report = [&](uint64_t cycle, unsigned site, uint32_t first, uint32_t second) {
+      const uint32_t payload[2] = {first, second};
+      w.accept(cycle, site, payload, wsites.payload_words(site));
+    };
+    report(5, 7, 1, 9);   // thing 1 waits on 9, from two sites, which the first in site order begins (event 0)
+    report(5, 4, 1, 9);
+    report(6, 4, 1, 9);   // left out
+    report(7, 5, 2, 1);   // no report: the wait ends; thing 2 moves (event 1)
+    report(8, 4, 1, 9);   // a new wait (event 2)
+    report(9, 4, 1, 10);  // another blocker: a new wait (event 3), which ends the one before
+    report(10, 4, 1, 10);
+    report(10, 5, 1, 2);  // thing 1 moves (event 4) during its wait
+    report(11, 4, 1, 10);  // so the report after the move is written again (event 5), after the end of event 3
+    report(12, 4, 1, 10);
+    report(12, 6, 1, 0);  // thing 1 retires (event 6), which ends its wait with no end record
+    report(13, 4, 3, 9);  // thing 3 waits (event 7) in cycle 13 only, so its wait ends in cycle 14, without records
+    report(15, 5, 2, 3);  // event 8
+    w.finish();
+    const std::vector<std::string> want = {"5:s4", "7:end1", "7:s5", "8:s4", "9:end1", "9:s4", "10:s5",
+                                           "11:end2", "11:s4", "12:s6", "13:s4", "14:end1", "15:s5"};
+    expect(contents_of("build/runtime_test_waits.etbf").records == want,
+           "a wait reported in every cycle is written as its begin and end, and again after its subject changed");
+  }
+
+  // The window writes a wait going on when it opens, at the cycle it opens, and its last cycle, after which it writes
+  // no end; the trace's last cycle, a final empty chunk, says how far the open wait holds.
+  {
+    FakeSites wsites;
+    eventtrace::Runtime w(wsites);
+    w.open("build/runtime_test_window_waits.etbf", "cycle:7", "cycle:8", "1");
+    for (uint64_t cycle = 5; cycle <= 9; ++cycle) {
+      const uint32_t payload[2] = {1, 9};
+      w.accept(cycle, 4, payload, 2);
+    }
+    w.finish();
+    expect(contents_of("build/runtime_test_window_waits.etbf").records == std::vector<std::string>({"7:s4", "last:8"}),
+           "a window opening during a wait writes its begin there, and its stop writes its last cycle");
+  }
+
+  // A run without a window ends with its last cycle, the last one with records, when no record of it was written.
+  {
+    FakeSites wsites;
+    eventtrace::Runtime w(wsites);
+    w.open("build/runtime_test_last.etbf");
+    for (uint64_t cycle = 5; cycle <= 9; ++cycle) {
+      const uint32_t payload[2] = {1, 9};
+      w.accept(cycle, 4, payload, 2);
+    }
+    w.finish();
+    expect(contents_of("build/runtime_test_last.etbf").records == std::vector<std::string>({"5:s4", "last:9"}),
+           "finish() writes the last cycle of a wait still open, and no end");
+  }
+
   // A run that stops keeps exactly the complete cycles: 5 and 6, complete once 7 arrived, and not 7, whose cycle a
   // record from an unknown site interrupts. An unknown site stops the run in every build.
   expect_child("an unknown site", "record from unknown site 9 at cycle 8", [] {
@@ -419,7 +509,8 @@ int main() {
               "boundaries, the chunk size is settable, flush() writes the complete cycles, queued handlers run once their "
               "cycle is complete, by order, between its payload records and its commit, open() creates the trace's folder "
               "and writes the manifest there, finish() closes the file, cycles take all 64 bits, recording windows open "
-              "and close on cycles and on events' fields, bad triggers and chunk sizes stop the run, a stopped run keeps "
-              "exactly its complete cycles, and a write error stops the run\n");
+              "and close on cycles and on events' fields, bad triggers and chunk sizes stop the run, waits reported in "
+              "every cycle are written as their begins and ends, inside the window, which ends with its last cycle, a "
+              "stopped run keeps exactly its complete cycles, and a write error stops the run\n");
   return 0;
 }

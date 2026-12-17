@@ -386,14 +386,20 @@ fn optional_inner(ty: &Type) -> Option<&Type> {
     }
 }
 
-/// Checks an event: lifecycles on an object's events, counters on a source's, fields named once, the object's fields
-/// taken without markers of their own, constants setting extra fields, a create event recording the parent, and at
-/// most 64 optional fields. Type agreement with the object's fields is checked by the generated code.
+/// Checks an event: lifecycles and blocking on an object's events, counters on a source's, fields named once, the
+/// object's fields taken without markers of their own, constants setting extra fields, a create event recording the
+/// parent, and at most 64 optional fields. Type agreement with the object's fields is checked by the generated code.
 fn check_event(event: &Event, object: Option<&Object>) -> Result<()> {
     if object.is_none() && event.lifecycle.is_some() {
         return Err(Error::new_spanned(
             &event.name,
             "an event without a subject has no lifecycle",
+        ));
+    }
+    if object.is_none() && event.blocks {
+        return Err(Error::new_spanned(
+            &event.name,
+            "an event without a subject begins no wait, so it cannot block",
         ));
     }
     let counters: Vec<&Param> = event.params.iter().filter(|p| p.counter).collect();

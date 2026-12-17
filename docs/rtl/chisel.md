@@ -172,18 +172,27 @@ complete, or abort.
 ## Blocked objects
 
 `handle.blocked()` says that the event finds its subject blocked: waiting, rather than making progress.
-`handle.blocked(by = other)` also names the object it waits on, in the field `by`:
+`handle.blocked(by = other)` also names the object it waits on, in the field `by`. Fire the event in every cycle the
+subject waits, under the condition that holds while it does:
 
 ```scala
-when (stallBegins) {
+when (stall) {
   waiting.event("stall") { waiting.blocked(by = blocker) }
 }
-when (memWaitBegins) {
+when (memWait) {
   i.event("mem_wait") { i.blocked() }
 }
 ```
 
-`blocked` may also be called in a create block, for an object that is blocked from the cycle it is created.
+The runtime writes where each wait begins and ends: the event's subject, its name, and its field values identify the
+wait, from any of the event's sites. Its first record is written and begins the wait; the records after it are left
+out while the wait holds, and the first cycle without one ends it, as [Waits](../formats.md#waits) describes. A record
+after another event, in a cycle after the wait began, assigned a field of the subject is written again, as the wait's
+end and a new begin. A wait whose cause changes, such as its blocker, is a new wait. Firing the event only where a
+stall begins, as through `Utils.rising`, gives a wait of one cycle.
+
+`blocked` may also be called in a create block, for an object that is blocked from the cycle it is created. A create
+event fires once, so its wait lasts that cycle; a longer one takes another event that fires while it holds.
 
 ## The by field
 
@@ -386,11 +395,14 @@ been counted.
 one. They turn a condition that lasts several cycles into one event:
 
 ```scala
-val stallBegins = Utils.rising(stall)
-when (stallBegins) {
-  waiting.event("stall") { waiting.blocked(by = blocker) }
+val flushBegins = Utils.rising(flushing)
+when (flushBegins) {
+  EventTrace.event("flush_begins") { "cause" := cause }
 }
 ```
+
+An event that finds its subject blocked fires in every cycle of the wait instead, without them; see
+[Blocked objects](#blocked-objects).
 
 Each creates a register, so compute it into a `val` outside any `when`. An event inside a `when` evaluates the
 `when`'s condition again, which would build a second register, so the helpers refuse to run there.
