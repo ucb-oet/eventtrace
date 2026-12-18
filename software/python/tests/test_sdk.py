@@ -358,6 +358,7 @@ class SDKTests(unittest.TestCase):
         writer = self.writer(chunk_bytes=1, ordered=False)
         a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
         a.et.fetch(1)
+        b.et.fetch(1)
         for cycle in (2, 3):
             b.et.blocked(cycle, by=a)  # ends in cycle 4, which has no events
         a.et.blocked(3, by=b)  # still open when the trace ends
@@ -568,14 +569,13 @@ class SDKTests(unittest.TestCase):
         )
 
     def window_cycles(self, start=None, stop=None, windowed=False):
-        """Records a sample in each of cycles 5 to 9, starting the window as cycle `start` begins and stopping it
-        after cycle `stop`'s events, as a model does in its own code, and returns the cycles written."""
+        """Creates an instruction in each of cycles 5 to 9, starting the window as cycle `start` begins and stopping
+        it after cycle `stop`'s events, as a model does in its own code, and returns the cycles written."""
         writer = self.writer(chunk_bytes=1, windowed=windowed)
-        a = Instruction(1, 0x100, writer)
         for cycle in range(5, 10):
             if cycle == start:
                 writer.start_window(cycle)
-            a.et.sample(cycle, 10 * cycle, True)
+            Instruction(cycle, 0x100, writer).et.fetch(cycle)
             if cycle == stop:
                 writer.stop_window(cycle)
         writer.close()
@@ -592,9 +592,8 @@ class SDKTests(unittest.TestCase):
     def test_an_unordered_writer_applies_the_window_as_it_appends(self):
         # The model plans every cycle's events first, then sets the window.
         writer = self.writer(chunk_bytes=1, ordered=False, windowed=True)
-        a = Instruction(1, 0x100, writer)
         for cycle in range(5, 10):
-            a.et.sample(cycle, 10 * cycle, True)
+            Instruction(cycle, 0x100, writer).et.fetch(cycle)
         writer.start_window(6)
         writer.stop_window(8)
         writer.close()
@@ -619,21 +618,43 @@ class SDKTests(unittest.TestCase):
             with self.subTest(label), self.writer(**options) as writer, self.assertRaisesRegex(ValueError, error):
                 calls(writer)
 
-    def test_a_window_writes_a_wait_going_on_when_it_opens(self):
-        # A wait reported in every cycle from 2 to 7: the window opening at cycle 4 writes its begin there, at the
-        # first cycle it holds, and the window stopping after cycle 5 writes no end, but its last cycle.
+    def test_a_window_leaves_out_the_objects_created_before_it(self):
+        # a, created in cycle 2 and waiting from 2 to 7, is left out with its wait, its issue, and its end. The window
+        # from cycle 4 to 6 writes b, created in its first cycle, b's wait on a, and a register write; b's wait still
+        # holds after the window's last cycle, which gets no end, but a final empty chunk.
         writer = self.writer(chunk_bytes=1, windowed=True)
         a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
+        registers = Registers().bind_trace(writer, scope="core")
+        a.et.fetch(2)
         for cycle in range(2, 8):
             if cycle == 4:
                 writer.start_window(cycle)
-            b.et.blocked(cycle, by=a)
+                b.et.fetch(cycle)
+                registers.et.write(cycle, 1, 5)
+            a.et.blocked(cycle)
             if cycle == 5:
+                a.et.issue(cycle)
+            if cycle in (5, 6, 7):
+                b.et.blocked(cycle, by=a)
+            if cycle == 6:
                 writer.stop_window(cycle)
+        a.et.complete(8)
         writer.close()
         trace = writer.path.read_bytes()
-        self.assertEqual(chunk_cycles(trace), [4, 5])
-        self.assertEqual(trace[-12:], (5).to_bytes(8, "little") + bytes(4), "the last chunk is empty")
+        self.assertEqual(chunk_cycles(trace), [4, 5, 6])
+        self.assertEqual(trace[-12:], (6).to_bytes(8, "little") + bytes(4), "the last chunk is empty")
+        if self.binary:
+            lines = [line.split(" ", 1)[1] for line in self.dump(writer).splitlines()]
+            self.assertEqual(
+                lines,
+                [
+                    "cycle=4 event_id=0 site_id=0 instruction.fetch subject=instruction#2 bits=0x00000013 "
+                    "location=Fetch pc=0x00000104",
+                    "cycle=4 event_id=1 site_id=7 Registers.write index=0x00000001 value=0x0000000000000005",
+                    "cycle=5 event_id=2 site_id=3 instruction.blocked subject=instruction#2 by=instruction#1",
+                    "cycle=6 last",
+                ],
+            )
 
     def test_the_writer_writes_plain_etbf_only(self):
         for name in ("run.etbf.gz", "run.etbf.zst"):

@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "eventtrace-rs"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "eventtrace-reader",
  "eventtrace-rs-macros",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "eventtrace-rs-macros"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "proc-macro2",
  "quote",

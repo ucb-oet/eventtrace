@@ -254,7 +254,7 @@ object EventTrace {
   /** Captures an object's ID, which the runtime resolves; the record prints it as `type#id`. */
   def capture(name: String, id: IdRef)(implicit sourceInfo: SourceInfo): Unit =
     addCapture(name, sourceInfo) { what =>
-      checkHandle(what, id.handle, sourceInfo)
+      checkIdValue(what, id.handle, sourceInfo)
       Entry(name, Ref(id.handle), Some(FieldType.id(id.handle.typeName)), None)
     }
 

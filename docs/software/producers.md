@@ -45,7 +45,8 @@ waterline W, which starts at 0: no event may be recorded before cycle W.
    nothing: a wrong value makes a trace the reader refuses. The writer always checks the rules above, the cycle's
    range, and that the event's source is registered. The RTL implementations differ: Chisel OET's generated C++
    guarantees each value by construction, and SystemVerilog OET checks its records unless built with
-   `EVENTTRACE_UNCHECKED` (see [What is checked](../rtl/systemverilog.md#what-is-checked)).
+   `EVENTTRACE_UNCHECKED` (see [What is checked](../rtl/systemverilog.md#what-is-checked)). The writer checks none of
+   the rules of [Objects' lives](../formats.md#objects-lives): the model keeps them, as it owns its objects.
 10. **Abnormal end.** When the model ends through an exception or a panic, the writer keeps exactly the cycles it has
     appended, all those before W, and drops the cycles it holds. Only `close()` appends every held cycle.
 11. **Write errors.** The first error writing the trace ends it: the writer writes nothing more and retries nothing,
@@ -99,11 +100,13 @@ for cycle in range(cycles):
   have written already, fails too. These checks stay on in every build.
 - The writer applies the window to whole cycles as it appends them, so ordered and unordered writers give the same
   trace, and an unordered model may set the window after recording the events it plans.
-- A wait begun before the window opens and still holding at its first cycle is written there, as its begin. A wait
-  still open after the window's last cycle gets no end.
+- The trace holds only the objects created inside the window: the writer leaves out every event of an object created
+  before it, with its waits, inside the window and after it. For that, it keeps the objects created inside the window
+  until they end. An event on an object that no create event made is left out too. Events without a subject are
+  written, and a field may name an object created before the window.
+- A wait still open after the window's last cycle gets no end.
 - Once the window's last cycle is appended, its chunk is written at once, and the trace ends with that cycle, as a
-  final empty chunk, unless a record of it was written. Objects keep the IDs the model gave them; one created before
-  the window appears without its create event.
+  final empty chunk, unless a record of it was written. Objects keep the IDs the model gave them.
 
 ## Waits
 

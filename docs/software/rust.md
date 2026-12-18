@@ -17,7 +17,7 @@ by its tag, to the model's `Cargo.toml`:
 
 ```toml
 [dependencies]
-eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v5.0.0" }
+eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v6.0.0" }
 ```
 
 To work on the crate itself, depend on an EventTrace checkout instead, as
@@ -81,7 +81,8 @@ otherwise unchanged: the model builds, stores, and passes it as before. It must 
 
 - Its ID is the field marked `#[id]`, or what a method returns, as `#[object(name = "uop", id = Self::trace_id)]` for
   an object whose ID the model computes, such as from its instruction's ID and its index. Every object type has
-  exactly one. The model chooses the IDs; they must be unique within the type for the recording, and may be sparse.
+  exactly one. The model chooses the IDs; they must be unique within the type for the recording, and each create's ID
+  higher than the earlier ones of its type (see [Objects' lives](../formats.md#objects-lives)). They may be sparse.
 - A field marked `#[field]` is one the object holds. Events read it from the object.
 - A field marked `#[parent(Type)]` holds the ID of the object it came from, of the object type `Type`. It is a field
   the object holds, and its create event must record it.
@@ -251,8 +252,12 @@ it was. `obj.et()` also panics if the enabled writer did not register the object
 Release builds, without `debug_assertions`, skip the checks of values and subject IDs, and a wrong one makes a trace
 the reader refuses. They still check the rest.
 
-The producer keeps no state of the objects, beyond the waits they report, so the model guarantees the rest: that IDs
-are unique within a type, and that an object is created before its other events and has none after it ends.
+The producer keeps no state of the objects beyond the waits they report and the objects created inside the
+[recording window](producers.md#recording-window), whose events alone it writes. It checks none of the rules of
+[Objects' lives](../formats.md#objects-lives), so the model guarantees them: among others, that each create's ID is
+unique and higher than the earlier ones of its type, that an object is created before its other events and has none
+after it ends, that no event changes an object in the cycle it ends, that no field is assigned twice in one cycle,
+and that an `Id` field names an object that exists.
 
 ## Converting a recording
 
@@ -281,7 +286,7 @@ so the tests pass on any Rust version; after changing a message, update the case
 ## What differs from the RTL implementations
 
 - The model owns its objects: it chooses their IDs, and nothing tracks their lifetimes or fields, so the model must
-  keep the rules the RTL runtime checks.
+  keep the rules the RTL implementations check.
 - There are no collections or queries. The model calls an event on the object it acts on.
 - An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
 - Declarations are checked when the model compiles and when the writer opens, and values when they are recorded,

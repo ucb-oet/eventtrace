@@ -157,8 +157,9 @@ or zstd; readers detect it by its first bytes.
 
 ## What a trace means
 
-- An object is its type and ID. IDs are unsigned 64-bit values, unique within their object type for the recording.
-  The RTL runtime allocates them from 0; a software model supplies its own, which may be sparse.
+- An object is its type and ID. IDs are unsigned 64-bit values, unique within their object type for the recording, so
+  an ID is never used again. The RTL runtime allocates them from 0; a software model supplies its own, which may be
+  sparse.
 - An object lives from the event that the manifest marks as its `create` to the one marked as `complete` or `abort`,
   or to the end of the trace if it has none. Its events are those with it as their subject.
 - An event at cycle c sees the state from before clock edge c. Its effects, such as creating or ending its
@@ -166,9 +167,28 @@ or zstd; readers detect it by its first bytes.
 - The events of one cycle happen together. Their order, by site ID, is not causal, so an object's ending event may
   come before another of its events in the same cycle.
 - An event's fields include both the values its site captured and the values it assigned to its subject's fields.
-- A trace may hold only a window of the simulation. Objects keep the IDs they had from the start of the simulation,
-  and an object created before the window appears without its create event, so a reader only knows the fields that
-  later events give.
+- A trace may hold only a window of the simulation. The objects created before the window are not in the trace: none
+  of their events is written, inside the window or after it, so every object in a trace has its create event there.
+  Objects keep the IDs they had from the start of the simulation.
+
+### Objects' lives
+
+Every producer guarantees these rules, which follow from the timing above. Chisel OET and SystemVerilog OET check them
+as their pages say; the software producers' writers check none of them, so the model keeps them.
+
+- An object created at cycle c exists from cycle c + 1. In cycle c, only its create event names it.
+- An object ended at cycle e, by an event that completes or aborts it, still exists in e. Other events of e may name
+  it, but none may change it: no event assigns one of its fields, and it neither joins nor leaves a collection. No
+  event names it after e.
+- No field of an object is assigned twice in one cycle. Assigning a field the value it already holds is still an
+  assignment.
+- Each ID is created once. Each create's ID is higher than that of every earlier create of its type in the trace, in
+  the order the trace holds them: by cycle, then by site, then in recording order. IDs may skip values.
+- A field of type `Id` names an object that exists at its event: one created in an earlier cycle and not ended before
+  it, so one that ends in the event's cycle may be named. The value stays valid after that object ends. Such a field
+  may also name an object created before the recording window, which the trace does not hold.
+- An object type has at most one field with the role `parent`. Its create event sets it, and no other event assigns
+  it.
 
 ### Waits
 
@@ -186,8 +206,8 @@ when, whatever a view draws.
   change of stage, and a stage need not end one.
 
 A producer reports a wait in every cycle it holds, and its writer writes the first report, which begins the wait, and
-an end in the first cycle without one, as [Waits](software/producers.md#waits) describes for every writer. A wait
-begun before a recording window opens and still holding there is written at the window's first cycle.
+an end in the first cycle without one, as [Waits](software/producers.md#waits) describes for every writer. Since an
+object created before a recording window is not in the trace, neither are its waits.
 
 ## Optional metadata from software producers
 

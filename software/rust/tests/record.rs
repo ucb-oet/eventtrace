@@ -146,8 +146,8 @@ fn chunk_cycles(path: &Path) -> Vec<u64> {
     cycles
 }
 
-/// Records a sample in each of cycles 5 to 9, starting the window as cycle `start` begins and stopping it after cycle
-/// `stop`'s events, as a model does in its own code, and returns the cycles written.
+/// Creates an instruction in each of cycles 5 to 9, starting the window as cycle `start` begins and stopping it after
+/// cycle `stop`'s events, as a model does in its own code, and returns the cycles written.
 fn window(start: Option<u64>, stop: Option<u64>, windowed: bool) -> Vec<u64> {
     let path = temp(&format!("window-{start:?}-{stop:?}-{windowed}").replace(['(', ')'], "_"));
     let builder = open(&path).chunk_bytes(1);
@@ -157,7 +157,7 @@ fn window(start: Option<u64>, stop: Option<u64>, windowed: bool) -> Vec<u64> {
         if Some(cycle) == start {
             writer.start_window(cycle);
         }
-        et.sample(cycle, 1, 10 * cycle as i64, true);
+        et.fetch(cycle, cycle, Id::new(0), 0x100, 0x13);
         if Some(cycle) == stop {
             writer.stop_window(cycle);
         }
@@ -183,7 +183,7 @@ fn an_unordered_writer_applies_the_window_as_it_appends() {
     let writer = open(&path).chunk_bytes(1).unordered().windowed().open().unwrap();
     let et: InstEvents = writer.events("core");
     for cycle in 5..=9 {
-        et.sample(cycle, 1, 10 * cycle as i64, true);
+        et.fetch(cycle, cycle, Id::new(0), 0x100, 0x13);
     }
     writer.start_window(6);
     writer.stop_window(8);
@@ -229,25 +229,44 @@ fn a_recording_window_rejects_misuse() {
 }
 
 #[test]
-fn a_window_writes_a_wait_going_on_when_it_opens() {
-    // A wait reported in every cycle from 2 to 7: the window opening at cycle 4 writes its begin there, at the first
-    // cycle it holds, and the window stopping after cycle 5 writes no end, but its last cycle.
-    let path = temp("window-wait");
+fn a_window_leaves_out_the_objects_created_before_it() {
+    // 1, created in cycle 2 and waiting from 2 to 7, is left out with its wait, its issue, and its end. The window from
+    // cycle 4 to 6 writes 2, created in its first cycle, 2's wait on 1, and a register write; 2's wait still holds
+    // after the window's last cycle, which gets no end, but a final empty chunk.
+    let path = temp("window-objects");
     let writer = open(&path).chunk_bytes(1).windowed().open().unwrap();
     let et: InstEvents = writer.events("core");
+    let regs: RegisterEvents = writer.events("core");
+    et.fetch(2, 1, Id::new(0), 0x100, 0x13);
     for cycle in 2..=7 {
         if cycle == 4 {
             writer.start_window(cycle);
+            et.fetch(cycle, 2, Id::new(0), 0x104, 0x13);
+            regs.write(cycle, 1, 5);
         }
-        et.stall(cycle, 2, Some(Id::new(1)));
+        et.stall(cycle, 1, None);
         if cycle == 5 {
+            et.issue(cycle, 1, Stage::Execute);
+        }
+        if cycle >= 5 {
+            et.stall(cycle, 2, Some(Id::new(1)));
+        }
+        if cycle == 6 {
             writer.stop_window(cycle);
         }
     }
+    et.retire(8, 1);
     writer.close().unwrap();
-    assert_eq!(chunk_cycles(&path), [4, 5]);
+    assert_eq!(chunk_cycles(&path), [4, 5, 6]);
     let trace = std::fs::read(&path).unwrap();
-    assert_eq!(trace[trace.len() - 12..], [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "the last chunk is empty");
+    assert_eq!(trace[trace.len() - 12..], [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "the last chunk is empty");
+    let text = dump(writer.manifest_path(), &path);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert!(lines[0].contains("cycle=4") && lines[0].contains("instruction.fetch subject=instruction#2"), "{text}");
+    assert!(lines[1].contains("cycle=4") && lines[1].contains("Registers.write"), "{text}");
+    assert!(lines[2].contains("cycle=5 ") && lines[2].contains("subject=instruction#2 by=instruction#1"), "{text}");
+    assert!(!text.contains("subject=instruction#1"), "{text}");
 }
 
 /// The text the reader prints for the trace at `path`: one line per event and per wait's end, as `eventtrace dump`
@@ -585,6 +604,7 @@ fn close_leaves_a_wait_open_and_writes_the_last_cycle() {
     let writer = open(&path).chunk_bytes(1).unordered().open().unwrap();
     let et: InstEvents = writer.events("core");
     et.fetch(1, 1, Id::new(0), 0x100, 0x13);
+    et.fetch(1, 2, Id::new(0), 0x104, 0x13);
     for cycle in [2, 3] {
         et.stall(cycle, 2, Some(Id::new(1))); // ends in cycle 4, which has no events
     }
