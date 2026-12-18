@@ -1,6 +1,7 @@
 //! Reading a trace, as docs/formats.md describes it: its header's checks, then each record, chunk by chunk: each event
-//! with its fields decoded, each wait's end naming the event that began it, and the trace's last cycle when a final
-//! empty chunk gives it. The stream is read as it arrives, so a trace may come through a pipe.
+//! with its fields decoded and its subject checked against the objects' lives, each wait's end naming the event that
+//! began it, and the trace's last cycle when a final empty chunk gives it. The stream is read as it arrives, so a
+//! trace may come through a pipe.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -9,7 +10,7 @@ use std::path::Path;
 
 use flate2::read::MultiGzDecoder;
 
-use crate::manifest::{FieldSchema, FieldType, Manifest};
+use crate::manifest::{EventSchema, FieldSchema, FieldType, Lifecycle, Manifest};
 use crate::{Error, Result};
 
 /// The version of the trace format that this reader knows.
@@ -138,8 +139,11 @@ pub struct Events<'m, R> {
     /// waits of each subject, which its end closes.
     open: HashMap<u64, (&'m str, u64)>,
     waiting: HashMap<(&'m str, u64), HashSet<u64>>,
-    /// The subjects that an event of the cycle being decoded ends, whose waits end with the cycle.
+    /// The subjects that an event of the cycle being decoded ends, whose lives and waits end with the cycle.
     ending: Vec<(&'m str, u64)>,
+    /// The live objects, each with the cycle of its create event, and each object type's latest ID created.
+    live: HashMap<(&'m str, u64), u64>,
+    latest: HashMap<&'m str, u64>,
 }
 
 impl<'m> Events<'m, Box<dyn Read>> {
@@ -192,6 +196,8 @@ impl<'m, R: Read> Events<'m, R> {
             open: HashMap::new(),
             waiting: HashMap::new(),
             ending: Vec::new(),
+            live: HashMap::new(),
+            latest: HashMap::new(),
         };
         let mut header = [0u8; HEADER_BYTES];
         events.input.read_exact(&mut header).map_err(|e| events.read_error(e, "its header"))?;
@@ -327,6 +333,9 @@ impl<'m, R: Read> Events<'m, R> {
             let v = self.varint("an event's value")?;
             values.push(Some(self.value(field, v, &schema.name)?));
         }
+        if let (Some(object), Some(id)) = (schema.subject.as_deref(), subject) {
+            self.check_life(schema, object, id)?;
+        }
         let event_id = self.next_id;
         self.next_id += 1;
         self.cycle_has_event = true;
@@ -343,10 +352,43 @@ impl<'m, R: Read> Events<'m, R> {
         Ok(Event { cycle: self.cycle, event_id, site_id, event, subject, values })
     }
 
-    /// Starts decoding a later cycle: the waits of the subjects that the cycle before ended are over.
+    /// Checks an event of `schema` at the cycle being decoded against its subject, `object`#`id`, as docs/formats.md's
+    /// objects' lives require: a create's ID is above every earlier one of its type, and any other event's subject is
+    /// live, created in an earlier cycle and not ended before this one. Records a create's subject as live.
+    fn check_life(&mut self, schema: &EventSchema, object: &'m str, id: u64) -> Result<()> {
+        if schema.lifecycle == Some(Lifecycle::Create) {
+            if let Some(&latest) = self.latest.get(object)
+                && id <= latest
+            {
+                return Err(Error(format!(
+                    "{}: {} at cycle {} creates {object}#{id}, which is not above {object}#{latest}, the latest {object} \
+                     created",
+                    self.name, schema.name, self.cycle
+                )));
+            }
+            self.latest.insert(object, id);
+            self.live.insert((object, id), self.cycle);
+            return Ok(());
+        }
+        match self.live.get(&(object, id)) {
+            Some(&created) if created < self.cycle => Ok(()),
+            Some(_) => Err(Error(format!(
+                "{}: {} at cycle {} names {object}#{id}, created in that cycle, which exists only from the next",
+                self.name, schema.name, self.cycle
+            ))),
+            None => Err(Error(format!(
+                "{}: {} at cycle {} names {object}#{id}, which is not live: the trace never created it, or it ended \
+                 before that cycle",
+                self.name, schema.name, self.cycle
+            ))),
+        }
+    }
+
+    /// Starts decoding a later cycle: the lives and waits of the subjects that the cycle before ended are over.
     fn next_cycle(&mut self) {
         self.cycle_has_event = false;
         for subject in self.ending.drain(..) {
+            self.live.remove(&subject);
             for begin in self.waiting.remove(&subject).unwrap_or_default() {
                 self.open.remove(&begin);
             }

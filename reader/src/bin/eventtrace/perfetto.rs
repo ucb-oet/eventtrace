@@ -220,16 +220,16 @@ fn begin<'a, W: Write>(
     let title = text::value(manifest, d.track_field, value).to_string();
     let (lane, track) = d.resources.take(writer, value, &title)?;
     slices.insert(key, Slice { value, lane, track });
-    // The fields its create event set, but the track, and the instruction they hold.
-    let mut created: Vec<(String, String)> = Vec::new();
-    if let Some(create) = objects.create_event(&key) {
-        created = fields(manifest, create).into_iter().filter(|(name, _)| *name != d.view.tracks).collect();
-        if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
-            let bits = create.get(manifest, &dis.bits).and_then(Value::unsigned);
-            let pc = create.get(manifest, &dis.pc).and_then(Value::unsigned);
-            if let (Some(bits), Some(pc)) = (bits, pc) {
-                created.push(("asm".to_string(), dasm.text(bits, pc)?.to_string()));
-            }
+    // The fields its create event set, but the track, and the instruction they hold. The object is live, created in
+    // the trace, since the reader refuses an event on any other.
+    let create = objects.create_event(&key).expect("a slice begins for a live object");
+    let mut created: Vec<(String, String)> =
+        fields(manifest, create).into_iter().filter(|(name, _)| *name != d.view.tracks).collect();
+    if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
+        let bits = create.get(manifest, &dis.bits).and_then(Value::unsigned);
+        let pc = create.get(manifest, &dis.pc).and_then(Value::unsigned);
+        if let (Some(bits), Some(pc)) = (bits, pc) {
+            created.push(("asm".to_string(), dasm.text(bits, pc)?.to_string()));
         }
     }
     // The text of a field the create event set, or of the instruction as "asm", by name.

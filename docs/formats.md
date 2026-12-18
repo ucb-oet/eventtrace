@@ -190,6 +190,12 @@ as their pages say; the software producers' writers check none of them, so the m
 - An object type has at most one field with the role `parent`. Its create event sets it, and no other event assigns
   it.
 
+A reader checks two of them, and refuses a trace that breaks one: a create whose ID is not above the latest ID created
+of its type, and any other event whose subject is not live, created in an earlier cycle and not ended before the
+event's cycle, which takes in events on an object never created in the trace and events after an object's end. As for
+the trace's other rules, it gives the records before the event, and then stops with an error. It cannot tell an `Id`
+field naming an object created before the window from one naming no object, so it checks no field.
+
 ### Waits
 
 A wait is a time its subject is blocked: waiting, rather than making progress. The trace and the manifest alone say
