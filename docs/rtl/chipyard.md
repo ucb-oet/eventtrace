@@ -105,7 +105,8 @@ field. A trigger cannot match an event's subject ID.
 The window opens at the cycle where the start trigger fires. It closes after the cycle where the stop trigger fires,
 and a stop trigger only counts events from the cycle the window opened. Either trigger may be left out, to record
 from the first cycle or to the last. The runtime still tracks every cycle, so objects keep the IDs they had from the
-start of the simulation. An object created before the window appears without its create event.
+start of the simulation. The trace holds only the objects created inside the window: an object created before it is
+left out, with all its events and waits, though a field of a later object may still name it.
 
 If a trigger never fires, the runtime says so when the simulation ends.
 

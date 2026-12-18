@@ -92,7 +92,7 @@ void TraceWriter::end() {
   if (optional) put_varint(out, mask);
   out += values_;
   Emitted e{site_, start, out.size() - start, std::nullopt, {}, info.has_subject && info.ends_subject,
-            (sites_->assigns(site_) & ~absent_) != 0};
+            (sites_->assigns(site_) & ~absent_) != 0, info.has_subject && info.creates_subject};
   if (info.has_subject) e.subject = Subject{subjects_of_[site_], subject_};
   if (info.has_subject && sites_->blocks(site_)) {
     // The wait's event, by its number, then its subject, absent mask, and values.
@@ -320,6 +320,7 @@ void Runtime::complete_cycle() {
     window_ = Window::Closed;
     write_last(stop_.cycle);
   }
+  keep_recorded(window_ == Window::Open, events.events);
   const std::vector<std::string> ends = level_.complete(cycle_, events.events);
   append(cycle_, window_ == Window::Open, ends, events);
   // The window's last cycle ends its trace: its chunk is written, and the cycle with it.
@@ -348,13 +349,30 @@ void Runtime::ends_before(uint64_t cycle) {
   }
 }
 
-void Runtime::append(uint64_t cycle, bool window, const std::vector<std::string>& ends, CycleEvents& events) {
+void Runtime::keep_recorded(bool window, std::vector<Emitted>& events) {
+  if (!window) {
+    events.clear();
+    recorded_.clear();
+    return;
+  }
+  std::vector<Emitted> kept;
+  for (Emitted& e : events) {
+    if (e.creates) recorded_.insert(*e.subject);
+    if (!e.subject || recorded_.count(*e.subject)) kept.push_back(std::move(e));
+  }
+  // An object ended in this cycle exists in it, so its other events of the cycle are kept whatever their order.
+  for (const Emitted& e : kept)
+    if (e.ends) recorded_.erase(*e.subject);
+  events = std::move(kept);
+}
+
+void Runtime::append(uint64_t cycle, bool window, const std::vector<std::string>& ends, const CycleEvents& events) {
   std::vector<unsigned long long> begins;
   for (const std::string& key : ends) {
     const auto wait = waits_.find(key);
     if (wait == waits_.end()) continue;
-    waiting_[*wait->second.event.subject].erase(key);
-    if (window && wait->second.begin) begins.push_back(*wait->second.begin);
+    waiting_[wait->second.subject].erase(key);
+    if (window) begins.push_back(wait->second.begin);
     waits_.erase(wait);
   }
   std::sort(begins.begin(), begins.end());
@@ -363,33 +381,14 @@ void Runtime::append(uint64_t cycle, bool window, const std::vector<std::string>
     TraceWriter::put_varint(payload, kEndCode);
     TraceWriter::put_varint(payload, written_ - begin);
   }
-  if (window && !window_begun_) {
-    window_begun_ = true;
-    for (auto wait = waits_.begin(); wait != waits_.end();) {
-      if (wait->second.begin) {
-        ++wait;
-        continue;
-      }
-      Emitted e = wait->second.event;
-      e.start = events.bytes.size();
-      events.bytes += wait->second.bytes;
-      events.events.push_back(std::move(e));
-      wait = waits_.erase(wait);
-    }
-    std::stable_sort(events.events.begin(), events.events.end(),
-                     [](const Emitted& a, const Emitted& b) { return a.site < b.site; });
-  }
+  // keep_recorded left events only in the window's cycles, so each is written.
   for (const Emitted& e : events.events) {
     if (!e.wait.empty()) {
-      std::optional<unsigned long long> begin;
-      if (window) begin = written_;
-      waits_[e.wait] = OpenWait{begin, e, events.bytes.substr(e.start, e.size)};
+      waits_[e.wait] = OpenWait{written_, *e.subject};
       waiting_[*e.subject].insert(e.wait);
     }
-    if (window) {
-      payload.append(events.bytes, e.start, e.size);
-      ++written_;
-    }
+    payload.append(events.bytes, e.start, e.size);
+    ++written_;
   }
   for (const Emitted& e : events.events) {
     if (!e.ends || !e.subject) continue;

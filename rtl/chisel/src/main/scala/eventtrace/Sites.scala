@@ -329,6 +329,19 @@ private[eventtrace] object Sites {
       elaborationError(s"$what uses an object that no create block or query produced", sourceInfo)
   }
 
+  /** A handle whose ID is a field's value must name an object that exists at the event, created in an earlier cycle,
+    * so it is not the handle of an open create block, whose object exists only from the next cycle.
+    */
+  private[eventtrace] def checkIdValue(what: String, handle: ObjectType, sourceInfo: SourceInfo): Unit = {
+    checkHandle(what, handle, sourceInfo)
+    if (handle.binding == Binding.Created(true))
+      elaborationError(
+        s"$what names the object its create block creates, which exists only from the next cycle; an ID field names " +
+          "an object created in an earlier cycle",
+        sourceInfo
+      )
+  }
+
   /** Adds the event field `name`; `described` names the call in errors, `capture("name")` by default. */
   private[eventtrace] def addCapture(name: String, sourceInfo: SourceInfo, described: String = "")(entry: String => Entry): Unit = {
     val what = if (described.nonEmpty) described else s"""capture("$name")"""
@@ -371,7 +384,7 @@ private[eventtrace] object Sites {
   private[eventtrace] def assignId(field: ObjectField, handle: ObjectType, sourceInfo: SourceInfo): Unit = {
     val what = s"${field.owner.typeName}.${field.name} :="
     addAssignment(what, field, assigns = true, sourceInfo) {
-      checkHandle(what, handle, sourceInfo)
+      checkIdValue(what, handle, sourceInfo)
       val held = field.tpe.idOf.get
       if (handle.typeName != held)
         elaborationError(
@@ -433,7 +446,7 @@ private[eventtrace] object Sites {
     addCapture("by", sourceInfo, s"$what's by") { w =>
       by match {
         case Some(handle) =>
-          checkHandle(w, handle, sourceInfo)
+          checkIdValue(w, handle, sourceInfo)
           Entry("by", Ref(handle), Some(FieldType.id(handle.typeName)), None, Some(role))
         case None => Entry("by", Unset, None, None, Some(role))
       }

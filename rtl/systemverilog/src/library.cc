@@ -234,7 +234,8 @@ void Library::finalize() {
     }
     const bool ends = e->lifecycle == Lifecycle::Complete || e->lifecycle == Lifecycle::Abort;
     infos_.push_back({names_.back().c_str(), field_infos_[i].empty() ? nullptr : field_infos_[i].data(),
-                      static_cast<unsigned>(field_infos_[i].size()), e->subject != nullptr, ends});
+                      static_cast<unsigned>(field_infos_[i].size()), e->subject != nullptr, ends,
+                      e->lifecycle == Lifecycle::Create});
   }
 
   manifest_ = build_manifest();

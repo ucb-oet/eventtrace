@@ -37,13 +37,14 @@ struct FieldInfo {
   bool optional;                // some site leaves it absent, so the trace's absent mask has a bit for it
 };
 
-// The event a site emits: its name, its fields, whether it has a subject, and whether it ends it.
+// The event a site emits: its name, its fields, whether it has a subject, and whether it ends or creates it.
 struct EventInfo {
   const char* name;         // as the manifest names it, such as instruction.decode
   const FieldInfo* fields;  // in the manifest's order, or null if it has none
   unsigned field_count;
   bool has_subject;         // the trace gives each of its events a subject's ID
   bool ends_subject;        // it completes or aborts its subject, whose waits end after its cycle
+  bool creates_subject;     // it creates its subject, whose events the recording window then writes
 };
 
 // The generated half of the runtime, as sites::Tracker: the site table, a handler per site, and the tracked
@@ -116,6 +117,7 @@ struct Emitted {
   std::string wait;  // for a blocking site's record, its wait: its event's number, then its encoding after the code
   bool ends;         // it ends its subject
   bool assigns;      // it assigns one of its subject's fields a value
+  bool creates;      // it creates its subject
 };
 
 // The events of one cycle, in the order handlers emitted them: their encodings back to back, and each one's place.
@@ -231,7 +233,7 @@ class Runtime {
   //
   // `start` and `stop`, from +eventtrace_start and +eventtrace_stop, are the triggers of the recording window, or
   // empty to record from the first cycle or to the last. Records are handled from the first cycle either way; only
-  // the window's cycles are written.
+  // the window's cycles are written, without the events of objects created before it.
   //
   // `chunk_bytes`, from +eventtrace_chunk_bytes, is the size at which a chunk is written, at the end of a cycle: a
   // number of at least 1, in decimal or with 0x in hex, or empty for 1 MiB. The run stops for any other.
@@ -294,19 +296,24 @@ class Runtime {
 
   // Handles the buffered cycle, if any: its payload records in site-ID order, stopping if a site fired twice, then
   // its handlers by order, then the commit. Appends the ends of the waits that no longer hold, then the cycle's
-  // events less the repeated reports of waits, moves the window on, and clears the buffers for the next cycle.
+  // events that the window writes less the repeated reports of waits, moves the window on, and clears the buffers for
+  // the next cycle.
   void complete_cycle();
+
+  // Keeps the events of the cycle being handled that the trace holds: none outside the recording window, and inside
+  // it the events without a subject and those on the objects created inside it, which `recorded_` follows. An object
+  // created before the window is left out of the trace, as docs/formats.md says.
+  void keep_recorded(bool window, std::vector<Emitted>& events);
 
   // Appends the ends that the level form finds before `cycle`, each in a cycle of its own ends, which the window holds
   // while it is open and its stop cycle, if it has one, is not passed.
   void ends_before(uint64_t cycle);
 
-  // Appends `cycle`, a later cycle than any appended, with the waits `ends` ends and its `events`, if `window`, the
-  // recording window, holds it: ends the waits, begins those of the events from blocking sites, and ends the waits of
-  // the subjects its events end. An end names its wait's begin by how many events back it is, so the ends of waits
-  // whose begin was never written are left out. At the window's first cycle, the waits begun before it that still
-  // hold are written again, as their begins.
-  void append(uint64_t cycle, bool window, const std::vector<std::string>& ends, CycleEvents& events);
+  // Appends `cycle`, a later cycle than any appended, with the waits `ends` ends and its `events`, which keep_recorded
+  // chose: ends the waits, writing their ends if `window`, the recording window, holds the cycle; begins those of the
+  // events from blocking sites; and ends the waits of the subjects its events end. An end names its wait's begin by
+  // how many events back it is.
+  void append(uint64_t cycle, bool window, const std::vector<std::string>& ends, const CycleEvents& events);
 
   // Writes the trace's last cycle, `cycle`, as a final empty chunk, after the chunk being built, unless it is the last
   // cycle written; nothing is written after it.
@@ -340,16 +347,15 @@ class Runtime {
   uint64_t chunk_last_cycle_ = 0;   // the cycle of the chunk's last records
   std::optional<uint64_t> last_written_;  // the last cycle written, in any chunk
   LevelWaits level_;
-  // A wait the encoder has begun: the number of the event that began it, unless that is unwritten, and that event.
+  // A wait the encoder has begun: the number of the event that began it, and its subject.
   struct OpenWait {
-    std::optional<unsigned long long> begin;
-    Emitted event;
-    std::string bytes;
+    unsigned long long begin;
+    Subject subject;
   };
   std::unordered_map<std::string, OpenWait> waits_;
   std::map<Subject, std::set<std::string>> waiting_;  // each subject's waits in waits_
+  std::set<Subject> recorded_;      // the objects created inside the recording window, until they end
   unsigned long long written_ = 0;  // the events written: the next event's number in the trace
-  bool window_begun_ = false;       // whether a cycle of the window has been appended
   uint64_t cycle_ = 0;              // the cycle being buffered, once `buffering_`
   bool buffering_ = false;          // whether a record has arrived, so that `cycle_` holds a cycle
   std::vector<Record> records_;

@@ -31,26 +31,28 @@ def varint(value):
 
 @dataclass(frozen=True)
 class _Site:
-    """A registered site: its ID and fields; its event's name if its records begin waits; whether its event ends its
-    subject; and the names of the subject's fields its event assigns."""
+    """A registered site: its ID and fields; its event's name if its records begin waits; whether its event ends or
+    creates its subject; and the names of the subject's fields its event assigns."""
 
     id: int
     fields: list
     blocking: str | None
     ends: bool
+    creates: bool
     assigns: frozenset
 
 
 @dataclass(frozen=True)
 class _Record:
     """One encoded event: its site, its bytes, its subject as (object type, ID), the wait it reports as (event, bytes
-    after its code), whether it ends its subject, and whether it assigns a field of its subject."""
+    after its code), whether it ends or creates its subject, and whether it assigns a field of its subject."""
 
     site: int
     data: bytes
     subject: tuple | None
     wait: tuple | None
     ends: bool
+    creates: bool
     assigns: bool
 
 
@@ -123,7 +125,9 @@ class Writer:
     """Register all (source class, scope) pairs before opening a trace.
 
     TracedObject sources have model-owned IDs; other TraceSource instances emit
-    subjectless events. No live-object or field-state store is maintained.
+    subjectless events. The writer keeps no field state and checks none of the
+    rules of objects' lives, which the model guarantees; it keeps only the objects
+    created inside the recording window, the only ones whose events it writes.
     """
 
     def __init__(
@@ -253,6 +257,7 @@ class Writer:
                     fields,
                     event_name if descriptor.blocks else None,
                     descriptor.lifecycle in (Lifecycle.COMPLETE, Lifecycle.ABORT),
+                    descriptor.lifecycle == Lifecycle.CREATE,
                     frozenset(f.name for f in fields if f.name in held),
                 )
                 code = descriptor.function.__code__
@@ -303,13 +308,13 @@ class Writer:
         self._last_written = None  # the last cycle written, in any chunk
         self._chunk_bytes = chunk_bytes
         self._level = _LevelWaits()
-        # The encoder's open waits, by wait: the number of the event that began it, or None while that is unwritten,
-        # with its subject, site, and bytes, to write it at the window's first cycle; each subject's open waits; and
-        # the number of events written.
+        # The encoder's open waits, by wait: the number of the event that began it, and its subject; each subject's
+        # open waits; and the number of events written.
         self._waits = {}
         self._waiting = {}
         self._written = 0
-        self._window_begun = False  # whether a cycle of the window has been appended
+        # The objects created inside the recording window, until they end: the trace holds only their events.
+        self._recorded = set()
         self._window_ended = False  # whether the window's stop cycle is complete and its chunks written
 
     def _emit(self, source, descriptor, cycle, values):
@@ -361,7 +366,7 @@ class Writer:
         if self._ordered:
             self.advance(cycle)
         self._pending.setdefault(cycle, []).append(
-            _Record(site.id, bytes(data), subject, wait, site.ends, assigns)
+            _Record(site.id, bytes(data), subject, wait, site.ends, site.creates, assigns)
         )
         self._last_recorded = cycle if self._last_recorded is None else max(self._last_recorded, cycle)
 
@@ -387,13 +392,30 @@ class Writer:
         for c in sorted(c for c in self._pending if c < cycle):
             self._ends_before(c)
             # In site order, so that the first site to report a wait in a cycle begins it.
-            records = sorted(self._pending.pop(c), key=lambda r: r.site)
+            records = self._keep_recorded(c, sorted(self._pending.pop(c), key=lambda r: r.site))
             ends, kept = self._level.complete(c, records)
             self._add_cycle(c, ends, kept)
         self._ends_before(cycle)
         stop = self._window_stop
         if stop is not None and stop < cycle and not self._window_ended:
             self._end_window(stop)
+
+    def _keep_recorded(self, cycle, records):
+        """Returns the records of `cycle` that the trace holds: none outside the recording window, and inside it those
+        without a subject and those of the objects created inside it. An object created before the window is left out
+        of the trace, as is the subject of an event that no create event made."""
+        if not self._in_window(cycle):
+            self._recorded.clear()
+            return []
+        for r in records:
+            if r.creates:
+                self._recorded.add(r.subject)
+        kept = [r for r in records if r.subject is None or r.subject in self._recorded]
+        # An object ended in this cycle exists in it, so its other events of the cycle are kept whatever their order.
+        for r in kept:
+            if r.ends:
+                self._recorded.discard(r.subject)
+        return kept
 
     def _ends_before(self, cycle):
         """Appends the ends that the level form finds before `cycle`, each in a cycle of its own ends."""
@@ -458,12 +480,12 @@ class Writer:
         return cycle
 
     def _add_cycle(self, cycle, ends, events):
-        """Adds `cycle`, a later cycle than any added, with the waits `ends` ends and its `events`, in recording order.
+        """Adds `cycle`, a later cycle than any added, with the waits `ends` ends and its `events`, which
+        _keep_recorded chose, in site order, then recording order.
 
         The encoder ends the waits, begins the waits of the events from blocking sites, and ends its subjects' waits
         after an event that ends them; it writes what the recording window holds. Each end names its wait's begin by
-        how many events back it is, so ends whose begin was never written are left out. At the window's first cycle,
-        the waits begun before it that still hold are written again, as their begins.
+        how many events back it is.
         """
         window = self._in_window(cycle)
         written = []
@@ -472,23 +494,16 @@ class Writer:
             if wait is None:
                 continue
             self._waiting[wait[1]].discard(key)
-            if window and wait[0] is not None:
+            if window:
                 written.append(wait[0])
         payload = b"".join(varint(END_CODE) + varint(self._written - begin) for begin in sorted(written))
-        events = sorted(events, key=lambda e: e.site)
-        if window and not self._window_begun:
-            self._window_begun = True
-            unwritten = [w for w in self._waits.items() if w[1][0] is None]
-            events = sorted([w[3] for _, w in unwritten] + events, key=lambda e: e.site)
-            for key, _ in unwritten:
-                del self._waits[key]
+        # _keep_recorded left events only in the window's cycles, so each is written.
         for e in events:
             if e.wait is not None:
-                self._waits[e.wait] = [self._written if window else None, e.subject, e.site, e]
+                self._waits[e.wait] = [self._written, e.subject]
                 self._waiting.setdefault(e.subject, set()).add(e.wait)
-            if window:
-                payload += e.data
-                self._written += 1
+            payload += e.data
+            self._written += 1
         for e in events:
             if e.subject is not None and e.ends:
                 for key in self._waiting.pop(e.subject, ()):

@@ -74,11 +74,12 @@ private[eventtrace] object CppGen {
       }
       s"constexpr FieldInfo kEvent${i}Fields[] = {${fields.mkString(", ")}};  // ${commentText(e.name)}"
     }
-    val siteEvents = if (ordered.isEmpty) """{"", nullptr, 0, false, false}""" else ordered.map { s =>
+    val siteEvents = if (ordered.isEmpty) """{"", nullptr, 0, false, false, false}""" else ordered.map { s =>
       val e = schemas(s.name)
       val fields = if (e.fields.isEmpty) "nullptr" else s"info::kEvent${eventIndex(s.name)}Fields"
       val ends = e.lifecycle.exists(l => l == "complete" || l == "abort")
-      s"""{"${cString(s.name)}", $fields, ${e.fields.length}, ${e.subject.isDefined}, $ends}"""
+      val creates = e.lifecycle.contains("create")
+      s"""{"${cString(s.name)}", $fields, ${e.fields.length}, ${e.subject.isDefined}, $ends, $creates}"""
     }.mkString(",\n    ")
     // Whether each site's records report a wait, and the fields, by position in the manifest's order, that they
     // assign to their subject.
@@ -168,8 +169,8 @@ private[eventtrace] object CppGen {
        |// indexed by site ID.
        |constexpr uint64_t kAssigns[] = {$assigns};
        |
-       |// Each site's event, indexed by site ID: its name, its fields in the manifest's order, and whether it has a
-       |// subject.
+       |// Each site's event, indexed by site ID: its name, its fields in the manifest's order, whether it has a subject,
+       |// and whether it ends or creates it.
        |namespace info {
        |${(variantArrays ++ fieldArrays).mkString("\n")}
        |}  // namespace info

@@ -75,6 +75,12 @@ object Rejects extends App {
       EventTrace.create(new Item("r_escape"), event = "make") { p => p.key := a(3, 0); escaped = p }
       EventTrace.event("later") { escaped.state := a(3, 0) }
     }, "uses a handle after its create block closed"),
+    ("create block naming its own object in an ID field", design { (a, _) =>
+      EventTrace.create(new Item("r_self"), event = "make") { p => p.key := a(3, 0); "self" := p }
+    }, """capture("self") names the object its create block creates, which exists only from the next cycle"""),
+    ("create block blocked by its own object", design { (a, _) =>
+      EventTrace.create(new Item("r_self_by"), event = "make") { p => p.key := a(3, 0); p.blocked(by = p) }
+    }, "names the object its create block creates, which exists only from the next cycle"),
     ("event named like an object type", design { (a, _) =>
       EventTrace.create(new Item("r_named"), event = "make") { p => p.key := a(3, 0) }
       EventTrace.event("r_named") { "x" := a }

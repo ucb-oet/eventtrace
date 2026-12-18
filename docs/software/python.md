@@ -17,9 +17,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v5.0.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v6.0.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v5.0.0#subdirectory=software/python"
+uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v6.0.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -81,7 +81,8 @@ cycle 2, and completes at cycle 5.
 fields are its annotations, and the return annotations of its properties, that carry one of these markers:
 
 - `Identity[T]`: the object's ID. Every object type has exactly one, of an unsigned type. The model chooses the IDs;
-  they must be unique within the type for the recording, and may be sparse.
+  they must be unique within the type for the recording, and each create's ID higher than the earlier ones of its type
+  (see [Objects' lives](../formats.md#objects-lives)). They may be sparse.
 - `Field[T]`: a field the object holds, as an attribute or a property, such as a `bits` property that returns the
   instruction's encoding. An event parameter of its name is read from the object: the call leaves it out, and passing
   it raises.
@@ -233,8 +234,12 @@ raises before recording anything, so the trace stays as it was.
 Under `python -O`, which clears `__debug__`, the writer skips the checks of values and identities, and a wrong one
 makes a trace the reader refuses. It still checks the rest.
 
-The producer keeps no state of the objects, beyond the waits they report, so the model guarantees the rest: that IDs
-are unique within a type, and that an object is created before its other events and has none after it ends.
+The producer keeps no state of the objects beyond the waits they report and the objects created inside the
+[recording window](producers.md#recording-window), whose events alone it writes. It checks none of the rules of
+[Objects' lives](../formats.md#objects-lives), so the model guarantees them: among others, that each create's ID is
+unique and higher than the earlier ones of its type, that an object is created before its other events and has none
+after it ends, that no event changes an object in the cycle it ends, that no field is assigned twice in one cycle,
+and that an `Id` field names an object that exists.
 
 ## Converting a recording
 
@@ -262,7 +267,7 @@ Run them again with `python3 -O`, which checks what the writer skips without che
 ## What differs from the RTL implementations
 
 - The model owns its objects: it chooses their IDs, and nothing tracks their lifetimes or fields, so the model must
-  keep the rules the RTL runtime checks.
+  keep the rules the RTL implementations check.
 - There are no collections or queries. The model calls an event on the object it acts on.
 - An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
 - Declarations are checked when the class is declared and when the writer opens, and values when they are recorded,

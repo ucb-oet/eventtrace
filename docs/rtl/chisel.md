@@ -30,7 +30,8 @@ when (fire) {
 - a `ChiselEnum` value; see [Enums](#enums);
 - an object's ID: `"source" := handle`, or `"source" := handle.id`. The trace shows it as `type#id`. To name the
   object that aborts or blocks the subject, use `abort(by = ...)` or `blocked(by = ...)` instead; see
-  [Ending objects](#ending-objects) and [Blocked objects](#blocked-objects).
+  [Ending objects](#ending-objects) and [Blocked objects](#blocked-objects). The object must exist at the event, so
+  a create block cannot name the object it creates, which exists only from the next cycle.
 
 A literal, such as `0.U(1.W)`, is not sent from the hardware: elaboration knows it, so it costs nothing in simulation.
 
@@ -419,6 +420,7 @@ Elaboration stops with an error that names the source line when an annotation br
 - effects act only on the event's subject;
 - handles are used only where they are valid, `pop` is called outside event blocks, and the member it returns takes
   exactly one event;
+- an ID field, including `by`, names no object that its own create block creates;
 - events, `iter`, `clear`, `rollback`, `dropYoungest`, and tests do not nest in ways the library does not support,
   and the block of a `clear`, `rollback`, or `dropYoungest` holds exactly one event on its member;
 - a queue, ROB, or map has at least one entry, a ROB has at least as many keys as entries, and a literal key is below

@@ -53,7 +53,7 @@ class Misuse extends Module {
   when (fire(18)) { a.where(_.once =/= 5.U).only.event("not_five") {} }
   when (fire(19)) { a.where(_.once === 0.U).head.event("zero_once") {} }
   when (fire(20)) { EventTrace.event("census") { "first" := a.head } }
-  when (fire(21)) { EventTrace.create(new Note, event = "jot") { n => n.v := 1.U; "self" := n } }
+  when (fire(21)) { EventTrace.create(new Note, event = "jot") { n => n.v := 1.U } }
 }
 
 /** Elaborates [[Misuse]] with tracing on into the directory given as the first argument, `build/misuse` by default,
