@@ -21,8 +21,10 @@ A bundle must hold exactly one manifest, `*.eventtrace.json`, and one trace, `*.
 other files, such as converted ones, may sit beside them. In place of `<bundle>`, a command also takes the manifest and
 the trace as two paths, `<manifest> <trace>`, and the trace may then be a named pipe. Plain, gzip, and zstd traces are
 told apart by their bytes, not their names. The reader refuses the traces that [the format](formats.md#the-trace)
-says a reader refuses, such as one whose header names a different manifest; it prints the events before the error,
-then exits with failure.
+says a reader refuses, such as one whose header names a different manifest, or one that breaks [objects'
+lives](formats.md#objects-lives): a create whose ID is not above its type's latest, or another event on an object that
+is not live, never created in the trace, ended before the event's cycle, or created in it. It prints the events before
+the error, then exits with failure.
 
 ## Text output
 

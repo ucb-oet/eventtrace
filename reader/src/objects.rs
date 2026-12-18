@@ -72,11 +72,11 @@ impl<'m> Key<'m> {
     }
 }
 
-/// The objects live after each cycle, each with its create event, which a trace holding only a window of the
-/// simulation lacks for an object created before it.
+/// The objects live after each cycle, each with its create event, which every object in a trace has there: `Events`
+/// refuses an event on an object that is not live.
 pub struct Objects<'m> {
     manifest: &'m Manifest,
-    live: HashMap<Key<'m>, Option<Event>>,
+    live: HashMap<Key<'m>, Event>,
 }
 
 impl<'m> Objects<'m> {
@@ -85,21 +85,18 @@ impl<'m> Objects<'m> {
         Objects { manifest, live: HashMap::new() }
     }
 
-    /// Applies a cycle's effects on lifetimes: a create event's subject becomes live, a destroy event's subject ends,
-    /// and the subject of any other event, not yet seen, was created before the trace began. A destroy wins over the
-    /// cycle's other events, which are simultaneous with it.
+    /// Applies a cycle's effects on lifetimes: a create event's subject becomes live, and the subject of an event that
+    /// completes or aborts it ends after the cycle's other events, which are simultaneous with it.
     pub fn commit(&mut self, cycle: &Cycle) {
         let mut destroyed = Vec::new();
         for event in &cycle.events {
             let Some(key) = Key::subject(self.manifest, event) else { continue };
             match self.manifest.events[event.event].lifecycle {
                 Some(Lifecycle::Create) => {
-                    self.live.insert(key, Some(event.clone()));
+                    self.live.insert(key, event.clone());
                 }
                 Some(Lifecycle::Complete | Lifecycle::Abort) => destroyed.push(key),
-                None => {
-                    self.live.entry(key).or_insert(None);
-                }
+                None => {}
             }
         }
         for key in destroyed {
@@ -107,8 +104,8 @@ impl<'m> Objects<'m> {
         }
     }
 
-    /// A live object's create event, if the trace has it.
+    /// A live object's create event, or `None` for an object that is not live.
     pub fn create_event(&self, key: &Key<'m>) -> Option<&Event> {
-        self.live.get(key)?.as_ref()
+        self.live.get(key)
     }
 }

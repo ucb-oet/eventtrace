@@ -4,12 +4,11 @@
 //!
 //! The view, as `view.rs` describes it, gives each object type to draw, in the order the viewer offers them, with the
 //! field whose value is an object's stage, its label, the instruction to disassemble, the event that ends an object
-//! normally, and the field naming its parent. Rows are in parent order: objects created before the trace begins
-//! first, by type and ID, then the others in the order they were created; each followed by its children, the objects
-//! naming it as their parent, in the same order. An object whose parent is not in the file is a root. An object set
-//! to a stage at cycle c is in it from cycle c+1, and one destroyed at cycle c leaves after cycle c. An object created
-//! at cycle c is drawn in c only in the stage the view gives its create event, which the stage it enters continues
-//! when the two are the same. An object's blocked cycles are those that any of its waits holds, whatever its stage;
+//! normally, and the field naming its parent. Rows are in parent order: objects in the order they were created, each
+//! followed by its children, the objects naming it as their parent, in the same order. An object whose parent is not
+//! in the file, such as one created before a recording window, is a root. An object set to a stage at cycle c is in it
+//! from cycle c+1, and one destroyed at cycle c leaves after cycle c. An object created at cycle c is drawn in c only
+//! in the stage the view gives its create event, which the stage it enters continues when the two are the same. An object's blocked cycles are those that any of its waits holds, whatever its stage;
 //! each run of them within a stage segment starts a display segment of that stage, whose `held` counts the run. A
 //! row's fields are the object's const fields, as its create event set them, or, with a manifest that does not list
 //! the object's fields, every field its create event set; the stage is left out either way.
@@ -105,11 +104,10 @@ struct Drawn<'a> {
     dasm: Option<Disassembler>,
 }
 
-/// What a row needs besides its message: whether its create event is in the trace, the order of that event among the
-/// file's, its parent, and its fields so far, each with the schema of the event that set it, for its label.
+/// What a row needs besides its message: its parent, and its fields so far, each with the schema of the event that set
+/// it, for its label.
 #[derive(Default)]
 struct Origin<'a> {
-    created: Option<usize>,
     parent: Option<Key<'a>>,
     known: HashMap<&'a str, (&'a FieldSchema, Value)>,
 }
@@ -223,7 +221,8 @@ fn convert<W: Write>(
     let mut rows: IndexMap<Key, pb::Row> = IndexMap::new();
     let mut origins: HashMap<Key, Origin> = HashMap::new();
     let mut refs = Vec::new(); // (object, event, field, object named), resolved once every row exists
-    for (order, e) in mine.iter().enumerate() {
+    // An object's first event is its create, so the rows are in the order the objects were created.
+    for e in &mine {
         let key = Key::subject(manifest, e).unwrap();
         let d = &drawn[key.object_type];
         let track = d.view.tracks.as_str();
@@ -275,7 +274,6 @@ fn convert<W: Write>(
         }
         origin.known.extend(fields.iter().map(|&(field, value)| (field.name.as_str(), (field, value))));
         if lifecycle == Some(Lifecycle::Create) {
-            origin.created = Some(order);
             if let Some(parent) = parent_field {
                 origin.parent = fields.iter().find(|(f, _)| f.name == parent).and_then(|&(field, value)| {
                     Some(Key { object_type: field.object.as_deref()?, id: value.unsigned()? })
@@ -293,15 +291,10 @@ fn convert<W: Write>(
         row.events.push(event);
     }
 
-    // Parent order: the roots, objects created before the trace by type and ID, then the others as created, each
-    // followed by its children in the order they were created.
-    let mut before: Vec<Key> = rows.keys().copied().filter(|k| origins[k].created.is_none()).collect();
-    before.sort_by_key(|k| (drawn[k.object_type].index, k.id));
-    let mut created: Vec<Key> = rows.keys().copied().filter(|k| origins[k].created.is_some()).collect();
-    created.sort_by_key(|k| origins[k].created);
+    // Parent order: the roots as created, each followed by its children in the order they were created.
     let mut children: HashMap<Key, Vec<Key>> = HashMap::new();
-    let mut roots = before;
-    for key in created {
+    let mut roots = Vec::new();
+    for &key in rows.keys() {
         match origins[&key].parent.filter(|p| rows.contains_key(p)) {
             Some(parent) => children.entry(parent).or_default().push(key),
             None => roots.push(key),
