@@ -160,8 +160,8 @@ registers.et.write(7, 3, 0x2a)  # at cycle 7, register 3 holds 0x2a
 ## The writer
 
 `Writer(path, design=name, sources=[(cls, scope), ...])` writes the manifest and opens the trace. `design` names the
-model, for its manifest's file. `sources` registers each class
-whose events the model records, with a scope, a name for where its instances are, such as `"core"`. A class may be
+model, for its manifest's file. `sources` registers each class whose events the model records, with a scope, a name
+for where in the model its events happen, such as `"core"`, which stands for an instance path. A class may be
 registered under several scopes, but not twice under one. The writer must know every class before the trace opens:
 the trace's header holds a hash of the manifest, so no declaration can be added during the run.
 

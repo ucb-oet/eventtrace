@@ -66,16 +66,20 @@ manifest may add a fifth, [`counters`](#optional-metadata-from-software-producer
 field also has its `property`: `const`, `setOnce`, or `mutable`, which the RTL runtime enforces; a software producer's
 manifest leaves `property` out, since nothing checks it there. A field declared with `parent` has `"role": "parent"`.
 
-`enums`: each enum that some field uses, by its simple name, with its variants' values in declaration order, which
-views use as the order of an enum's stages:
+`enums`: each enum that some field uses, by its simple name, with its variants' values in declaration order:
 
 ```json
 {"name": "FetchStage", "values": {"S1": 0, "S2": 1, "Miss": 2, "Queue": 3, "Buffer": 4}}
 ```
 
-`sites`: one line per site, mapping the site ID that every event carries to its event name, its module's instance
-path, and its source location. `instance` and `source` are optional: a producer whose sites have no single place in
-the design leaves them out. A site whose records find their subject blocked, and so begin [waits](#waits), has
+The variants' order carries no meaning in a trace; a view may use it as its default order of stages. A field of an
+enum may hold a value that is no variant, as a hardware register can; readers show it by its number, as `FetchStage(6)`.
+
+`sites`: one line per site, mapping the site ID that every event carries to its event name, where the site is, and its
+source location. A site is one annotation in one instance of its module in an RTL design, and one event recorded
+under one scope in a software model. `instance` is the module's instance path, or the scope, which stands for one.
+`instance` and `source` are optional: SystemVerilog OET, whose sites have no single place in the design, leaves them
+out. A site whose records find their subject blocked, and so begin [waits](#waits), has
 `"blocks": true`:
 
 ```json
@@ -162,6 +166,9 @@ or zstd; readers detect it by its first bytes.
   sparse.
 - An object lives from the event that the manifest marks as its `create` to the one marked as `complete` or `abort`,
   or to the end of the trace if it has none. Its events are those with it as their subject.
+- A trace has one clock. A cycle is an edge of the clock that every traced site runs on, counted from the start of
+  the simulation; a software model gives each event its cycle.
+- A trace starts at its first record, and says nothing about the cycles before it.
 - An event at cycle c sees the state from before clock edge c. Its effects, such as creating or ending its
   subject or assigning a field, hold from cycle c+1.
 - The events of one cycle happen together. Their order, by site ID, is not causal, so an object's ending event may

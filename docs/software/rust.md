@@ -174,10 +174,10 @@ registers.write(7, 3, 0x2a); // at cycle 7, register 3 holds 0x2a
 
 `Writer::builder(path, design)` starts opening a trace. `design` names the model, for its manifest's file.
 
-- `.register::<E>(scope)` registers the events trait `E` with a scope, a name for where its events are recorded, such
-  as `"core"`. A trait may be registered under several scopes, but not twice under one. The writer must know every
-  trait before the trace opens: the trace's header holds a hash of the manifest, so no declaration can be added during
-  the run.
+- `.register::<E>(scope)` registers the events trait `E` with a scope, a name for where in the model its events
+  happen, such as `"core"`, which stands for an instance path. A trait may be registered under several scopes, but
+  not twice under one. The writer must know every trait before the trace opens: the trace's header holds a hash of
+  the manifest, so no declaration can be added during the run.
 - `.unordered()` makes the writer unordered, as [Timing](#timing) describes.
 - `.chunk_bytes(n)` sets the chunk size, 1 MiB by default; a size of 0 counts as 1.
 - `.windowed()` starts the writer with its [recording window](producers.md#recording-window) closed. The model opens
