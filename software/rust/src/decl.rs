@@ -58,7 +58,7 @@ pub struct FieldDecl {
 }
 
 /// An event: its name without the subject's, what it does to its subject, its fields in the trace's order (by
-/// name), its counter if it is one, and where it is declared.
+/// name), and where it is declared.
 #[derive(Debug, PartialEq, Eq)]
 pub struct EventDecl {
     pub name: &'static str,
@@ -66,8 +66,6 @@ pub struct EventDecl {
     /// Whether its site finds the subject blocked.
     pub blocks: bool,
     pub fields: &'static [FieldDecl],
-    /// A counter's value field and its key fields, in declaration order.
-    pub counter: Option<(&'static str, &'static [&'static str])>,
     /// The method's file and line.
     pub source: &'static str,
 }
@@ -123,11 +121,6 @@ pub const fn enum_width(variants: &[(&str, u64)]) -> u32 {
 /// Whether `ty` names an object, as a role needs. Used in compile-time checks.
 pub const fn is_id(ty: Ty) -> bool {
     matches!(ty, Ty::Id(_))
-}
-
-/// Whether `ty` is a number, as a counter's value needs. Used in compile-time checks.
-pub const fn is_number(ty: Ty) -> bool {
-    matches!(ty, Ty::UInt(_) | Ty::SInt(_))
 }
 
 /// Whether `ty` is unsigned, as an object's ID needs. Used in compile-time checks.

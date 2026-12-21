@@ -156,20 +156,19 @@ et.fetch(1, 42, 0x100); // the cycle, the subject's ID, then every field, the he
 `#[events(name = "...")]` on a trait declares events without a subject, named after `name`, as `Registers.write`. They
 cannot have a lifecycle. They are recorded through the plain handle.
 
-Such an event with one field marked `#[counter]` is a counter: `perfetto` draws one track for each value of its other
-fields, the counter's keys, within its source's scope, and plots the counter's value on it. The value is a number, and
-cannot be optional.
-
 ```rust
 #[events(name = "Registers")]
 trait RegisterEvents {
     #[event]
-    fn write(&self, cycle: u64, index: u8, #[counter] value: u64);
+    fn write(&self, cycle: u64, index: u8, value: u64);
 }
 
 let registers: RegisterEvents = writer.events("core");
-registers.write(7, 3, 0x2a); // at cycle 7, register 3 holds 0x2a
+registers.write(7, 3, 0x2a); // at cycle 7, register 3 is written 0x2a
 ```
+
+To plot such an event's values over time, the model's [view file](../reader.md#view-files) names it as a counter,
+as in `{"counter": "Registers.write", "value": "value", "keys": ["index"]}`.
 
 ## The writer
 
@@ -228,14 +227,14 @@ hold from the next cycle, while a blocked event describes its own cycle (see [Ti
 
 When the model compiles:
 
-- each field's type, its marker, and its role, which needs an `Id`, and that a counter's value is a number;
+- each field's type, its marker, and its role, which needs an `Id`;
 - one ID per object type;
 - that each event method starts with `&self` and `cycle: u64`, has no body, names each parameter, and has at most one
   lifecycle;
 - that an event's constants set its object's extra fields, that a parameter named after an object field has its type,
   and that a create event records the object's parent, if it has one;
-- that an event has at most 64 optional fields, that a counter has no subject and one `#[counter]` field, and that an
-  event without a subject has no lifecycle and does not block;
+- that an event has at most 64 optional fields, and that an event without a subject has no lifecycle and does not
+  block;
 - that `obj.et()` is not given a field the object holds.
 
 When the writer opens:
@@ -292,4 +291,3 @@ so the tests pass on any Rust version; after changing a message, update the case
 - An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
 - Declarations are checked when the model compiles and when the writer opens, and values when they are recorded,
   rather than at elaboration.
-- Counters exist only in the software producers.

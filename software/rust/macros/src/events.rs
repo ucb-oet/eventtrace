@@ -128,7 +128,6 @@ struct Param {
     inner: Type,
     optional: bool,
     role: Option<Role>,
-    counter: bool,
     width: Option<LitInt>,
 }
 
@@ -337,20 +336,18 @@ fn parse_events(t: &ItemTrait) -> Result<Vec<Event>> {
             let Pat::Ident(name) = &*p.pat else {
                 return Err(Error::new_spanned(&p.pat, "name each field parameter"));
             };
-            let (mut role, mut counter, mut width) = (None, false, None);
+            let (mut role, mut width) = (None, None);
             for attr in &p.attrs {
                 if attr.path().is_ident("blocked_by") {
                     role = Some(Role::BlockedBy);
                 } else if attr.path().is_ident("aborted_by") {
                     role = Some(Role::AbortedBy);
-                } else if attr.path().is_ident("counter") {
-                    counter = true;
                 } else if attr.path().is_ident("width") {
                     width = Some(attr.parse_args::<LitInt>()?);
                 } else {
                     return Err(Error::new_spanned(
                         attr,
-                        "unknown marker: use #[blocked_by], #[aborted_by], #[counter], or #[width(n)]",
+                        "unknown marker: use #[blocked_by], #[aborted_by], or #[width(n)]",
                     ));
                 }
             }
@@ -361,7 +358,6 @@ fn parse_events(t: &ItemTrait) -> Result<Vec<Event>> {
                 optional: inner.is_some(),
                 inner: inner.unwrap_or(&p.ty).clone(),
                 role,
-                counter,
                 width,
             });
         }
@@ -386,7 +382,7 @@ fn optional_inner(ty: &Type) -> Option<&Type> {
     }
 }
 
-/// Checks an event: lifecycles and blocking on an object's events, counters on a source's, fields named once, the
+/// Checks an event: lifecycles and blocking on an object's events only, fields named once, the
 /// object's fields taken without markers of their own, constants setting extra fields, a create event recording the
 /// parent, and at most 64 optional fields. Type agreement with the object's fields is checked by the generated code.
 fn check_event(event: &Event, object: Option<&Object>) -> Result<()> {
@@ -402,25 +398,6 @@ fn check_event(event: &Event, object: Option<&Object>) -> Result<()> {
             "an event without a subject begins no wait, so it cannot block",
         ));
     }
-    let counters: Vec<&Param> = event.params.iter().filter(|p| p.counter).collect();
-    if object.is_some() && !counters.is_empty() {
-        return Err(Error::new_spanned(
-            &counters[0].name,
-            "a counter has no subject: declare it in #[events(name = \"...\")]",
-        ));
-    }
-    if counters.len() > 1 {
-        return Err(Error::new_spanned(
-            &counters[1].name,
-            "a counter event has one #[counter] field",
-        ));
-    }
-    if counters.first().is_some_and(|p| p.optional) {
-        return Err(Error::new_spanned(
-            &counters[0].name,
-            "a counter's value cannot be optional",
-        ));
-    }
     if event.params.iter().filter(|p| p.optional).count() > 64 {
         return Err(Error::new_spanned(
             &event.name,
@@ -434,7 +411,7 @@ fn check_event(event: &Event, object: Option<&Object>) -> Result<()> {
         {
             return Err(Error::new_spanned(&p.name, "a field appears once"));
         }
-        if fields.iter().any(|f| f.name == p.name) && (p.width.is_some() || p.role.is_some() || p.counter) {
+        if fields.iter().any(|f| f.name == p.name) && (p.width.is_some() || p.role.is_some()) {
             return Err(Error::new_spanned(
                 &p.name,
                 "an object's field takes its type from the object: no markers here",
@@ -547,18 +524,10 @@ fn declaration(name: &LitStr, object: Option<&Object>, events: &[Event]) -> Toke
             let (n, ty, optional, role) = (f.name.to_string(), f.ty, f.optional, f.role);
             quote! { #p::FieldDecl { name: #n, ty: #ty, role: #role, optional: #optional } }
         });
-        let counter = match e.params.iter().find(|p| p.counter) {
-            Some(value) => {
-                let v = value.name.to_string();
-                let keys = e.params.iter().filter(|p| !p.counter).map(|p| p.name.to_string());
-                quote!(Some((#v, &[#(#keys),*])))
-            }
-            None => quote!(None),
-        };
         let source = quote_spanned! { e.name.span() => concat!(file!(), ":", line!()) };
         quote! {
             #p::EventDecl { name: #n, lifecycle: #lifecycle, blocks: #blocks, fields: &[#(#entries),*],
-                counter: #counter, source: #source }
+                source: #source }
         }
     });
     quote! { &#p::Declaration { name: #name, object: #object_fields, events: &[#(#events),*] } }
@@ -627,8 +596,8 @@ fn method(index: usize, event: &Event, fields: &[ObjField], subject: Option<&Pat
     }
 }
 
-/// Compile-time checks of what the types decide: a parameter named after an object's field has the field's type, a
-/// role names an object, and a counter's value is a number.
+/// Compile-time checks of what the types decide: a parameter named after an object's field has the field's type, and
+/// a role names an object.
 fn checks(events: &[Event], fields: &[ObjField]) -> TokenStream {
     let p = quote!(::eventtrace_rs::__private);
     let mut out = Vec::new();
@@ -650,11 +619,6 @@ fn checks(events: &[Event], fields: &[ObjField]) -> TokenStream {
             if param.role.is_some() {
                 out.push(quote_spanned! { param.ty.span() =>
                     const _: () = assert!(#p::is_id(#ty), "a role names an object: give the field an Id type");
-                });
-            }
-            if param.counter {
-                out.push(quote_spanned! { param.ty.span() =>
-                    const _: () = assert!(#p::is_number(#ty), "a counter's value is a number");
                 });
             }
         }

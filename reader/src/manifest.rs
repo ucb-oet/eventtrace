@@ -20,9 +20,6 @@ pub struct Manifest {
     pub objects: Vec<ObjectSchema>,
     pub enums: Vec<EnumSchema>,
     pub sites: Vec<Site>,
-    /// Native counter declarations; absent in hardware manifests.
-    #[serde(default)]
-    pub counters: Vec<CounterSchema>,
     /// SHA-256 of the manifest's bytes, in hex, which a trace's header must carry.
     #[serde(skip)]
     pub sha256: String,
@@ -32,15 +29,6 @@ pub struct Manifest {
     /// Each enum's variant names by value.
     #[serde(skip)]
     variants: HashMap<String, HashMap<u64, String>>,
-}
-
-/// A counter a native producer declares: its event, which has no subject, the field holding its value, and its key
-/// fields, whose values, with the scope of the site that emits it, pick the counter's track.
-#[derive(Debug, Deserialize)]
-pub struct CounterSchema {
-    pub event: String,
-    pub value: String,
-    pub keys: Vec<String>,
 }
 
 /// An event as the manifest declares it: its name, which an event with a subject prefixes with the subject's type, and

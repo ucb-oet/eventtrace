@@ -168,7 +168,7 @@ class Writer:
         if self.path.absolute() == self.manifest_path.absolute():
             raise ValueError("trace and manifest paths must differ")
         self._sites = {}
-        schemas, objects, enums, counters = {}, {}, {}, {}
+        schemas, objects, enums = {}, {}, {}
         sites = []
         sources = list(sources)
         for cls, scope in sources:
@@ -230,21 +230,6 @@ class Writer:
                 if event_name in schemas and schemas[event_name] != schema:
                     raise ValueError(f"conflicting event schema {event_name}")
                 schemas[event_name] = schema
-                values = [f for f in fields if f.counter]
-                if values:
-                    if len(values) != 1 or is_object:
-                        raise TypeError(
-                            "a counter event has one Counter field and no subject"
-                        )
-                    counters[event_name] = {
-                        "event": event_name,
-                        "value": values[0].name,
-                        "keys": [
-                            n
-                            for n in descriptor.signature.parameters
-                            if n not in ("self", "cycle", values[0].name)
-                        ],
-                    }
                 key = (cls, scope, descriptor)
                 if key in self._sites:
                     raise ValueError(
@@ -289,8 +274,6 @@ class Writer:
             "enums": [{"name": n, "values": enums[n]} for n in sorted(enums)],
             "sites": sites,
         }
-        if counters:
-            self.manifest["counters"] = list(counters.values())
         data = (json.dumps(self.manifest, indent=2, ensure_ascii=False) + "\n").encode()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.manifest_path.write_bytes(data)

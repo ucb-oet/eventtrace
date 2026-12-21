@@ -1,6 +1,5 @@
 <!-- The contract for the trace and the manifest, for writing your own tools: the bundle that holds them, the
-     manifest's fields, the trace's records, what a trace means, and the optional metadata of software producers'
-     manifests. -->
+     manifest's fields, the trace's records, and what a trace means. -->
 
 # Trace and manifest formats
 
@@ -37,8 +36,7 @@ the manifest from elaboration, so no flow copies it.
 
 ## The manifest
 
-The manifest is a JSON object with four lists, `events`, `objects`, `enums`, and `sites`. A software producer's
-manifest may add a fifth, [`counters`](#optional-metadata-from-software-producers).
+The manifest is a JSON object with four lists, `events`, `objects`, `enums`, and `sites`.
 
 `events`: one entry per event name, sorted by name:
 
@@ -225,23 +223,3 @@ when, whatever a view draws.
 A producer reports a wait in every cycle it holds, and its writer writes the first report, which begins the wait, and
 an end in the first cycle without one, as [Waits](software/producers.md#waits) describes for every writer. Since an
 object created before a recording window is not in the trace, neither are its waits.
-
-## Optional metadata from software producers
-
-A software producer's manifest may also declare `counters`. They are optional and do not change the trace format or
-its version.
-
-```json
-{
-  "counters": [
-    {"event": "RegisterTrace.write", "value": "value", "keys": ["regfile", "index"]}
-  ]
-}
-```
-
-A counter is a subjectless numeric event. Its event, emitting scope, and ordered
-key values identify a Perfetto counter track. Its value is plotted at the event's
-cycle. Raw unsigned values retain all 64 bits; Perfetto counter plotting uses
-floating point for values above signed 64-bit range.
-
-RTL manifests do not declare counters.

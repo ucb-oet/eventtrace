@@ -89,15 +89,6 @@ class Identity(_Marker):
     pass
 
 
-class Counter(_Marker):
-    """Marks a counter event's value field.
-
-    A counter event has no subject, and its other fields are the counter's keys.
-    """
-
-    pass
-
-
 @dataclass(frozen=True)
 class _Ref:
     """The metadata `Id[T]` attaches: the object type an Id field refers to."""
@@ -126,7 +117,6 @@ class FieldSpec:
     enum: type[IntEnum] | None = None
     reference: type | None = None
     optional: bool = False
-    counter: bool = False
     identity: bool = False
     held: bool = False
     extra: bool = False
@@ -172,7 +162,7 @@ def field(name, annotation):
 
     Unwraps Annotated metadata and Optional, which makes the field optional, and takes
     the type from Id[T], bool, an IntEnum, or an int with a UInt or SInt width, and the
-    role, counter, identity, held, and extra from the markers. Raises TypeError for an
+    role, identity, held, and extra from the markers. Raises TypeError for an
     annotation it cannot encode.
     """
     metadata = []
@@ -228,7 +218,6 @@ def field(name, annotation):
         enum,
         reference,
         optional,
-        Counter in metadata,
         Identity in metadata,
         Field in metadata,
         Extra in metadata,

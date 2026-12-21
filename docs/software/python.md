@@ -145,18 +145,18 @@ with its type. `*args` and `**kwargs` are not allowed. The event's name is the o
 A subclass of `TraceSource` that is not an object type records events without a subject, named after its class, as
 `Registers.write`. They cannot have a lifecycle.
 
-Such an event with one `Counter[T]` field is a counter: `perfetto` draws one track for each value of its other
-fields, the counter's keys, within its source's scope, and plots the counter's value on it.
-
 ```python
 class Registers(TraceSource):
     class et(Events):
         @event
-        def write(self, cycle: int, index: U32, value: Counter[U64]): ...
+        def write(self, cycle: int, index: U32, value: U64): ...
 
 registers = Registers().bind_trace(writer, scope="core")
-registers.et.write(7, 3, 0x2a)  # at cycle 7, register 3 holds 0x2a
+registers.et.write(7, 3, 0x2a)  # at cycle 7, register 3 is written 0x2a
 ```
+
+To plot such an event's values over time, the model's [view file](../reader.md#view-files) names it as a counter,
+as in `{"counter": "Registers.write", "value": "value", "keys": ["index"]}`.
 
 ## The writer
 
@@ -223,7 +223,7 @@ When the writer opens:
 - that an event has at most 64 optional fields;
 - that every `Id` field's type is registered;
 - that declarations of one object type, event, or enum name agree;
-- that a counter event has one `Counter` field and no subject, and a lifecycle or blocking event a subject;
+- that a lifecycle or blocking event has a subject;
 - that no class is registered twice under one scope, that `design` names a file, without a `/`, that the trace and
   the manifest have different paths, and that `chunk_bytes` is at least 1.
 
@@ -273,4 +273,3 @@ Run them again with `python3 -O`, which checks what the writer skips without che
 - An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
 - Declarations are checked when the class is declared and when the writer opens, and values when they are recorded,
   rather than at elaboration.
-- Counters exist only in the software producers.

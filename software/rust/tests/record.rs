@@ -77,7 +77,7 @@ pub trait InstEvents {
 #[events(name = "Registers")]
 pub trait RegisterEvents {
     #[event]
-    fn write(&self, cycle: u64, index: u8, #[counter] value: u64);
+    fn write(&self, cycle: u64, index: u8, value: u64);
 }
 
 #[events(name = "Waits")]
@@ -409,7 +409,7 @@ fn the_manifest_declares_objects_without_properties() {
             .iter()
             .any(|e| e["name"] == "TrapCause")
     );
-    assert_eq!(manifest["counters"][0]["keys"][0], "index");
+    assert!(manifest.get("counters").is_none());
     let header = std::fs::read(&path).unwrap();
     let digest = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(writer.manifest_path()).unwrap());
     assert_eq!(&header[..8], b"UCBOET\x04\x00");

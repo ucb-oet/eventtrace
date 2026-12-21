@@ -32,7 +32,7 @@ use prost::Message;
 
 use crate::disasm::Disassembler;
 use crate::{bundle, output};
-use crate::view::{self, View};
+use crate::view::{self, Counter, View};
 
 /// Perfetto's messages, generated from proto/perfetto.proto.
 mod pb {
@@ -188,9 +188,9 @@ pub fn run(args: Args) -> Result<()> {
     let (output, inputs) = args.inputs.split_last().expect("clap requires two or three paths");
     let (manifest, trace) = bundle::inputs(inputs)?;
     let manifest = Manifest::load(&manifest)?;
-    let views = view::load(&args.view, &manifest)?;
+    let file = view::load(&args.view, &manifest)?;
     let events = Events::open(&manifest, &trace)?;
-    convert(&views, &manifest, events, output::create(output)?)
+    convert(&file.views, &file.counters, &manifest, events, output::create(output)?)
 }
 
 /// What a view draws of its object type.
@@ -283,6 +283,7 @@ struct Changes<'a> {
 /// counter's scope and keys.
 fn convert<W: Write>(
     views: &[View],
+    counters: &[Counter],
     manifest: &Manifest,
     records: impl Iterator<Item = Result<Record>>,
     out: W,
@@ -345,16 +346,7 @@ fn convert<W: Write>(
         drawn.insert(object, Drawn { view, track_field, created_in, resources, dasm });
     }
 
-    let counter_schemas: HashMap<usize, _> = manifest.counters.iter().map(|c| {
-        let index = manifest.events.iter().position(|e| e.name == c.event)
-            .ok_or_else(|| Error(format!("counter event {} is not in the manifest", c.event)))?;
-        let schema = &manifest.events[index];
-        if schema.subject.is_some() || !schema.fields.iter().any(|f| f.name == c.value)
-            || c.keys.iter().any(|key| !schema.fields.iter().any(|f| &f.name == key)) {
-            return Err(Error(format!("counter {} has an invalid value or key field", c.event)));
-        }
-        Ok((index, c))
-    }).collect::<Result<_>>()?;
+    let counter_schemas: HashMap<usize, &Counter> = counters.iter().map(|c| (c.event, c)).collect();
     let mut counter_tracks = HashMap::new();
     let counter_parent = if counter_schemas.is_empty() { None } else {
         Some(writer.track("Counters".to_string(), None, None, true)?)
@@ -401,24 +393,25 @@ fn convert<W: Write>(
         let mut waits_begun: Vec<(Key, WaitSlice)> = Vec::new();
         for e in &cycle.events {
             if let Some(counter) = counter_schemas.get(&e.event) {
+                let name = &manifest.events[e.event].name;
                 let keys = counter.keys.iter().map(|key| {
                     let field = manifest.events[e.event].fields.iter().find(|f| &f.name == key).unwrap();
                     e.get(manifest, key).map(|v| text::value(manifest, field, v).to_string())
-                        .ok_or_else(|| Error(format!("counter {} has an absent key {key}", counter.event)))
+                        .ok_or_else(|| Error(format!("counter {name} has an absent key {key}")))
                 }).collect::<Result<Vec<_>>>()?;
                 let scope = manifest.sites.iter().find(|s| s.site_id == e.site_id).and_then(|s| s.instance.as_deref()).unwrap_or("");
                 let key = (e.event, scope.to_string(), keys.clone());
                 let track = match counter_tracks.get(&key) {
                     Some(&track) => track,
                     None => {
-                        let suffix = if keys.is_empty() { counter.event.clone() } else { keys.join(".") };
+                        let suffix = if keys.is_empty() { name.clone() } else { keys.join(".") };
                         let track = writer.counter_track(format!("{scope} {suffix}"), counter_parent.unwrap())?;
                         counter_tracks.insert(key, track);
                         track
                     }
                 };
                 let value = e.get(manifest, &counter.value)
-                    .ok_or_else(|| Error(format!("counter {} has an absent value", counter.event)))?;
+                    .ok_or_else(|| Error(format!("counter {name} has an absent value")))?;
                 writer.counter(cycle.cycle, track, value)?;
             }
             let Some(key) = Key::subject(manifest, e) else { continue };

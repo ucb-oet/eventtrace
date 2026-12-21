@@ -82,7 +82,10 @@ pub fn run(args: Args) -> Result<()> {
     let (output, inputs) = args.inputs.split_last().expect("clap requires two or three paths");
     let (manifest, trace) = bundle::inputs(inputs)?;
     let manifest = Manifest::load(&manifest)?;
-    let views = view::load(&args.view, &manifest)?;
+    let views = view::load(&args.view, &manifest)?.views;
+    if views.is_empty() {
+        return Err(Error(format!("{} has no view of an object type, which the waterfall draws", args.view.display())));
+    }
     let events = Events::open(&manifest, &trace)?;
     let out = output::create(output)?;
     // The viewer titles the file with the trace's name.

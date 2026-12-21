@@ -18,7 +18,6 @@ from eventtrace_py import (
     I64,
     U32,
     U64,
-    Counter,
     Events,
     Extra,
     Field,
@@ -90,7 +89,7 @@ class Instruction(TracedObject):
 class Registers(TraceSource):
     class et(Events):
         @event
-        def write(self, cycle: int, index: U32, value: Counter[U64]): ...
+        def write(self, cycle: int, index: U32, value: U64): ...
 
 
 @object_type(name="packet")
@@ -204,7 +203,7 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(
             set(site), {"site_id", "event_name", "instance", "source", "blocks"}
         )
-        self.assertEqual(manifest["counters"][0]["value"], "value")
+        self.assertNotIn("counters", manifest)
         digest = hashlib.sha256(writer.manifest_path.read_bytes()).digest()
         self.assertEqual(writer.path.read_bytes()[:40], b"UCBOET\x04\x00" + digest)
 
@@ -805,15 +804,19 @@ class SDKTests(unittest.TestCase):
             self.assertIn("value=9223372036854775807", dump)
             self.assertIn("flag=0", dump)
             view = self.root / "view.json"
+            # The view file draws instructions and plots Registers.write as a counter, which the waterfall ignores.
             view.write_text(
                 json.dumps(
-                    {
-                        "object": "instruction",
-                        "tracks": "location",
-                        "label": "pc",
-                        "created_in": {"fetch": "Fetch"},
-                        "disassemble": {"bits": "bits", "pc": "pc", "isa": "rv32i"},
-                    }
+                    [
+                        {
+                            "object": "instruction",
+                            "tracks": "location",
+                            "label": "pc",
+                            "created_in": {"fetch": "Fetch"},
+                            "disassemble": {"bits": "bits", "pc": "pc", "isa": "rv32i"},
+                        },
+                        {"counter": "Registers.write", "value": "value", "keys": ["index"]},
+                    ]
                 )
             )
             for command, proto, message in (
@@ -854,7 +857,20 @@ class SDKTests(unittest.TestCase):
                             text.count("type: TYPE_SLICE_END"),
                         )
                         self.assertNotIn('name: "S1"', text)
-
+            # A view file of counters only converts to Perfetto, and the waterfall, which needs a view, refuses it.
+            counters = self.root / "counters.json"
+            counters.write_text(json.dumps({"counter": "Registers.write", "value": "value", "keys": ["index"]}))
+            inputs = [str(counters), str(writer.manifest_path), str(trace)]
+            out = self.root / "counters.perfetto-trace"
+            subprocess.run([self.binary, "perfetto", *inputs, str(out)], check=True)
+            self.assertIn(b"Counters", out.read_bytes())
+            refused = subprocess.run(
+                [self.binary, "waterfall", *inputs, str(self.root / "counters.waterfall")],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("has no view of an object type", refused.stderr)
 
     def test_disassembler_command(self):
         if not self.binary:

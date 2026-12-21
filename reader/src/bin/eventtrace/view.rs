@@ -1,14 +1,19 @@
-//! A design's view: a small JSON file giving how to draw its objects, beyond what the manifest says. Which end of an
-//! object is normal, which field names its parent, and which events find it blocked come from the manifest. A view
-//! file is one view, as in
+//! A design's view: a small JSON file giving how to draw its objects and plot its counters, beyond what the manifest
+//! says. Which end of an object is normal, which field names its parent, and which events find it blocked come from
+//! the manifest. A view file is one view, as in
 //!
 //!   {"tracks": "stage", "label": "pc", "hide": ["retire"],
 //!    "disassemble": {"bits": "bits", "pc": "pc", "isa": "rv32i"}}
 //!
-//! or a list of views, one per object type to draw, in the order the viewer offers the types, as in
+//! or a list of views, one per object type to draw, in the order the viewer offers the types, and counters, as in
 //!
 //!   [{"object": "instruction", "tracks": "stage", "label": "pc"},
-//!    {"object": "fetch", "tracks": "stage", "label": "pc"}]
+//!    {"object": "fetch", "tracks": "stage", "label": "pc"},
+//!    {"counter": "Registers.write", "value": "value", "keys": ["index"]}]
+//!
+//! A counter is an event without a subject, whose field `value` Perfetto plots on a track for each value of its `keys`
+//! fields, within the scope of the site that records it. The waterfall does not draw counters. A file may also be one
+//! counter, or a list of counters only, for a design without objects.
 //!
 //! - object: the object type to draw. A single view may leave it out when the manifest has only one type.
 //! - tracks: the object's field whose value is its stage, or in Perfetto its track, which the event fields the
@@ -94,19 +99,48 @@ pub struct Disassemble {
     pub command: Option<Vec<String>>,
 }
 
-/// Loads a view file's views, each with its object type, in the file's order.
-pub fn load(path: &Path, manifest: &Manifest) -> Result<Vec<View>> {
+/// A counter as the view file writes it: its event, the field holding its value, and its key fields.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenCounter {
+    counter: String,
+    value: String,
+    #[serde(default)]
+    keys: Vec<String>,
+}
+
+/// A counter to plot: its event, as an index into the manifest's events, which has no subject; the field holding its
+/// value; and its key fields, whose values, with the scope of the site that records it, pick its track.
+pub struct Counter {
+    pub event: usize,
+    pub value: String,
+    pub keys: Vec<String>,
+}
+
+/// A view file's contents: the views, each with its object type, and the counters, each in the file's order.
+pub struct ViewFile {
+    pub views: Vec<View>,
+    pub counters: Vec<Counter>,
+}
+
+/// Loads a view file: one view or one counter, or a list of views and counters.
+pub fn load(path: &Path, manifest: &Manifest) -> Result<ViewFile> {
     let bytes = std::fs::read(path).map_err(|e| Error(format!("cannot read {}: {e}", path.display())))?;
     // The error for a file that is not JSON, or not views.
     let not_a_view = |e: serde_json::Error| Error(format!("{} is not a view: {e}", path.display()));
     let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(not_a_view)?;
-    let views = if json.is_array() {
-        let written: Vec<Written> = serde_json::from_value(json).map_err(not_a_view)?;
-        if written.is_empty() {
-            return Err(Error(format!("{} lists no views", path.display())));
+    let is_counter = |entry: &serde_json::Value| entry.get("counter").is_some();
+    let (mut views, mut written_counters) = (Vec::new(), Vec::new());
+    if let serde_json::Value::Array(entries) = json {
+        if entries.is_empty() {
+            return Err(Error(format!("{} lists no views or counters", path.display())));
         }
-        let mut views = Vec::new();
-        for w in written {
+        for entry in entries {
+            if is_counter(&entry) {
+                written_counters.push(serde_json::from_value(entry).map_err(not_a_view)?);
+                continue;
+            }
+            let w: Written = serde_json::from_value(entry).map_err(not_a_view)?;
             let object = w.object.clone().ok_or_else(|| {
                 Error(format!("{}: each view in a list names its `object`", path.display()))
             })?;
@@ -115,15 +149,16 @@ pub fn load(path: &Path, manifest: &Manifest) -> Result<Vec<View>> {
             }
             views.push(w.into_view(object));
         }
-        views
+    } else if is_counter(&json) {
+        written_counters.push(serde_json::from_value(json).map_err(not_a_view)?);
     } else {
         let written: Written = serde_json::from_value(json).map_err(not_a_view)?;
         let object = match &written.object {
             Some(object) => object.clone(),
             None => only_type(manifest)?.to_string(),
         };
-        vec![written.into_view(object)]
-    };
+        views.push(written.into_view(object));
+    }
     for view in &views {
         check(view, manifest)?;
     }
@@ -131,7 +166,34 @@ pub fn load(path: &Path, manifest: &Manifest) -> Result<Vec<View>> {
     if focused.len() > 1 {
         return Err(Error(format!("{}: only one view may be in focus, not {}", path.display(), focused.join(", "))));
     }
-    Ok(views)
+    let mut counters: Vec<Counter> = Vec::new();
+    for w in written_counters {
+        let counter = check_counter(w, manifest)?;
+        if counters.iter().any(|c| c.event == counter.event) {
+            return Err(Error(format!("{}: two counters plot {}", path.display(), manifest.events[counter.event].name)));
+        }
+        counters.push(counter);
+    }
+    Ok(ViewFile { views, counters })
+}
+
+/// A counter's event must be in the manifest and have no subject, and its value and keys must be fields of it.
+fn check_counter(w: WrittenCounter, manifest: &Manifest) -> Result<Counter> {
+    let event = manifest
+        .events
+        .iter()
+        .position(|e| e.name == w.counter)
+        .ok_or_else(|| Error(format!("the counter {} is not an event of the manifest", w.counter)))?;
+    let schema = &manifest.events[event];
+    if schema.subject.is_some() {
+        return Err(Error(format!("the counter {} has a subject; a counter's event has none", w.counter)));
+    }
+    for field in std::iter::once(&w.value).chain(&w.keys) {
+        if !schema.fields.iter().any(|f| &f.name == field) {
+            return Err(Error(format!("the counter {} has no field {field}", w.counter)));
+        }
+    }
+    Ok(Counter { event, value: w.value, keys: w.keys })
 }
 
 impl Written {

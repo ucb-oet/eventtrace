@@ -1,5 +1,5 @@
 //! The manifest a writer writes, built from its registered declarations, in the format of `docs/formats.md`: every
-//! declared event and object type, the enums they use, one site per event of each registration, and the counters.
+//! declared event and object type, the enums they use, and one site per event of each registration.
 //! `serde_json`'s `preserve_order` keeps each enum's values in declaration order, which the viewers order its tracks
 //! by.
 
@@ -18,7 +18,6 @@ pub(crate) fn build(registered: &[Registration]) -> Result<String, String> {
     let mut objects: BTreeMap<&str, Value> = BTreeMap::new();
     let mut enums: BTreeMap<&str, Value> = BTreeMap::new();
     let mut sites = Vec::new();
-    let mut counters = Vec::new();
     let mut referenced: Vec<(&str, String)> = Vec::new();
     let mut seen = HashSet::new();
 
@@ -55,11 +54,6 @@ pub(crate) fn build(registered: &[Registration]) -> Result<String, String> {
                 entry.insert("lifecycle".into(), json!(lifecycle));
             }
             collect(e.fields, &mut enums, &mut referenced, &name)?;
-            if let Some((value, keys)) = e.counter
-                && !events.contains_key(&name)
-            {
-                counters.push(json!({"event": name, "value": value, "keys": keys}));
-            }
             agree(&mut events, name.clone(), Value::Object(entry), "event")?;
             let mut site = Map::new();
             site.insert("site_id".into(), json!(r.base + i as u32));
@@ -85,9 +79,6 @@ pub(crate) fn build(registered: &[Registration]) -> Result<String, String> {
     manifest.insert("objects".into(), Value::Array(objects.into_values().collect()));
     manifest.insert("enums".into(), Value::Array(enums.into_values().collect()));
     manifest.insert("sites".into(), Value::Array(sites));
-    if !counters.is_empty() {
-        manifest.insert("counters".into(), Value::Array(counters));
-    }
     let mut text = serde_json::to_string_pretty(&Value::Object(manifest)).expect("a manifest is JSON");
     text.push('\n');
     Ok(text)
