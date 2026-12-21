@@ -232,8 +232,9 @@ decode.emit(i, {.stall = cause}, oet::blocked(b));
 ```
 
 A subject field that some records leave unassigned is listed as `oet::optional(&Packet::kind)`. A create event lists
-every `const` field of its subject, and no other event lists one. Sites sharing an event share its declaration, so
-they agree on its fields and lifecycle.
+every `const` field of its subject, and no other event lists one. The manifest marks each listed subject field
+`"assigns": true`. Sites sharing an event share its declaration, so they agree on its fields, on which assign, and on
+its lifecycle.
 
 ### Calls
 

@@ -174,8 +174,8 @@ fn convert<W: Write>(
             .events
             .iter()
             .filter(|e| e.subject.as_deref() == Some(object))
-            .find_map(|e| e.fields.iter().find(|f| f.name == track))
-            .ok_or_else(|| Error(format!("no event of {object} sets a field named {track}")))?;
+            .find_map(|e| e.assignment(track))
+            .ok_or_else(|| Error(format!("no event of {object} assigns its field {track}")))?;
         // Stages: an enum's variants in their order; otherwise the values seen, in numeric order.
         let stage_values: Vec<Value> = match (track_type.ty, &track_type.enum_name) {
             (FieldType::Enum, Some(enum_name)) => manifest
@@ -186,7 +186,8 @@ fn convert<W: Write>(
                 .unwrap_or_default(),
             _ => {
                 let of_object = mine.iter().filter(|e| Key::subject(manifest, e).unwrap().object_type == object);
-                let mut values: Vec<Value> = of_object.filter_map(|e| e.get(manifest, track)).collect();
+                let assigned = of_object.filter(|e| manifest.events[e.event].assignment(track).is_some());
+                let mut values: Vec<Value> = assigned.filter_map(|e| e.get(manifest, track)).collect();
                 values.sort_by_key(|v| match *v {
                     Value::Unsigned(v) => i128::from(v),
                     Value::Signed(v) => i128::from(v),
@@ -241,7 +242,7 @@ fn convert<W: Write>(
             row.end = Some(e.cycle + 1);
             row.ended_by = texts.get(schema.short_name());
             row.normal_end = lifecycle == Some(Lifecycle::Complete);
-        } else if let Some(value) = e.get(manifest, track) {
+        } else if let Some(value) = schema.assignment(track).and_then(|_| e.get(manifest, track)) {
             let stage = *d
                 .stage_of
                 .get(&value)

@@ -56,7 +56,7 @@ fn manifest(test: &str) -> Manifest {
 /// A trace of `chunks`, each its first cycle and payload, behind a header for the manifest.
 fn trace(chunks: &[(u64, &[u8])]) -> Vec<u8> {
     let mut bytes = b"UCBOET".to_vec();
-    bytes.extend(3u16.to_le_bytes());
+    bytes.extend(4u16.to_le_bytes());
     bytes.extend(Sha256::digest(MANIFEST.as_bytes()));
     for (cycle, payload) in chunks {
         bytes.extend(cycle.to_le_bytes());
@@ -204,7 +204,7 @@ fn the_reader_refuses_an_event_on_an_object_that_is_not_live() {
 fn the_reader_refuses_another_format_version() {
     let m = manifest("version");
     let mut bytes = trace(&[CREATED, (1, &[ISSUE, 1])]);
-    bytes[6] = 2;
+    bytes[6] = 3;
     let error = Events::new(&m, bytes.as_slice(), "trace".to_string()).err().unwrap();
-    assert!(error.0.contains("format version 2"));
+    assert!(error.0.contains("format version 3"));
 }

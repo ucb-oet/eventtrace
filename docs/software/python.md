@@ -17,9 +17,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v6.0.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v7.0.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v6.0.0#subdirectory=software/python"
+uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v7.0.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -127,9 +127,10 @@ with its type. `*args` and `**kwargs` are not allowed. The event's name is the o
 `instruction.issue`.
 
 - `lifecycle=Lifecycle.CREATE`, `COMPLETE`, or `ABORT` makes the event create or end its subject.
-- A field with the name of one of the subject's fields records it, from the next cycle, and has its type. A `Field`
-  is read from the object, as `pc` in `fetch`. An `Extra` field is a parameter, with or without a default, as `stage`
-  in `issue`, or a constant given to `@event`, as `stage=Stage.Fetch` in `fetch`.
+- A field with the name of one of the subject's fields assigns it, from the next cycle, has its type, and is marked
+  `"assigns": true` in the manifest; `None` for an optional one assigns nothing. A `Field` is read from the object,
+  as `pc` in `fetch`. An `Extra` field is a parameter, with or without a default, as `stage` in `issue`, or a constant
+  given to `@event`, as `stage=Stage.Fetch` in `fetch`.
 - `blocks=True` says that the event finds its subject blocked, waiting rather than making progress. Record it in every
   cycle the wait holds; the writer writes where each wait begins and ends, as [Waits](producers.md#waits) describes.
   Only an object's event blocks. A field with `Role.BLOCKED_BY` names what it waits on:

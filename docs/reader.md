@@ -86,7 +86,7 @@ JSON: either one view, or a list of views, one per object type, in the order the
 | Key | Meaning |
 |---|---|
 | `object` | The object type to draw. A single view may leave it out when the manifest has only one type. |
-| `tracks` | The field whose value is the object's stage, or in Perfetto its track. An enum field's stages follow the order of its variants. |
+| `tracks` | The object's field whose value is its stage, or in Perfetto its track: the events whose manifest entry marks a field of that name `assigns` change it. An enum field's stages follow the order of its variants. |
 | `label` | Optional. The field, or list of fields, that labels each object. By default, Perfetto labels an object by its ID. |
 | `hide` | Optional. In Perfetto, the object's events that are neither marked nor draw arrows. |
 | `disassemble` | Optional. The fields that hold an instruction and its PC, and what decodes it: `isa`, a RISC-V core's ISA string, of which only XLEN and the C extension change decoding, or `command`, a program for another instruction set, as [Other instruction sets](#other-instruction-sets) describes. Each object's label is followed by the instruction. A RISC-V instruction is written as `objdump -M no-aliases` writes it, with a PC-relative target made absolute. |

@@ -61,6 +61,9 @@ manifest may add a fifth, [`counters`](#optional-metadata-from-software-producer
   `SInt`, `Enum` (with `enum`, the enum's name), or `Id` (with `object`, the type of the object it names, and no
   width). A field that some site leaves `Absent` has `"optional": true`. The field `by` of `abort` or `blocked` has
   `"role": "aborted_by"` or `"role": "blocked_by"`.
+- A field that assigns its subject's field of the same name has `"assigns": true`; any other field is a value the
+  event captures. The sites of one event agree on it, except that a site leaving a captured field `Absent` may share
+  an event whose other sites assign it. A record that leaves such a field absent assigns nothing.
 
 `objects`: one entry per object type, sorted by name, with its fields in declaration order. In an RTL manifest, each
 field also has its `property`: `const`, `setOnce`, or `mutable`, which the RTL runtime enforces; a software producer's
@@ -102,7 +105,7 @@ The first 40 bytes:
 | Bytes | Contents |
 |---|---|
 | 0–5 | The magic, the ASCII text `UCBOET`. |
-| 6–7 | The format's version, 3, as a 16-bit integer. |
+| 6–7 | The format's version, 4, as a 16-bit integer. |
 | 8–39 | The SHA-256 of the manifest file's bytes, exactly as written, as 32 bytes. |
 
 A reader refuses a trace with another magic or version, or whose hash does not match its manifest.
@@ -173,7 +176,8 @@ or zstd; readers detect it by its first bytes.
   subject or assigning a field, hold from cycle c+1.
 - The events of one cycle happen together. Their order, by site ID, is not causal, so an object's ending event may
   come before another of its events in the same cycle.
-- An event's fields include both the values its site captured and the values it assigned to its subject's fields.
+- An event's fields include both the values its site captured and the values it assigned to its subject's fields,
+  which the manifest marks `assigns`.
 - A trace may hold only a window of the simulation. The objects created before the window are not in the trace: none
   of their events is written, inside the window or after it, so every object in a trace has its create event there.
   Objects keep the IDs they had from the start of the simulation.

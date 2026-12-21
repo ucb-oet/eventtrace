@@ -1,4 +1,4 @@
-"""A streaming, cycle-buffered encoder for docs/formats.md's trace format, version 3, and the level form of waits
+"""A streaming, cycle-buffered encoder for docs/formats.md's trace format, version 4, and the level form of waits
 above it, which turns a wait reported in every cycle it holds into the records that begin and end it."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from .schema import Lifecycle, TracedObject
 
 
 MAGIC = b"UCBOET"
-VERSION = 3
+VERSION = 4
 CYCLE_CODE = 0  # a record's code for a cycle marker
 END_CODE = 1  # a record's code for the end of a wait
 FIRST_SITE_CODE = 4  # the code of site 0's events; codes 2 and 3 are reserved
@@ -217,9 +217,11 @@ class Writer:
                             raise ValueError(f"conflicting enum {f.enum.__name__}")
                         enums[f.enum.__name__] = variants
                 event_name = name + "." + method_name
+                # A field named after one of the subject's fields assigns it.
+                held = {f.name for f in getattr(cls, "__eventtrace_fields__", [])}
                 schema = {
                     "name": event_name,
-                    "fields": [f.schema for f in fields],
+                    "fields": [f.schema | {"assigns": True} if f.name in held else f.schema for f in fields],
                 }
                 if is_object:
                     schema["subject"] = name
@@ -251,7 +253,6 @@ class Writer:
                 site_id = len(sites)
                 # A blocking site keeps its event's name, which, with the record's subject and values, identifies the
                 # wait it reports.
-                held = {f.name for f in getattr(cls, "__eventtrace_fields__", [])}
                 self._sites[key] = _Site(
                     site_id,
                     fields,

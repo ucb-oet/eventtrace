@@ -189,6 +189,15 @@ class SDKTests(unittest.TestCase):
         )
         self.assertEqual(blocked["fields"][0]["role"], "blocked_by")
         self.assertTrue(blocked["fields"][0]["optional"])
+        self.assertNotIn("assigns", blocked["fields"][0])
+        events = {e["name"]: e for e in manifest["events"]}
+        # Fields named after the subject's fields assign them, whether read from the object or given as a constant.
+        self.assertEqual(
+            [f.get("assigns") for f in events["instruction.fetch"]["fields"]], [True, True, True]
+        )
+        self.assertEqual(
+            [f.get("assigns") for f in events["instruction.sample"]["fields"]], [None, None]
+        )
         site = next(
             s for s in manifest["sites"] if s["event_name"] == "instruction.blocked"
         )
@@ -197,7 +206,7 @@ class SDKTests(unittest.TestCase):
         )
         self.assertEqual(manifest["counters"][0]["value"], "value")
         digest = hashlib.sha256(writer.manifest_path.read_bytes()).digest()
-        self.assertEqual(writer.path.read_bytes()[:40], b"UCBOET\x03\x00" + digest)
+        self.assertEqual(writer.path.read_bytes()[:40], b"UCBOET\x04\x00" + digest)
 
     def test_disabled_methods_do_not_extract_fields(self):
         a = Instruction(42, 0x100)

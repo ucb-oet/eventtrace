@@ -17,7 +17,7 @@ by its tag, to the model's `Cargo.toml`:
 
 ```toml
 [dependencies]
-eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v6.0.0" }
+eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v7.0.0" }
 ```
 
 To work on the crate itself, depend on an EventTrace checkout instead, as
@@ -118,9 +118,10 @@ method is an event, marked `#[event]`, without a body. Its first parameters are 
 parameter is a field. The event's name is the object type's name and the method's, as `instruction.issue`.
 
 - `#[event(create)]`, `#[event(complete)]`, or `#[event(abort)]` makes the event create or end its subject.
-- A parameter with the name of one of the object's fields records it, from the next cycle, and must have its type. A
-  held field, `#[field]` or `#[parent]`, is read from the object, as `pc` in `fetch`. An extra field is a parameter,
-  as `stage` in `issue`, or a constant given to `#[event]`, as `stage = Stage::Fetch` in `fetch`.
+- A parameter with the name of one of the object's fields assigns it, from the next cycle, must have its type, and is
+  marked `"assigns": true` in the manifest; `None` for an optional one assigns nothing. A held field, `#[field]` or
+  `#[parent]`, is read from the object, as `pc` in `fetch`. An extra field is a parameter, as `stage` in `issue`, or a
+  constant given to `#[event]`, as `stage = Stage::Fetch` in `fetch`.
 - Any other parameter is a field of the event alone. `#[width(n)]` narrows it.
 - `#[event(blocks)]` says that the event finds its subject blocked, waiting rather than making progress. Record it in
   every cycle the wait holds; the writer writes where each wait begins and ends, as [Waits](producers.md#waits)

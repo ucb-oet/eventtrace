@@ -59,6 +59,11 @@ impl EventSchema {
     pub fn short_name(&self) -> &str {
         self.name.split_once('.').map_or(&self.name, |(_, short)| short)
     }
+
+    /// The event's field that assigns its subject's field `name`, if it has one.
+    pub fn assignment(&self, name: &str) -> Option<&FieldSchema> {
+        self.fields.iter().find(|f| f.assigns && f.name == name)
+    }
 }
 
 /// What an event does to its subject's life; an event without one leaves it alive.
@@ -110,6 +115,10 @@ pub struct FieldSchema {
     /// Whether some site leaves an event's field Absent, so that the trace's absent mask has a bit for it.
     #[serde(default)]
     pub optional: bool,
+    /// Whether an event's field assigns its subject's field of the same name; a record leaving it absent assigns
+    /// nothing.
+    #[serde(default)]
+    pub assigns: bool,
 }
 
 /// How often an object type's field may be assigned.

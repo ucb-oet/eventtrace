@@ -300,8 +300,8 @@ fn convert<W: Write>(
             .events
             .iter()
             .filter(of_object)
-            .find_map(|e| e.fields.iter().find(|f| f.name == view.tracks))
-            .ok_or_else(|| Error(format!("no event of {object} has a field {}", view.tracks)))?;
+            .find_map(|e| e.assignment(&view.tracks))
+            .ok_or_else(|| Error(format!("no event of {object} assigns its field {}", view.tracks)))?;
         for hidden in &view.hide {
             if !manifest.events.iter().filter(of_object).any(|e| e.short_name() == hidden) {
                 return Err(Error(format!("the view hides {hidden}, which is not an event of {object}")));
@@ -315,7 +315,7 @@ fn convert<W: Write>(
             .filter(|(_, e)| of_object(e))
             .filter(|(_, e)| !view.hide.iter().any(|h| h == e.short_name()));
         for (i, e) in shown {
-            if e.lifecycle != Some(Lifecycle::Create) && !e.fields.iter().any(|f| f.name == view.tracks) {
+            if e.lifecycle != Some(Lifecycle::Create) && e.assignment(&view.tracks).is_none() {
                 marked.insert(i);
             }
             let ids = e.fields.iter().filter(|f| f.ty == FieldType::Id);
@@ -425,7 +425,8 @@ fn convert<W: Write>(
             let Some(d) = drawn.get(key.object_type) else { continue };
             let schema = &manifest.events[e.event];
             let destroys = schema.lifecycle.is_some_and(Lifecycle::ends);
-            let value = if destroys { None } else { e.get(manifest, &d.view.tracks) };
+            let assigns = schema.assignment(&d.view.tracks).is_some();
+            let value = if destroys || !assigns { None } else { e.get(manifest, &d.view.tracks) };
             let created = if schema.lifecycle == Some(Lifecycle::Create) {
                 d.created_in.get(schema.short_name()).copied()
             } else {

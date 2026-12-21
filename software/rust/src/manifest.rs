@@ -31,7 +31,7 @@ pub(crate) fn build(registered: &[Registration]) -> Result<String, String> {
             ));
         }
         if let Some(fields) = decl.object {
-            let entry = json!({"name": decl.name, "fields": fields.iter().map(field).collect::<Vec<_>>()});
+            let entry = json!({"name": decl.name, "fields": fields.iter().map(|f| field(f, false)).collect::<Vec<_>>()});
             agree(&mut objects, decl.name, entry, "object type")?;
             collect(fields, &mut enums, &mut referenced, decl.name)?;
         }
@@ -39,7 +39,10 @@ pub(crate) fn build(registered: &[Registration]) -> Result<String, String> {
             let name = format!("{}.{}", decl.name, e.name);
             let mut entry = Map::new();
             entry.insert("name".into(), json!(name));
-            entry.insert("fields".into(), Value::Array(e.fields.iter().map(field).collect()));
+            // A field named after one of the subject's fields assigns it.
+            let held = decl.object.unwrap_or_default();
+            let fields = e.fields.iter().map(|f| field(f, held.iter().any(|h| h.name == f.name))).collect();
+            entry.insert("fields".into(), Value::Array(fields));
             if decl.object.is_some() {
                 entry.insert("subject".into(), json!(decl.name));
             }
@@ -127,9 +130,10 @@ fn collect<'a>(
     Ok(())
 }
 
-/// A field's manifest entry: its name, its type and width, its role, and whether it is optional. It has no property,
-/// as a software producer's manifest has none.
-fn field(f: &FieldDecl) -> Value {
+/// A field's manifest entry: its name, its type and width, its role, whether it is optional, and, for an event's field,
+/// whether it `assigns` its subject's field of the same name. It has no property, as a software producer's manifest
+/// has none.
+fn field(f: &FieldDecl, assigns: bool) -> Value {
     let mut entry = Map::new();
     entry.insert("name".into(), json!(f.name));
     match f.ty {
@@ -165,6 +169,9 @@ fn field(f: &FieldDecl) -> Value {
     }
     if f.optional {
         entry.insert("optional".into(), json!(true));
+    }
+    if assigns {
+        entry.insert("assigns".into(), json!(true));
     }
     Value::Object(entry)
 }

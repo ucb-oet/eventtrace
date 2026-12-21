@@ -255,10 +255,10 @@ int main() {
   }
   expect(sites.commits == std::vector<uint64_t>({5, 6}), "each cycle is committed once, after its records");
 
-  // The header: the magic, version 3, and the manifest's hash as bytes. Then one chunk: its first cycle and its
+  // The header: the magic, version 4, and the manifest's hash as bytes. Then one chunk: its first cycle and its
   // payload's length, then each event's code, site + 4. Only site 3's event, sample, has a subject and fields: its
   // optional field z is absent, mask 01, and -2 is ZigZag 03. Cycle 6 follows the marker 00 and its distance, 01.
-  std::vector<unsigned char> want_trace = {'U', 'C', 'B', 'O', 'E', 'T', 0x03, 0x00};
+  std::vector<unsigned char> want_trace = {'U', 'C', 'B', 'O', 'E', 'T', 0x04, 0x00};
   for (unsigned char b = 0; b < 32; ++b) want_trace.push_back(b);
   const std::vector<unsigned char> chunk = {
       0x05, 0, 0, 0, 0, 0, 0, 0, 0x0f, 0, 0, 0,  // chunk: cycle 5, 15 bytes

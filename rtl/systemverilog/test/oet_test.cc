@@ -358,6 +358,7 @@ int main(int argc, char** argv) {
            "        {\"name\": \"by\", \"type\": \"Id\", \"object\": \"instruction\", \"optional\": true, \"role\": \"aborted_by\"}\n",
            "        {\"name\": \"level\", \"type\": \"UInt\", \"width\": 4, \"optional\": true}\n",
            "        {\"name\": \"stamp\", \"type\": \"UInt\", \"width\": 64}\n",
+           "        {\"name\": \"result\", \"type\": \"SInt\", \"width\": 8, \"optional\": true, \"assigns\": true},\n",
            "        {\"name\": \"cause\", \"type\": \"Enum\", \"enum\": \"TrapCause\", \"width\": 3},\n",
            "        {\"name\": \"result\", \"type\": \"SInt\", \"width\": 8, \"property\": \"setOnce\"}\n",
            "        {\"name\": \"insn\", \"type\": \"Id\", \"object\": \"instruction\", \"property\": \"const\", \"role\": \"parent\"},\n",

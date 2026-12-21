@@ -67,6 +67,10 @@ when (issuing) {
 An `Absent` field takes its type from the other sites; if every site leaves a field `Absent`, elaboration fails.
 `Absent` is EventTrace's own word, because Chisel's `DontCare` means the opposite: any value the compiler chooses.
 
+The manifest marks a field that assigns the subject's field of its name, as `i.stage := ...` does, with
+`"assigns": true`. Sites sharing an event agree on it: a field one site assigns may not be a value another site
+captures. A site may leave it out as `"stage" := Absent` or as `i.stage := Absent`, which both assign nothing.
+
 ## Enums
 
 A field may hold a `ChiselEnum` value. Readers then see the variant's name, such as `stage=Execute`. A value that is

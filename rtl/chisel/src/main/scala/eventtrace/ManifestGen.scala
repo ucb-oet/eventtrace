@@ -8,7 +8,8 @@ package eventtrace
   * each object type and its fields, in declaration order, each with its property, `const`, `setOnce`, or `mutable`;
   * each enum that a field uses, with its variants; and a sites table mapping each site ID, which every record
   * carries, to its event name, Chisel instance path, and source location, and marking the sites that find their
-  * subject blocked. A field that names the object one came from, aborted it, or blocks it has a `role`. Payload bit
+  * subject blocked. A field that names the object one came from, aborted it, or blocks it has a `role`, and an event
+  * field that assigns its subject's field of the same name has `"assigns": true`. Payload bit
   * layouts are internal and left out.
   *
   * Unlike the generated C++, the manifest describes the design rather than being compiled into the simulator, so it
@@ -35,7 +36,8 @@ private[eventtrace] object ManifestGen {
     val entries = events.map { e =>
       val fields = e.fields.map { f =>
         val optional = if (e.optional(f.name)) """, "optional": true""" else ""
-        field(f.name, f.tpe.get, optional + e.roles.get(f.name).fold("")(r => s""", "role": "${r.written}""""))
+        val assigns = if (e.assigns(f.name)) """, "assigns": true""" else ""
+        field(f.name, f.tpe.get, optional + assigns + e.roles.get(f.name).fold("")(r => s""", "role": "${r.written}""""))
       }
       val fieldList = list(fields)
       val subject = e.subject.map(s => s"""\n      "subject": ${quote(s)},""").getOrElse("")

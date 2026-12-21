@@ -14,7 +14,7 @@ use crate::manifest::{EventSchema, FieldSchema, FieldType, Lifecycle, Manifest};
 use crate::{Error, Result};
 
 /// The version of the trace format that this reader knows.
-pub const FORMAT_VERSION: u16 = 3;
+pub const FORMAT_VERSION: u16 = 4;
 
 /// The bytes a trace starts with.
 const MAGIC: &[u8; 6] = b"UCBOET";

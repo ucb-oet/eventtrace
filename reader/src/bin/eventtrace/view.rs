@@ -11,8 +11,8 @@
 //!    {"object": "fetch", "tracks": "stage", "label": "pc"}]
 //!
 //! - object: the object type to draw. A single view may leave it out when the manifest has only one type.
-//! - tracks: the field whose value is the object's stage, or in Perfetto its track. An enum field's stages follow its
-//!   variants' order.
+//! - tracks: the object's field whose value is its stage, or in Perfetto its track, which the event fields the
+//!   manifest marks `assigns` change. An enum field's stages follow its variants' order.
 //! - label, optional: the field, or list of fields, labelling each object; by default, in Perfetto, its ID.
 //! - hide, optional: in Perfetto, events of the object neither marked nor drawing arrows.
 //! - disassemble, optional: the fields holding an instruction and its PC, and either `isa`, a RISC-V core's ISA string,
@@ -188,7 +188,7 @@ pub fn created_stage(view: &View, manifest: &Manifest, stage: &str) -> Option<u6
         .events
         .iter()
         .filter(|e| e.subject.as_deref() == Some(view.object.as_str()))
-        .find_map(|e| e.fields.iter().find(|f| f.name == view.tracks))?;
+        .find_map(|e| e.assignment(&view.tracks))?;
     let enum_name = field.enum_name.as_ref().filter(|_| field.ty == FieldType::Enum)?;
     manifest.enums.iter().find(|e| &e.name == enum_name)?.values.get(stage).copied()
 }

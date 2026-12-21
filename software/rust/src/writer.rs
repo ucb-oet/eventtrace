@@ -20,7 +20,7 @@ use crate::{Value, manifest};
 /// The trace's magic, `UCBOET`.
 const MAGIC: &[u8; 6] = b"UCBOET";
 /// The trace format's version.
-const VERSION: u16 = 3;
+const VERSION: u16 = 4;
 /// A record's code for a cycle marker.
 const CYCLE_CODE: u64 = 0;
 /// A record's code for the end of a wait.

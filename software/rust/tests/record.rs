@@ -355,9 +355,13 @@ fn the_manifest_declares_objects_without_properties() {
     assert_eq!(fetch["fields"][1]["role"], "parent");
     assert_eq!(fetch["fields"][2]["width"], 40); // the held field's width
     assert_eq!(fetch["fields"][3]["width"], 3); // Execute = 4
+    // The fields named after the instruction's fields assign them; bits is the event's own.
+    let assigns: Vec<bool> = fetch["fields"].as_array().unwrap().iter().map(|f| f["assigns"] == true).collect();
+    assert_eq!(assigns, [false, true, true, true]);
     let stall = event("instruction.stall");
     assert_eq!(stall["fields"][0]["role"], "blocked_by");
     assert_eq!(stall["fields"][0]["optional"], true);
+    assert!(stall["fields"][0].get("assigns").is_none());
     let site = manifest["sites"]
         .as_array()
         .unwrap()
@@ -408,7 +412,7 @@ fn the_manifest_declares_objects_without_properties() {
     assert_eq!(manifest["counters"][0]["keys"][0], "index");
     let header = std::fs::read(&path).unwrap();
     let digest = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(writer.manifest_path()).unwrap());
-    assert_eq!(&header[..8], b"UCBOET\x03\x00");
+    assert_eq!(&header[..8], b"UCBOET\x04\x00");
     assert_eq!(&header[8..40], &digest[..]);
 }
 

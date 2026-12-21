@@ -17,7 +17,7 @@ namespace eventtrace {
 // The trace format of docs/formats.md.
 namespace {
 constexpr char kMagic[] = "UCBOET";
-constexpr unsigned kFormatVersion = 3;
+constexpr unsigned kFormatVersion = 4;
 constexpr uint64_t kCycleCode = 0;      // a record's code for a cycle marker
 constexpr uint64_t kEndCode = 1;        // a record's code for the end of a wait
 constexpr uint64_t kFirstSiteCode = 4;  // the code of site 0's events; codes 2 and 3 are reserved
