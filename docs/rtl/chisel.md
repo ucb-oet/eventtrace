@@ -448,7 +448,8 @@ Some rules depend on the simulation, so the runtime checks them as it handles ea
 - a `setOnce` field is assigned only once;
 - no field is assigned by two events in one cycle;
 - an object that ends has no other effects in its last cycle, and has left every collection;
-- a site fires at most once per cycle.
+- a site fires at most once per cycle;
+- no record comes at cycle 2^64 − 1, past the last valid cycle.
 
 The runtime checks these rules only while it records, that is, when the simulation was given `+eventtrace=<path>`.
 A broken rule stops the simulation with a message on standard error that names the event, the site, and the cycle:

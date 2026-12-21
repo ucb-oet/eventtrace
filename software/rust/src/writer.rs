@@ -27,6 +27,8 @@ const CYCLE_CODE: u64 = 0;
 const END_CODE: u64 = 1;
 /// The code of site 0's events; codes 2 and 3 are reserved.
 const FIRST_SITE_CODE: u64 = 4;
+/// The last valid cycle, 2^64 − 2, so that the cycle after any event's, where its effects hold, is a cycle too.
+const LAST_CYCLE: u64 = u64::MAX - 1;
 
 /// The handle that `#[events]` makes of a trait, as it implements this, so that a writer can register it and hand it
 /// out. Models do not implement it themselves.
@@ -250,6 +252,7 @@ impl Writer {
     pub fn advance(&self, cycle: u64) {
         let mut inner = self.shared.borrow_mut();
         inner.check_open();
+        check_cycle("advance", cycle);
         if cycle < inner.waterline {
             panic!("advance({cycle}) after advance({})", inner.waterline);
         }
@@ -307,6 +310,13 @@ impl Writer {
     }
 }
 
+/// Panics if `cycle`, given to `call`, is past the last valid cycle.
+fn check_cycle(call: &str, cycle: u64) {
+    if cycle > LAST_CYCLE {
+        panic!("{call}: cycle {cycle} is past the last valid cycle, {LAST_CYCLE}");
+    }
+}
+
 /// Turns tracing off for this thread, if `shared` is the writer enabled.
 fn disable(shared: &Rc<RefCell<Inner>>) {
     ENABLED.with_borrow_mut(|enabled| {
@@ -351,6 +361,7 @@ impl Handle {
         let site = base + event;
         let mut inner = shared.borrow_mut();
         inner.check_open();
+        check_cycle(&inner.sites[site as usize].name, cycle);
         if cycle < inner.waterline {
             let name = &inner.sites[site as usize].name;
             if inner.ordered {
@@ -623,6 +634,7 @@ impl Inner {
     /// may already have written it.
     fn check_window_cycle(&self, call: &str, cycle: u64) {
         self.check_open();
+        check_cycle(call, cycle);
         if cycle < self.waterline {
             panic!("{call}({cycle}) is before cycle {}, which the writer may have written", self.waterline);
         }
@@ -885,11 +897,8 @@ impl Inner {
             w => Some(self.last_recorded.map_or(w - 1, |recorded| recorded.max(w - 1))),
         };
         if let Some(last) = last {
-            self.advance_to(last.saturating_add(1));
-            // Events at cycle u64::MAX, the one cycle advance_to cannot pass.
-            if let Some((cycle, events)) = self.latest.take().or_else(|| self.pending.pop_first()) {
-                self.complete(cycle, events);
-            }
+            // Cycles stop at LAST_CYCLE, so the cycle after the last one held is a cycle too.
+            self.advance_to(last + 1);
             if self.in_window(last) && !self.window_ended {
                 self.write_last(last);
             }

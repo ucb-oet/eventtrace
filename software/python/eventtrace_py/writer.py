@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .schema import Lifecycle, TracedObject
+from .schema import Lifecycle, Role, TracedObject
 
 
 MAGIC = b"UCBOET"
@@ -17,6 +17,7 @@ CYCLE_CODE = 0  # a record's code for a cycle marker
 END_CODE = 1  # a record's code for the end of a wait
 FIRST_SITE_CODE = 4  # the code of site 0's events; codes 2 and 3 are reserved
 MAX_PAYLOAD = (1 << 32) - 1  # a chunk's payload length, as its 32-bit header field gives it
+LAST_CYCLE = (1 << 64) - 2  # the last valid cycle, so that the cycle after any event's, where its effects hold, is one
 
 
 def varint(value):
@@ -175,6 +176,9 @@ class Writer:
             is_object = issubclass(cls, TracedObject)
             name = getattr(cls, "__eventtrace_name__", cls.__name__)
             if is_object:
+                for f in cls.__eventtrace_fields__:
+                    if f.schema.get("role", Role.PARENT.value) != Role.PARENT.value:
+                        raise TypeError(f"{name}.{f.name}: an object's field may have only Role.PARENT")
                 entry = {
                     "name": name,
                     "fields": [f.schema for f in cls.__eventtrace_fields__],
@@ -217,11 +221,28 @@ class Writer:
                             raise ValueError(f"conflicting enum {f.enum.__name__}")
                         enums[f.enum.__name__] = variants
                 event_name = name + "." + method_name
-                # A field named after one of the subject's fields assigns it.
+                # A field named after one of the subject's fields assigns it, and the role, a parent's, stays the
+                # object field's. Of the event's own fields, at most one has a role, which fits the event.
                 held = {f.name for f in getattr(cls, "__eventtrace_fields__", [])}
+                roles = [f for f in fields if f.name not in held and "role" in f.schema]
+                if len(roles) > 1:
+                    raise TypeError(f"{event_name}: an event has at most one field with a role")
+                for f in roles:
+                    role = Role(f.schema["role"])
+                    if role is Role.PARENT:
+                        raise TypeError(f"{event_name}.{f.name}: Role.PARENT belongs on an object's field")
+                    if role is Role.BLOCKED_BY and not descriptor.blocks:
+                        raise TypeError(f"{event_name}.{f.name}: Role.BLOCKED_BY needs a blocking event, blocks=True")
+                    if role is Role.ABORTED_BY and descriptor.lifecycle is not Lifecycle.ABORT:
+                        raise TypeError(f"{event_name}.{f.name}: Role.ABORTED_BY needs an abort event")
                 schema = {
                     "name": event_name,
-                    "fields": [f.schema | {"assigns": True} if f.name in held else f.schema for f in fields],
+                    "fields": [
+                        {k: v for k, v in f.schema.items() if k != "role"} | {"assigns": True}
+                        if f.name in held
+                        else f.schema
+                        for f in fields
+                    ],
                 }
                 if is_object:
                     schema["subject"] = name
@@ -409,11 +430,11 @@ class Writer:
 
     @staticmethod
     def _cycle(cycle):
-        """Returns `cycle`, raising unless it is an unsigned 64-bit integer, as every cycle is."""
+        """Returns `cycle`, raising unless it is an integer from 0 to LAST_CYCLE, as every cycle is."""
         if not isinstance(cycle, int) or isinstance(cycle, bool):
             raise TypeError("cycle must be an integer")
-        if not 0 <= cycle < 1 << 64:
-            raise ValueError(f"cycle {cycle} is outside the unsigned 64-bit range")
+        if not 0 <= cycle <= LAST_CYCLE:
+            raise ValueError(f"cycle {cycle} is outside the valid cycles, 0 to {LAST_CYCLE}")
         return cycle
 
     def _check_open(self):

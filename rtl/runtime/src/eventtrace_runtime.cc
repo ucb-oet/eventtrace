@@ -21,6 +21,8 @@ constexpr unsigned kFormatVersion = 4;
 constexpr uint64_t kCycleCode = 0;      // a record's code for a cycle marker
 constexpr uint64_t kEndCode = 1;        // a record's code for the end of a wait
 constexpr uint64_t kFirstSiteCode = 4;  // the code of site 0's events; codes 2 and 3 are reserved
+// The last valid cycle, 2^64 - 2, so that the cycle after any event's, where its effects hold, is a cycle too.
+constexpr uint64_t kLastCycle = ~uint64_t{0} - 1;
 
 // The value of hex digit `c`, or -1 if it is not one.
 int hex_digit(char c) {
@@ -249,6 +251,8 @@ void Runtime::accept(uint64_t cycle, unsigned site, const uint32_t* payload, uns
          sites_.payload_words(site));
   if (buffering_ && cycle < cycle_)
     fail("record from site %u at cycle %llu arrived after cycle %llu began", site, ull(cycle), ull(cycle_));
+  if (cycle > kLastCycle)
+    fail("record from site %u at cycle %llu is past the last valid cycle, %llu", site, ull(cycle), ull(kLastCycle));
   begin_cycle(cycle);
   records_.push_back({site, words_.size()});
   words_.insert(words_.end(), payload, payload + words);
@@ -259,6 +263,8 @@ void Runtime::queue(uint64_t cycle, unsigned order, std::function<void()> handle
   if (finished_) fail("handler %u at cycle %llu arrived after the stream ended", order, ull(cycle));
   if (buffering_ && cycle < cycle_)
     fail("handler %u at cycle %llu arrived after cycle %llu began", order, ull(cycle), ull(cycle_));
+  if (cycle > kLastCycle)
+    fail("handler %u at cycle %llu is past the last valid cycle, %llu", order, ull(cycle), ull(kLastCycle));
   begin_cycle(cycle);
   handlers_.emplace_back(order, std::move(handler));
 }

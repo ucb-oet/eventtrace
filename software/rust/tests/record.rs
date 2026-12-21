@@ -352,7 +352,8 @@ fn the_manifest_declares_objects_without_properties() {
         .map(|f| f["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["bits", "packet", "pc", "stage"]); // the trace's order, by name
-    assert_eq!(fetch["fields"][1]["role"], "parent");
+    // The parent role is the object's field's; the event's field assigns it, with no role of its own.
+    assert!(fetch["fields"][1].get("role").is_none());
     assert_eq!(fetch["fields"][2]["width"], 40); // the held field's width
     assert_eq!(fetch["fields"][3]["width"], 3); // Execute = 4
     // The fields named after the instruction's fields assign them; bits is the event's own.
@@ -701,6 +702,25 @@ fn a_rejected_call_leaves_the_trace_as_it_was() {
     assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&good).unwrap());
     let late = catch_unwind(AssertUnwindSafe(|| et.retire(6, 1)));
     assert!(late.is_err(), "recording after close panics");
+}
+
+#[test]
+fn cycles_stop_at_the_last_valid_one() {
+    let path = temp("last_cycle");
+    let writer = open(&path).unordered().open().unwrap();
+    let et: InstEvents = writer.events("core");
+    // The last valid cycle is 2^64 - 2, so that an event's effects, from the cycle after it, fall on a cycle too.
+    for call in [
+        Box::new(|| et.retire(u64::MAX, 1)) as Box<dyn Fn()>,
+        Box::new(|| writer.advance(u64::MAX)),
+        Box::new(|| writer.stop_window(u64::MAX)),
+    ] {
+        let refused = catch_unwind(AssertUnwindSafe(call)).unwrap_err();
+        let message = refused.downcast_ref::<String>().unwrap();
+        assert!(message.contains("is past the last valid cycle, 18446744073709551614"), "{message}");
+    }
+    et.decode(u64::MAX - 1, 1);
+    writer.close().unwrap();
 }
 
 #[test]

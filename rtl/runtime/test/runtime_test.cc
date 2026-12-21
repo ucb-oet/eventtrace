@@ -386,18 +386,25 @@ int main() {
     r.open("build/./fake.eventtrace.json");
   });
 
-  // Cycles are unsigned 64-bit values, so the runtime takes cycles from 2^63 to the last one, 2^64 - 1.
+  // Cycles are unsigned 64-bit values, so the runtime takes cycles from 2^63 to the last valid one, 2^64 - 2. Cycle
+  // 2^64 - 1 stops the run, since its effects would hold from a cycle past the last.
   {
     FakeSites usites;
     eventtrace::Runtime u(usites);
     u.open("build/runtime_test_unsigned.etbf");
-    const uint64_t high = uint64_t{1} << 63, last = ~uint64_t{0};
+    const uint64_t high = uint64_t{1} << 63, last = ~uint64_t{0} - 1;
     u.accept(high + 1, 0, nullptr, 0);
     u.accept(last, 0, nullptr, 0);
     u.finish();
     expect(cycles_in("build/runtime_test_unsigned.etbf") == std::vector<uint64_t>({high + 1, last}),
-           "cycles above 2^63 are accepted and written");
+           "cycles above 2^63 are accepted and written, up to 2^64 - 2");
   }
+  expect_child("cycle 2^64 - 1", "is past the last valid cycle, 18446744073709551614", [] {
+    FakeSites xsites;
+    eventtrace::Runtime x(xsites);
+    x.open("build/runtime_test_past_last.etbf");
+    x.accept(~uint64_t{0}, 0, nullptr, 0);
+  });
 
   // Each trigger's cycle is recorded, and the stop trigger counts only events from the cycle the window opens.
   using Cycles = std::vector<uint64_t>;
@@ -527,7 +534,7 @@ int main() {
               "once, open() and finish() are idempotent, the trace is byte-exact, large traces split into chunks at cycle "
               "boundaries, the chunk size is settable, flush() writes the complete cycles, queued handlers run once their "
               "cycle is complete, by order, between its payload records and its commit, open() creates the trace's folder "
-              "and writes the manifest there, finish() closes the file, cycles take all 64 bits, recording windows open "
+              "and writes the manifest there, finish() closes the file, cycles go up to 2^64 - 2, recording windows open "
               "and close on cycles and on events' fields, bad triggers and chunk sizes stop the run, waits reported in "
               "every cycle are written as their begins and ends, inside the window, which leaves out the objects created "
               "before it and ends with its last cycle, a stopped run keeps exactly its complete cycles, and a write "

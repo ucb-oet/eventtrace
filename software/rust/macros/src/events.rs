@@ -336,6 +336,7 @@ fn parse_events(t: &ItemTrait) -> Result<Vec<Event>> {
             let Pat::Ident(name) = &*p.pat else {
                 return Err(Error::new_spanned(&p.pat, "name each field parameter"));
             };
+            crate::check_field_name(&name.ident)?;
             let (mut role, mut width) = (None, None);
             for attr in &p.attrs {
                 if attr.path().is_ident("blocked_by") {
@@ -382,9 +383,10 @@ fn optional_inner(ty: &Type) -> Option<&Type> {
     }
 }
 
-/// Checks an event: lifecycles and blocking on an object's events only, fields named once, the
-/// object's fields taken without markers of their own, constants setting extra fields, a create event recording the
-/// parent, and at most 64 optional fields. Type agreement with the object's fields is checked by the generated code.
+/// Checks an event: lifecycles and blocking on an object's events only, roles on the events they fit and at most one
+/// per event, fields named once, the object's fields taken without markers of their own, constants setting extra
+/// fields, a create event recording the parent, and at most 64 optional fields. Type agreement with the object's
+/// fields is checked by the generated code.
 fn check_event(event: &Event, object: Option<&Object>) -> Result<()> {
     if object.is_none() && event.lifecycle.is_some() {
         return Err(Error::new_spanned(
@@ -397,6 +399,24 @@ fn check_event(event: &Event, object: Option<&Object>) -> Result<()> {
             &event.name,
             "an event without a subject begins no wait, so it cannot block",
         ));
+    }
+    let roles: Vec<&Param> = event.params.iter().filter(|p| p.role.is_some()).collect();
+    if let Some(second) = roles.get(1) {
+        return Err(Error::new_spanned(&second.name, "an event has at most one field with a role"));
+    }
+    for p in roles {
+        if matches!(p.role, Some(Role::BlockedBy)) && !event.blocks {
+            return Err(Error::new_spanned(
+                &p.name,
+                "#[blocked_by] names what a blocked subject waits on: it needs #[event(blocks)]",
+            ));
+        }
+        if matches!(p.role, Some(Role::AbortedBy)) && event.lifecycle != Some(Lifecycle::Abort) {
+            return Err(Error::new_spanned(
+                &p.name,
+                "#[aborted_by] names what aborted the subject: it needs #[event(abort)]",
+            ));
+        }
     }
     if event.params.iter().filter(|p| p.optional).count() > 64 {
         return Err(Error::new_spanned(
@@ -461,11 +481,12 @@ fn ty_expr(ty: &Type, width: &Option<LitInt>) -> TokenStream {
 fn event_fields<'a>(event: &'a Event, fields: &'a [ObjField]) -> Vec<EventField<'a>> {
     let p = quote!(::eventtrace_rs::__private);
     let field = |name: &Ident| fields.iter().find(|f| f.name == *name);
-    let role_of = |name: &Ident, role: Option<Role>| match (field(name).map(|f| f.kind), role) {
-        (Some(FieldKind::Parent), _) => quote!(Some(#p::Role::Parent)),
-        (_, Some(Role::BlockedBy)) => quote!(Some(#p::Role::BlockedBy)),
-        (_, Some(Role::AbortedBy)) => quote!(Some(#p::Role::AbortedBy)),
-        _ => quote!(None),
+    // Only the event's own fields have roles: `parent` belongs to the object's field, which a field named after it
+    // assigns.
+    let role_of = |role: Option<Role>| match role {
+        Some(Role::BlockedBy) => quote!(Some(#p::Role::BlockedBy)),
+        Some(Role::AbortedBy) => quote!(Some(#p::Role::AbortedBy)),
+        None => quote!(None),
     };
     let mut all: Vec<EventField> = event
         .params
@@ -474,7 +495,7 @@ fn event_fields<'a>(event: &'a Event, fields: &'a [ObjField]) -> Vec<EventField<
             name: &param.name,
             ty: field(&param.name).map_or_else(|| ty_expr(&param.inner, &param.width), |f| f.ty_expr.clone()),
             optional: param.optional,
-            role: role_of(&param.name, param.role),
+            role: role_of(param.role),
         })
         .chain(event.constants.iter().map(|(name, _)| {
             EventField {
