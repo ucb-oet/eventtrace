@@ -14,8 +14,9 @@ producer's page gives its own names for the calls below:
 
 ## Timing
 
-The model gives each event its cycle. The writer holds the events of the cycles it has not written yet, and keeps a
-waterline W, which starts at 0: no event may be recorded before cycle W.
+The model gives each event its cycle, from 0 to 2^64 − 2, the last valid cycle; every call that takes a cycle refuses
+2^64 − 1. The writer holds the events of the cycles it has not written yet, and keeps a waterline W, which starts at
+0: no event may be recorded before cycle W.
 
 1. **Record.** An event at cycle c needs c ≥ W; for c < W, the call fails. Otherwise the writer holds the event with
    the other events of c.

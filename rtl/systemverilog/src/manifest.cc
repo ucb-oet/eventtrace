@@ -115,6 +115,8 @@ std::string Library::build_manifest() const {
     std::vector<std::string> fields;
     for (const auto& f : e->fields) {
       std::string more = f.optional ? ", \"optional\": true" : "";
+      // A field listed from the subject assigns its field of the same name.
+      if (f.source == EventBase::ManifestField::Source::Subject) more += ", \"assigns\": true";
       if (f.role) more += std::string(", \"role\": \"") + f.role + "\"";
       fields.push_back(field(f.name, f.type, more));
       if (f.type.kind == Kind::Enum) enums[f.type.enum_decl()->name] = f.type.enum_decl();

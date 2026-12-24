@@ -32,7 +32,7 @@ use prost::Message;
 
 use crate::disasm::Disassembler;
 use crate::{bundle, output};
-use crate::view::{self, View};
+use crate::view::{self, Counter, View};
 
 /// Perfetto's messages, generated from proto/perfetto.proto.
 mod pb {
@@ -188,9 +188,9 @@ pub fn run(args: Args) -> Result<()> {
     let (output, inputs) = args.inputs.split_last().expect("clap requires two or three paths");
     let (manifest, trace) = bundle::inputs(inputs)?;
     let manifest = Manifest::load(&manifest)?;
-    let views = view::load(&args.view, &manifest)?;
+    let file = view::load(&args.view, &manifest)?;
     let events = Events::open(&manifest, &trace)?;
-    convert(&views, &manifest, events, output::create(output)?)
+    convert(&file.views, &file.counters, &manifest, events, output::create(output)?)
 }
 
 /// What a view draws of its object type.
@@ -283,6 +283,7 @@ struct Changes<'a> {
 /// counter's scope and keys.
 fn convert<W: Write>(
     views: &[View],
+    counters: &[Counter],
     manifest: &Manifest,
     records: impl Iterator<Item = Result<Record>>,
     out: W,
@@ -300,8 +301,8 @@ fn convert<W: Write>(
             .events
             .iter()
             .filter(of_object)
-            .find_map(|e| e.fields.iter().find(|f| f.name == view.tracks))
-            .ok_or_else(|| Error(format!("no event of {object} has a field {}", view.tracks)))?;
+            .find_map(|e| e.assignment(&view.tracks))
+            .ok_or_else(|| Error(format!("no event of {object} assigns its field {}", view.tracks)))?;
         for hidden in &view.hide {
             if !manifest.events.iter().filter(of_object).any(|e| e.short_name() == hidden) {
                 return Err(Error(format!("the view hides {hidden}, which is not an event of {object}")));
@@ -315,7 +316,7 @@ fn convert<W: Write>(
             .filter(|(_, e)| of_object(e))
             .filter(|(_, e)| !view.hide.iter().any(|h| h == e.short_name()));
         for (i, e) in shown {
-            if e.lifecycle != Some(Lifecycle::Create) && !e.fields.iter().any(|f| f.name == view.tracks) {
+            if e.lifecycle != Some(Lifecycle::Create) && e.assignment(&view.tracks).is_none() {
                 marked.insert(i);
             }
             let ids = e.fields.iter().filter(|f| f.ty == FieldType::Id);
@@ -345,16 +346,7 @@ fn convert<W: Write>(
         drawn.insert(object, Drawn { view, track_field, created_in, resources, dasm });
     }
 
-    let counter_schemas: HashMap<usize, _> = manifest.counters.iter().map(|c| {
-        let index = manifest.events.iter().position(|e| e.name == c.event)
-            .ok_or_else(|| Error(format!("counter event {} is not in the manifest", c.event)))?;
-        let schema = &manifest.events[index];
-        if schema.subject.is_some() || !schema.fields.iter().any(|f| f.name == c.value)
-            || c.keys.iter().any(|key| !schema.fields.iter().any(|f| &f.name == key)) {
-            return Err(Error(format!("counter {} has an invalid value or key field", c.event)));
-        }
-        Ok((index, c))
-    }).collect::<Result<_>>()?;
+    let counter_schemas: HashMap<usize, &Counter> = counters.iter().map(|c| (c.event, c)).collect();
     let mut counter_tracks = HashMap::new();
     let counter_parent = if counter_schemas.is_empty() { None } else {
         Some(writer.track("Counters".to_string(), None, None, true)?)
@@ -401,31 +393,33 @@ fn convert<W: Write>(
         let mut waits_begun: Vec<(Key, WaitSlice)> = Vec::new();
         for e in &cycle.events {
             if let Some(counter) = counter_schemas.get(&e.event) {
+                let name = &manifest.events[e.event].name;
                 let keys = counter.keys.iter().map(|key| {
                     let field = manifest.events[e.event].fields.iter().find(|f| &f.name == key).unwrap();
                     e.get(manifest, key).map(|v| text::value(manifest, field, v).to_string())
-                        .ok_or_else(|| Error(format!("counter {} has an absent key {key}", counter.event)))
+                        .ok_or_else(|| Error(format!("counter {name} has an absent key {key}")))
                 }).collect::<Result<Vec<_>>>()?;
                 let scope = manifest.sites.iter().find(|s| s.site_id == e.site_id).and_then(|s| s.instance.as_deref()).unwrap_or("");
                 let key = (e.event, scope.to_string(), keys.clone());
                 let track = match counter_tracks.get(&key) {
                     Some(&track) => track,
                     None => {
-                        let suffix = if keys.is_empty() { counter.event.clone() } else { keys.join(".") };
+                        let suffix = if keys.is_empty() { name.clone() } else { keys.join(".") };
                         let track = writer.counter_track(format!("{scope} {suffix}"), counter_parent.unwrap())?;
                         counter_tracks.insert(key, track);
                         track
                     }
                 };
                 let value = e.get(manifest, &counter.value)
-                    .ok_or_else(|| Error(format!("counter {} has an absent value", counter.event)))?;
+                    .ok_or_else(|| Error(format!("counter {name} has an absent value")))?;
                 writer.counter(cycle.cycle, track, value)?;
             }
             let Some(key) = Key::subject(manifest, e) else { continue };
             let Some(d) = drawn.get(key.object_type) else { continue };
             let schema = &manifest.events[e.event];
             let destroys = schema.lifecycle.is_some_and(Lifecycle::ends);
-            let value = if destroys { None } else { e.get(manifest, &d.view.tracks) };
+            let assigns = schema.assignment(&d.view.tracks).is_some();
+            let value = if destroys || !assigns { None } else { e.get(manifest, &d.view.tracks) };
             let created = if schema.lifecycle == Some(Lifecycle::Create) {
                 d.created_in.get(schema.short_name()).copied()
             } else {

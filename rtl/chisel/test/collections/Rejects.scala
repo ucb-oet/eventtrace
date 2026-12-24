@@ -97,6 +97,11 @@ object Rejects extends App {
       a.event("r_role") { a.blocked(by = b) }
       a.event("r_role") { "by" := b }
     }, "gives field by no role, but the site with the same name"),
+    ("namesakes assigning and capturing one field", design { (_, _, active) =>
+      val a = active.head
+      a.event("r_assigns") { a.stage := Stage.Execute }
+      a.event("r_assigns") { "stage" := Stage.Decode }
+    }, "sites sharing an event name must agree on whether a field assigns the subject's field"),
     ("two parents", design { (_, _, _) =>
       EventTrace.create(new TwoParents, event = "r_two_parents") { t => t.a := Absent; t.b := Absent }
     }, "object type two_parents declares parents a, b; a type has at most one"),

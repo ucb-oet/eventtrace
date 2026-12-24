@@ -67,6 +67,10 @@ when (issuing) {
 An `Absent` field takes its type from the other sites; if every site leaves a field `Absent`, elaboration fails.
 `Absent` is EventTrace's own word, because Chisel's `DontCare` means the opposite: any value the compiler chooses.
 
+The manifest marks a field that assigns the subject's field of its name, as `i.stage := ...` does, with
+`"assigns": true`. Sites sharing an event agree on it: a field one site assigns may not be a value another site
+captures. A site may leave it out as `"stage" := Absent` or as `i.stage := Absent`, which both assign nothing.
+
 ## Enums
 
 A field may hold a `ChiselEnum` value. Readers then see the variant's name, such as `stage=Execute`. A value that is
@@ -444,7 +448,8 @@ Some rules depend on the simulation, so the runtime checks them as it handles ea
 - a `setOnce` field is assigned only once;
 - no field is assigned by two events in one cycle;
 - an object that ends has no other effects in its last cycle, and has left every collection;
-- a site fires at most once per cycle.
+- a site fires at most once per cycle;
+- no record comes at cycle 2^64 − 1, past the last valid cycle.
 
 The runtime checks these rules only while it records, that is, when the simulation was given `+eventtrace=<path>`.
 A broken rule stops the simulation with a message on standard error that names the event, the site, and the cycle:

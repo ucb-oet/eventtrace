@@ -17,7 +17,7 @@ by its tag, to the model's `Cargo.toml`:
 
 ```toml
 [dependencies]
-eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v6.0.0" }
+eventtrace-rs = { git = "https://github.com/ucb-oet/eventtrace", tag = "rust/v7.0.0" }
 ```
 
 To work on the crate itself, depend on an EventTrace checkout instead, as
@@ -118,9 +118,10 @@ method is an event, marked `#[event]`, without a body. Its first parameters are 
 parameter is a field. The event's name is the object type's name and the method's, as `instruction.issue`.
 
 - `#[event(create)]`, `#[event(complete)]`, or `#[event(abort)]` makes the event create or end its subject.
-- A parameter with the name of one of the object's fields records it, from the next cycle, and must have its type. A
-  held field, `#[field]` or `#[parent]`, is read from the object, as `pc` in `fetch`. An extra field is a parameter,
-  as `stage` in `issue`, or a constant given to `#[event]`, as `stage = Stage::Fetch` in `fetch`.
+- A parameter with the name of one of the object's fields assigns it, from the next cycle, must have its type, and is
+  marked `"assigns": true` in the manifest; `None` for an optional one assigns nothing. A held field, `#[field]` or
+  `#[parent]`, is read from the object, as `pc` in `fetch`. An extra field is a parameter, as `stage` in `issue`, or a
+  constant given to `#[event]`, as `stage = Stage::Fetch` in `fetch`.
 - Any other parameter is a field of the event alone. `#[width(n)]` narrows it.
 - `#[event(blocks)]` says that the event finds its subject blocked, waiting rather than making progress. Record it in
   every cycle the wait holds; the writer writes where each wait begins and ends, as [Waits](producers.md#waits)
@@ -155,20 +156,19 @@ et.fetch(1, 42, 0x100); // the cycle, the subject's ID, then every field, the he
 `#[events(name = "...")]` on a trait declares events without a subject, named after `name`, as `Registers.write`. They
 cannot have a lifecycle. They are recorded through the plain handle.
 
-Such an event with one field marked `#[counter]` is a counter: `perfetto` draws one track for each value of its other
-fields, the counter's keys, within its source's scope, and plots the counter's value on it. The value is a number, and
-cannot be optional.
-
 ```rust
 #[events(name = "Registers")]
 trait RegisterEvents {
     #[event]
-    fn write(&self, cycle: u64, index: u8, #[counter] value: u64);
+    fn write(&self, cycle: u64, index: u8, value: u64);
 }
 
 let registers: RegisterEvents = writer.events("core");
-registers.write(7, 3, 0x2a); // at cycle 7, register 3 holds 0x2a
+registers.write(7, 3, 0x2a); // at cycle 7, register 3 is written 0x2a
 ```
+
+To plot such an event's values over time, the model's [view file](../reader.md#view-files) names it as a counter,
+as in `{"counter": "Registers.write", "value": "value", "keys": ["index"]}`.
 
 ## The writer
 
@@ -213,8 +213,8 @@ A cycle that would make a chunk's payload pass 4 GiB ends the trace in the same 
 
 ## Timing
 
-The model passes each event's cycle, a `u64`, as it is. A site may record any number of events in one cycle. The
-writer follows the [timing rules](producers.md#timing) that every software producer shares:
+The model passes each event's cycle, a `u64` from 0 to 2^64 − 2, the last valid cycle, as it is. A site may record any
+number of events in one cycle. The writer follows the [timing rules](producers.md#timing) that every software producer shares:
 
 - The writer is ordered by default. A model that records events ahead of the cycle it simulates opens it with
   `.unordered()`, and calls `writer.advance(cycle)`.
@@ -227,14 +227,18 @@ hold from the next cycle, while a blocked event describes its own cycle (see [Ti
 
 When the model compiles:
 
-- each field's type, its marker, and its role, which needs an `Id`, and that a counter's value is a number;
+- each field's type, its marker, and its role, which needs an `Id`: `#[blocked_by]` only on an `#[event(blocks)]`,
+  `#[aborted_by]` only on an `#[event(abort)]`, and at most one field with a role per event; a parameter named after a
+  `#[parent]` field assigns it, and the parent role stays the object field's;
+- that no field, of an object or an event, is named `cycle`, `event_id`, `site_id`, or `subject`, which every record
+  already has;
 - one ID per object type;
 - that each event method starts with `&self` and `cycle: u64`, has no body, names each parameter, and has at most one
   lifecycle;
 - that an event's constants set its object's extra fields, that a parameter named after an object field has its type,
   and that a create event records the object's parent, if it has one;
-- that an event has at most 64 optional fields, that a counter has no subject and one `#[counter]` field, and that an
-  event without a subject has no lifecycle and does not block;
+- that an event has at most 64 optional fields, and that an event without a subject has no lifecycle and does not
+  block;
 - that `obj.et()` is not given a field the object holds.
 
 When the writer opens:
@@ -244,7 +248,8 @@ When the writer opens:
 - that no trait is registered twice under one scope, that `design` names a file, without a `/`, and that the trace and
   the manifest have different paths.
 
-When an event is recorded: that the writer is open, that the cycle is not before the last the writer advanced to,
+When an event is recorded: that the writer is open, that the cycle is at most 2^64 − 2 and not before the last the
+writer advanced to,
 that every value fits its width, and, through the plain handle, that the subject's ID fits its object's ID type, such
 as 8 bits for an `#[id]` field of type `u8`. A call that fails panics before recording anything, so the trace stays as
 it was. `obj.et()` also panics if the enabled writer did not register the object's events trait.
@@ -291,4 +296,3 @@ so the tests pass on any Rust version; after changing a message, update the case
 - An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
 - Declarations are checked when the model compiles and when the writer opens, and values when they are recorded,
   rather than at elaboration.
-- Counters exist only in the software producers.

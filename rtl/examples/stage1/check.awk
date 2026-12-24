@@ -18,7 +18,8 @@
 #   edge registers, so no edge fires when a segment starts.
 #   "packet.arrive" creates a packet at two sites: one with seq=count and kind=count bits 3..2 when count mod 4 = 0,
 #   the other with seq=count and kind Absent when count mod 8 = 0. Packets count from 0 in record order, so the two
-#   created in one cycle are numbered in site order; reset does not restart them. The manifest marks `kind` optional.
+#   created in one cycle are numbered in site order; reset does not restart them. The manifest marks `kind` optional,
+#   and as assigning the packet's field, though one site assigns it Absent; `cause` is a capture and assigns nothing.
 # The runtime handles each cycle's records in site-ID order and numbers events as it goes, so records must appear in
 # (cycle, site_id) order with event_id counting up from 0. The last cycle's records appear only if the sinks' final
 # blocks flush the runtime.
@@ -53,7 +54,7 @@ FNR == NR {
   if (index($0, "{\"name\": \"target\", \"type\": \"Enum\", \"enum\": \"Mode\", \"width\": 2}")) mode_fields++
   if (index($0, "{\"name\": \"cause\", \"type\": \"UInt\", \"width\": 2, \"optional\": true}")) cause_optional = 1
   if (index($0, "{\"name\": \"delta\", \"type\": \"SInt\", \"width\": 8}")) delta_signed = 1
-  if (index($0, "{\"name\": \"kind\", \"type\": \"UInt\", \"width\": 2, \"optional\": true}")) kind_optional = 1
+  if (index($0, "{\"name\": \"kind\", \"type\": \"UInt\", \"width\": 2, \"optional\": true, \"assigns\": true}")) kind_optional = 1
   if (index($0, "\"lifecycle\": \"create\"")) creates++
   if (match($0, /"site_id": [0-9]+/)) {
     id = substr($0, RSTART + 11, RLENGTH - 11) + 0
@@ -122,7 +123,7 @@ END {
   if (sites != 16) fail("expected 16 sites in the manifest, got " sites + 0)
   if (!cause_optional) fail("the manifest should mark flush's cause optional")
   if (!delta_signed) fail("the manifest should list first's delta as an 8-bit SInt")
-  if (!kind_optional) fail("the manifest should mark packet.arrive's kind optional")
+  if (!kind_optional) fail("the manifest should mark packet.arrive's kind optional and assigning")
   if (creates != 1) fail("the manifest should list one create event, packet.arrive, got " creates + 0)
   if (!mode_enum) fail("the manifest's enums table lacks Mode with its three variants")
   if (mode_fields != 2) fail("the manifest should list mode and target as Mode enum fields")

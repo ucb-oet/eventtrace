@@ -14,7 +14,10 @@ use crate::manifest::{EventSchema, FieldSchema, FieldType, Lifecycle, Manifest};
 use crate::{Error, Result};
 
 /// The version of the trace format that this reader knows.
-pub const FORMAT_VERSION: u16 = 3;
+pub const FORMAT_VERSION: u16 = 4;
+
+/// The last valid cycle, 2^64 − 2, so that the cycle after any event's, where its effects hold, is a cycle too.
+pub const LAST_CYCLE: u64 = u64::MAX - 1;
 
 /// The bytes a trace starts with.
 const MAGIC: &[u8; 6] = b"UCBOET";
@@ -254,6 +257,12 @@ impl<'m, R: Read> Events<'m, R> {
                 self.last_cycle.unwrap()
             )));
         }
+        if first > LAST_CYCLE {
+            return Err(Error(format!(
+                "{}: a chunk starts at cycle {first}, past the last valid cycle, {LAST_CYCLE}",
+                self.name
+            )));
+        }
         self.chunk.clear();
         (&mut self.input).take(length).read_to_end(&mut self.chunk).map_err(|e| self.read_error(e, "a chunk"))?;
         self.cut = (self.chunk.len() as u64) < length;
@@ -469,8 +478,11 @@ impl<'m, R: Read> Events<'m, R> {
                 if delta == 0 {
                     return Err(Error(format!("{}: a cycle marker after cycle {} does not advance", self.name, self.cycle)));
                 }
-                self.cycle = self.cycle.checked_add(delta).ok_or_else(|| {
-                    Error(format!("{}: a cycle marker after cycle {} passes the last cycle", self.name, self.cycle))
+                self.cycle = self.cycle.checked_add(delta).filter(|&c| c <= LAST_CYCLE).ok_or_else(|| {
+                    Error(format!(
+                        "{}: a cycle marker after cycle {} passes the last valid cycle, {LAST_CYCLE}",
+                        self.name, self.cycle
+                    ))
                 })?;
                 self.next_cycle();
                 continue;

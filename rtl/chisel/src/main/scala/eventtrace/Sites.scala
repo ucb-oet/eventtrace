@@ -244,7 +244,7 @@ private[eventtrace] object Sites {
         case Unset          => Omitted
         case Ref(handle)    => Reference(handle)
       }
-      FieldLayout(e.name, e.tpe, source, e.role)
+      FieldLayout(e.name, e.tpe, source, e.role, e.objectField)
     }
     checkNamesakes(what, name, lifecycle, fields, sourceInfo)
 
@@ -625,8 +625,10 @@ private[eventtrace] object Sites {
 
   /** Sites sharing a name are one event to consumers. They must declare the same fields, in any order, with the
     * same types where both declare one, since an event-local `Absent` has none; give a field the same role, where
-    * one declares a role and the other declares one too or gives the field a value; and agree on creating, completing,
-    * or aborting the subject. A site that leaves a field `Absent` without a role, as a plain capture, gives it none.
+    * one declares a role and the other declares one too or gives the field a value; agree on whether a field assigns
+    * the subject's field of its name, where one assigns it and the other gives it a value; and agree on creating,
+    * completing, or aborting the subject. A site that leaves a field `Absent` as a plain capture gives it no role and
+    * assigns nothing, so it agrees with the others on both.
     */
   private[eventtrace] def checkNamesakes(
     what:       String,
@@ -661,6 +663,16 @@ private[eventtrace] object Sites {
             elaborationError(
               s"$what gives field ${f.name} ${role(f)}, but the site with the same name at ${other.location} gives it " +
                 s"${role(o)}; sites sharing an event name must give a field the same role",
+              sourceInfo
+            )
+          /** How the site writes the field, as the error shows it. */
+          def written(g: FieldLayout) = if (g.assigns) "assigns it to the subject" else "captures it"
+          // A site that leaves a field Absent as a capture writes nothing, so it agrees with sites assigning it.
+          val (assigning, capturing) = if (f.assigns) (f, o) else (o, f)
+          if (assigning.assigns && !capturing.assigns && capturing.source != Omitted)
+            elaborationError(
+              s"$what ${written(f)} as field ${f.name}, but the site with the same name at ${other.location} " +
+                s"${written(o)}; sites sharing an event name must agree on whether a field assigns the subject's field",
               sourceInfo
             )
         }

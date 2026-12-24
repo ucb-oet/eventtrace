@@ -59,8 +59,9 @@ A field that a site leaves `Absent` is left out of the line.
 
 ## View files
 
-The two converters need to know how to draw each object type, beyond what the manifest says. A view file gives this as
-JSON: either one view, or a list of views, one per object type, in the order the viewer offers them. Rocket's is:
+The two converters need to know how to draw each object type, and which events to plot as counters, beyond what the
+manifest says. A view file gives this as JSON: either one view, or a list of views, one per object type, in the order
+the viewer offers them, and counters. Rocket's is:
 
 ```json
 [
@@ -86,12 +87,18 @@ JSON: either one view, or a list of views, one per object type, in the order the
 | Key | Meaning |
 |---|---|
 | `object` | The object type to draw. A single view may leave it out when the manifest has only one type. |
-| `tracks` | The field whose value is the object's stage, or in Perfetto its track. An enum field's stages follow the order of its variants. |
+| `tracks` | The object's field whose value is its stage, or in Perfetto its track: the events whose manifest entry marks a field of that name `assigns` change it. An enum field's stages follow the order of its variants. |
 | `label` | Optional. The field, or list of fields, that labels each object. By default, Perfetto labels an object by its ID. |
 | `hide` | Optional. In Perfetto, the object's events that are neither marked nor draw arrows. |
 | `disassemble` | Optional. The fields that hold an instruction and its PC, and what decodes it: `isa`, a RISC-V core's ISA string, of which only XLEN and the C extension change decoding, or `command`, a program for another instruction set, as [Other instruction sets](#other-instruction-sets) describes. Each object's label is followed by the instruction. A RISC-V instruction is written as `objdump -M no-aliases` writes it, with a PC-relative target made absolute. |
 | `created_in` | Optional. For each create event of the object, the stage it is in during the cycle the event fires, as in `{"decode": "Decode"}`. A stage set at cycle c holds from c+1, so without this, an object's first cycle is drawn in no stage. |
 | `focus` | Optional. `true` for the object type in focus when a waterfall file opens, drawn in full; at most one view may set it. Without it, the first type is in focus. |
+
+A list may also hold counters: events without a subject whose values `perfetto` plots over time, as in
+`{"counter": "Registers.write", "value": "value", "keys": ["index"]}`. `counter` names the event, `value` the field
+holding its value, and `keys`, optional, the fields whose values, with the scope of the site that records it, pick its
+track. A file may be one counter, or a list of counters only, for a design without objects; the waterfall, which draws
+no counters, needs at least one view.
 
 A view names a design's object types, fields, events, and stages, so it lives with the design's annotations. Chipyard
 keeps the views of Rocket, Saturn, and Sodor in `generators/chipyard/src/main/resources/eventtrace/views/`.
@@ -133,8 +140,9 @@ began before it ends; each piece continues it, and only the first ends its arrow
 Time is one nanosecond per cycle, so Perfetto's time axis reads in cycles. Objects that hold the same value at the
 same time get separate lanes.
 
-Software producers may declare counters in the manifest; `perfetto` exports them on separate tracks. See
-[the format](formats.md#optional-metadata-from-software-producers).
+`perfetto` plots each counter that the view file names, as [View files](#view-files) describes, under a track
+`Counters`: one track for each scope and each set of the counter's key values, set to the counter's value at each of its
+records' cycles. An unsigned value above the signed 64-bit range is plotted as floating point.
 
 ## Waterfall
 

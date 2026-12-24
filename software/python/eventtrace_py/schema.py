@@ -9,6 +9,8 @@ from enum import Enum, IntEnum
 from functools import wraps
 from typing import Annotated, Union, get_args, get_origin, get_type_hints
 
+# The names every record already has, which no field of an event or an object type may take.
+RESERVED_FIELD_NAMES = ("cycle", "event_id", "site_id", "subject")
 
 class Lifecycle(Enum):
     """What an event does to its subject's life; the manifest's `lifecycle` value."""
@@ -89,15 +91,6 @@ class Identity(_Marker):
     pass
 
 
-class Counter(_Marker):
-    """Marks a counter event's value field.
-
-    A counter event has no subject, and its other fields are the counter's keys.
-    """
-
-    pass
-
-
 @dataclass(frozen=True)
 class _Ref:
     """The metadata `Id[T]` attaches: the object type an Id field refers to."""
@@ -126,7 +119,6 @@ class FieldSpec:
     enum: type[IntEnum] | None = None
     reference: type | None = None
     optional: bool = False
-    counter: bool = False
     identity: bool = False
     held: bool = False
     extra: bool = False
@@ -172,9 +164,13 @@ def field(name, annotation):
 
     Unwraps Annotated metadata and Optional, which makes the field optional, and takes
     the type from Id[T], bool, an IntEnum, or an int with a UInt or SInt width, and the
-    role, counter, identity, held, and extra from the markers. Raises TypeError for an
-    annotation it cannot encode.
+    role, identity, held, and extra from the markers. Raises TypeError for a reserved
+    name or an annotation it cannot encode.
     """
+    if name in RESERVED_FIELD_NAMES:
+        raise TypeError(
+            f"{name} is a reserved name: every record already has {', '.join(RESERVED_FIELD_NAMES)}"
+        )
     metadata = []
     optional = False
     while True:
@@ -228,7 +224,6 @@ def field(name, annotation):
         enum,
         reference,
         optional,
-        Counter in metadata,
         Identity in metadata,
         Field in metadata,
         Extra in metadata,

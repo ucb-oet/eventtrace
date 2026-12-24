@@ -1,6 +1,5 @@
 <!-- The contract for the trace and the manifest, for writing your own tools: the bundle that holds them, the
-     manifest's fields, the trace's records, what a trace means, and the optional metadata of software producers'
-     manifests. -->
+     manifest's fields, the trace's records, and what a trace means. -->
 
 # Trace and manifest formats
 
@@ -37,8 +36,7 @@ the manifest from elaboration, so no flow copies it.
 
 ## The manifest
 
-The manifest is a JSON object with four lists, `events`, `objects`, `enums`, and `sites`. A software producer's
-manifest may add a fifth, [`counters`](#optional-metadata-from-software-producers).
+The manifest is a JSON object with four lists, `events`, `objects`, `enums`, and `sites`.
 
 `events`: one entry per event name, sorted by name:
 
@@ -59,12 +57,20 @@ manifest may add a fifth, [`counters`](#optional-metadata-from-software-producer
   the subject finished its work), and is missing for any other event.
 - `fields` are sorted by name. That is the order the trace's values follow. A field's `type` is `Bool`, `UInt`,
   `SInt`, `Enum` (with `enum`, the enum's name), or `Id` (with `object`, the type of the object it names, and no
-  width). A field that some site leaves `Absent` has `"optional": true`. The field `by` of `abort` or `blocked` has
-  `"role": "aborted_by"` or `"role": "blocked_by"`.
+  width). A field that some site leaves `Absent` has `"optional": true`. No field is named `cycle`, `event_id`,
+  `site_id`, or `subject`, which every record already has.
+- An `Id` field that names what the subject waits on has `"role": "blocked_by"`, and one that names what aborted it
+  `"role": "aborted_by"`, whatever the field's name; RTL names it `by`. Only an event with a blocking site has a
+  `blocked_by` field, and only an `abort` event an `aborted_by` field. An event has at most one field with a role, and
+  none with `parent`, which only an object's field has.
+- A field that assigns its subject's field of the same name has `"assigns": true`; any other field is a value the
+  event captures. The sites of one event agree on it, except that a site leaving a captured field `Absent` may share
+  an event whose other sites assign it. A record that leaves such a field absent assigns nothing.
 
 `objects`: one entry per object type, sorted by name, with its fields in declaration order. In an RTL manifest, each
 field also has its `property`: `const`, `setOnce`, or `mutable`, which the RTL runtime enforces; a software producer's
-manifest leaves `property` out, since nothing checks it there. A field declared with `parent` has `"role": "parent"`.
+manifest leaves `property` out, since nothing checks it there. A field declared with `parent` has `"role": "parent"`,
+the only role an object's field may have. No field takes a name that every record already has, as for events.
 
 `enums`: each enum that some field uses, by its simple name, with its variants' values in declaration order:
 
@@ -76,7 +82,7 @@ The variants' order carries no meaning in a trace; a view may use it as its defa
 enum may hold a value that is no variant, as a hardware register can; readers show it by its number, as `FetchStage(6)`.
 
 `sites`: one line per site, mapping the site ID that every event carries to its event name, where the site is, and its
-source location. A site is one annotation in one instance of its module in an RTL design, and one event recorded
+source location. Site IDs are numbered from 0 without gaps, and listed in ID order, so the n-th line is site n − 1. A site is one annotation in one instance of its module in an RTL design, and one event recorded
 under one scope in a software model. `instance` is the module's instance path, or the scope, which stands for one.
 `instance` and `source` are optional: SystemVerilog OET, whose sites have no single place in the design, leaves them
 out. A site whose records find their subject blocked, and so begin [waits](#waits), has
@@ -102,7 +108,7 @@ The first 40 bytes:
 | Bytes | Contents |
 |---|---|
 | 0–5 | The magic, the ASCII text `UCBOET`. |
-| 6–7 | The format's version, 3, as a 16-bit integer. |
+| 6–7 | The format's version, 4, as a 16-bit integer. |
 | 8–39 | The SHA-256 of the manifest file's bytes, exactly as written, as 32 bytes. |
 
 A reader refuses a trace with another magic or version, or whose hash does not match its manifest.
@@ -152,8 +158,10 @@ Event IDs are not stored. Events are numbered from 0 in the order the trace hold
 
 A reader refuses a trace that breaks a rule of this section, of its chunks, or of its varints. That includes an end
 whose d is 0 or more than the events before it, an end naming an event that began no wait still open (one not from a
-blocking site, or whose wait an end or its subject's end already ended), and an end after an event of its cycle. It
-gives the records before the first record that breaks one, and then stops with an error.
+blocking site, or whose wait an end or its subject's end already ended), an end after an event of its cycle, and a
+cycle past 2^64 − 2. It gives the records before the first record that breaks one, and then stops with an error. It
+also refuses a manifest whose sites are not numbered from 0 in ID order, or with a field named as every record's
+`cycle`, `event_id`, `site_id`, or `subject`.
 
 A trace may end in the middle of a chunk, if its simulation stopped without finishing it. A reader decodes the
 chunk's complete records and reports that the trace is cut off. A trace may also be compressed as a whole, with gzip
@@ -167,13 +175,15 @@ or zstd; readers detect it by its first bytes.
 - An object lives from the event that the manifest marks as its `create` to the one marked as `complete` or `abort`,
   or to the end of the trace if it has none. Its events are those with it as their subject.
 - A trace has one clock. A cycle is an edge of the clock that every traced site runs on, counted from the start of
-  the simulation; a software model gives each event its cycle.
+  the simulation; a software model gives each event its cycle. Cycles run from 0 to 2^64 − 2, the last valid cycle,
+  so that the cycle after any event's, from which its effects hold, is a cycle too.
 - A trace starts at its first record, and says nothing about the cycles before it.
 - An event at cycle c sees the state from before clock edge c. Its effects, such as creating or ending its
   subject or assigning a field, hold from cycle c+1.
 - The events of one cycle happen together. Their order, by site ID, is not causal, so an object's ending event may
   come before another of its events in the same cycle.
-- An event's fields include both the values its site captured and the values it assigned to its subject's fields.
+- An event's fields include both the values its site captured and the values it assigned to its subject's fields,
+  which the manifest marks `assigns`.
 - A trace may hold only a window of the simulation. The objects created before the window are not in the trace: none
   of their events is written, inside the window or after it, so every object in a trace has its create event there.
   Objects keep the IDs they had from the start of the simulation.
@@ -221,23 +231,3 @@ when, whatever a view draws.
 A producer reports a wait in every cycle it holds, and its writer writes the first report, which begins the wait, and
 an end in the first cycle without one, as [Waits](software/producers.md#waits) describes for every writer. Since an
 object created before a recording window is not in the trace, neither are its waits.
-
-## Optional metadata from software producers
-
-A software producer's manifest may also declare `counters`. They are optional and do not change the trace format or
-its version.
-
-```json
-{
-  "counters": [
-    {"event": "RegisterTrace.write", "value": "value", "keys": ["regfile", "index"]}
-  ]
-}
-```
-
-A counter is a subjectless numeric event. Its event, emitting scope, and ordered
-key values identify a Perfetto counter track. Its value is plotted at the event's
-cycle. Raw unsigned values retain all 64 bits; Perfetto counter plotting uses
-floating point for values above signed 64-bit range.
-
-RTL manifests do not declare counters.

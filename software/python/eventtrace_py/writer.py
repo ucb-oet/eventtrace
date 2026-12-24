@@ -1,4 +1,4 @@
-"""A streaming, cycle-buffered encoder for docs/formats.md's trace format, version 3, and the level form of waits
+"""A streaming, cycle-buffered encoder for docs/formats.md's trace format, version 4, and the level form of waits
 above it, which turns a wait reported in every cycle it holds into the records that begin and end it."""
 
 from __future__ import annotations
@@ -8,15 +8,16 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .schema import Lifecycle, TracedObject
+from .schema import Lifecycle, Role, TracedObject
 
 
 MAGIC = b"UCBOET"
-VERSION = 3
+VERSION = 4
 CYCLE_CODE = 0  # a record's code for a cycle marker
 END_CODE = 1  # a record's code for the end of a wait
 FIRST_SITE_CODE = 4  # the code of site 0's events; codes 2 and 3 are reserved
 MAX_PAYLOAD = (1 << 32) - 1  # a chunk's payload length, as its 32-bit header field gives it
+LAST_CYCLE = (1 << 64) - 2  # the last valid cycle, so that the cycle after any event's, where its effects hold, is one
 
 
 def varint(value):
@@ -168,13 +169,16 @@ class Writer:
         if self.path.absolute() == self.manifest_path.absolute():
             raise ValueError("trace and manifest paths must differ")
         self._sites = {}
-        schemas, objects, enums, counters = {}, {}, {}, {}
+        schemas, objects, enums = {}, {}, {}
         sites = []
         sources = list(sources)
         for cls, scope in sources:
             is_object = issubclass(cls, TracedObject)
             name = getattr(cls, "__eventtrace_name__", cls.__name__)
             if is_object:
+                for f in cls.__eventtrace_fields__:
+                    if f.schema.get("role", Role.PARENT.value) != Role.PARENT.value:
+                        raise TypeError(f"{name}.{f.name}: an object's field may have only Role.PARENT")
                 entry = {
                     "name": name,
                     "fields": [f.schema for f in cls.__eventtrace_fields__],
@@ -217,9 +221,28 @@ class Writer:
                             raise ValueError(f"conflicting enum {f.enum.__name__}")
                         enums[f.enum.__name__] = variants
                 event_name = name + "." + method_name
+                # A field named after one of the subject's fields assigns it, and the role, a parent's, stays the
+                # object field's. Of the event's own fields, at most one has a role, which fits the event.
+                held = {f.name for f in getattr(cls, "__eventtrace_fields__", [])}
+                roles = [f for f in fields if f.name not in held and "role" in f.schema]
+                if len(roles) > 1:
+                    raise TypeError(f"{event_name}: an event has at most one field with a role")
+                for f in roles:
+                    role = Role(f.schema["role"])
+                    if role is Role.PARENT:
+                        raise TypeError(f"{event_name}.{f.name}: Role.PARENT belongs on an object's field")
+                    if role is Role.BLOCKED_BY and not descriptor.blocks:
+                        raise TypeError(f"{event_name}.{f.name}: Role.BLOCKED_BY needs a blocking event, blocks=True")
+                    if role is Role.ABORTED_BY and descriptor.lifecycle is not Lifecycle.ABORT:
+                        raise TypeError(f"{event_name}.{f.name}: Role.ABORTED_BY needs an abort event")
                 schema = {
                     "name": event_name,
-                    "fields": [f.schema for f in fields],
+                    "fields": [
+                        {k: v for k, v in f.schema.items() if k != "role"} | {"assigns": True}
+                        if f.name in held
+                        else f.schema
+                        for f in fields
+                    ],
                 }
                 if is_object:
                     schema["subject"] = name
@@ -228,21 +251,6 @@ class Writer:
                 if event_name in schemas and schemas[event_name] != schema:
                     raise ValueError(f"conflicting event schema {event_name}")
                 schemas[event_name] = schema
-                values = [f for f in fields if f.counter]
-                if values:
-                    if len(values) != 1 or is_object:
-                        raise TypeError(
-                            "a counter event has one Counter field and no subject"
-                        )
-                    counters[event_name] = {
-                        "event": event_name,
-                        "value": values[0].name,
-                        "keys": [
-                            n
-                            for n in descriptor.signature.parameters
-                            if n not in ("self", "cycle", values[0].name)
-                        ],
-                    }
                 key = (cls, scope, descriptor)
                 if key in self._sites:
                     raise ValueError(
@@ -251,7 +259,6 @@ class Writer:
                 site_id = len(sites)
                 # A blocking site keeps its event's name, which, with the record's subject and values, identifies the
                 # wait it reports.
-                held = {f.name for f in getattr(cls, "__eventtrace_fields__", [])}
                 self._sites[key] = _Site(
                     site_id,
                     fields,
@@ -288,8 +295,6 @@ class Writer:
             "enums": [{"name": n, "values": enums[n]} for n in sorted(enums)],
             "sites": sites,
         }
-        if counters:
-            self.manifest["counters"] = list(counters.values())
         data = (json.dumps(self.manifest, indent=2, ensure_ascii=False) + "\n").encode()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.manifest_path.write_bytes(data)
@@ -425,11 +430,11 @@ class Writer:
 
     @staticmethod
     def _cycle(cycle):
-        """Returns `cycle`, raising unless it is an unsigned 64-bit integer, as every cycle is."""
+        """Returns `cycle`, raising unless it is an integer from 0 to LAST_CYCLE, as every cycle is."""
         if not isinstance(cycle, int) or isinstance(cycle, bool):
             raise TypeError("cycle must be an integer")
-        if not 0 <= cycle < 1 << 64:
-            raise ValueError(f"cycle {cycle} is outside the unsigned 64-bit range")
+        if not 0 <= cycle <= LAST_CYCLE:
+            raise ValueError(f"cycle {cycle} is outside the valid cycles, 0 to {LAST_CYCLE}")
         return cycle
 
     def _check_open(self):

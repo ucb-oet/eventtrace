@@ -46,13 +46,15 @@ private[eventtrace] case object Omitted extends FieldSource
 private[eventtrace] case class Reference(handle: ObjectType) extends FieldSource
 
 /** One field of a site. An event-local field left `Absent` has no type until [[EventSchema.resolve]] takes it from
-  * a site sharing its event name. `role` is set for the `by` field of `abort` or `blocked`.
+  * a site sharing its event name. `role` is set for the `by` field of `abort` or `blocked`. `assigns` is set for a
+  * field that assigns the subject's field of its name, even to `Absent`.
   */
 private[eventtrace] case class FieldLayout(
-  name:   String,
-  tpe:    Option[FieldType],
-  source: FieldSource,
-  role:   Option[FieldRole] = None) {
+  name:    String,
+  tpe:     Option[FieldType],
+  source:  FieldSource,
+  role:    Option[FieldRole] = None,
+  assigns: Boolean = false) {
 
   /** The field's type; an internal error for an event-local field that [[EventSchema.resolve]] has not typed yet. */
   private def resolved: FieldType = tpe.getOrElse(throw new IllegalStateException(s"field $name has no type yet"))
@@ -134,7 +136,7 @@ private[eventtrace] object SiteLayout {
 }
 
 /** The format consumers see for one event name, whichever site emitted it: its fields, sorted by name, which of them
-  * some site leaves `Absent`, and the role some site gives a field.
+  * some site leaves `Absent`, the role some site gives a field, and which fields some site assigns to the subject.
   */
 private[eventtrace] case class EventSchema(
   name:      String,
@@ -144,6 +146,7 @@ private[eventtrace] case class EventSchema(
   fields:    Seq[FieldLayout],
   optional:  Set[String],
   roles:     Map[String, FieldRole],
+  assigns:   Set[String],
   sites:     Seq[SiteLayout])
 
 /** Builds the event schemas of one elaboration from its sites. */
@@ -156,7 +159,7 @@ private[eventtrace] object EventSchema {
     */
   def resolve(sites: Seq[SiteLayout]): Either[Seq[String], Seq[SiteLayout]] = {
     val types = sites.groupBy(_.name).map { case (name, group) =>
-      name -> group.flatMap(_.fields).collect { case FieldLayout(field, Some(t), _, _) => field -> t }.toMap
+      name -> group.flatMap(_.fields).collect { case FieldLayout(field, Some(t), _, _, _) => field -> t }.toMap
     }
     val untyped = sites.groupBy(_.name).toSeq.sortBy(_._1).flatMap { case (name, group) =>
       group.flatMap(_.fields.map(_.name)).distinct.filterNot(types(name).contains).map { field =>
@@ -171,9 +174,10 @@ private[eventtrace] object EventSchema {
   def fromSites(sites: Seq[SiteLayout]): Seq[EventSchema] =
     sites.groupBy(_.name).toSeq.sortBy(_._1).map { case (name, group) =>
       val first = group.minBy(_.id)
-      val optional = group.flatMap(_.fields).collect { case FieldLayout(field, _, Omitted, _) => field }.toSet
-      val roles = group.flatMap(_.fields).collect { case FieldLayout(field, _, _, Some(role)) => field -> role }.toMap
+      val optional = group.flatMap(_.fields).collect { case FieldLayout(field, _, Omitted, _, _) => field }.toSet
+      val roles = group.flatMap(_.fields).collect { case FieldLayout(field, _, _, Some(role), _) => field -> role }.toMap
+      val assigns = group.flatMap(_.fields).collect { case FieldLayout(field, _, _, _, true) => field }.toSet
       EventSchema(name, first.written, first.subject, first.lifecycle, first.fields.sortBy(_.name), optional, roles,
-        group.sortBy(_.id))
+        assigns, group.sortBy(_.id))
     }
 }

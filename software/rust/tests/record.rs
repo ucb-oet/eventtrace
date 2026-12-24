@@ -77,7 +77,7 @@ pub trait InstEvents {
 #[events(name = "Registers")]
 pub trait RegisterEvents {
     #[event]
-    fn write(&self, cycle: u64, index: u8, #[counter] value: u64);
+    fn write(&self, cycle: u64, index: u8, value: u64);
 }
 
 #[events(name = "Waits")]
@@ -352,12 +352,17 @@ fn the_manifest_declares_objects_without_properties() {
         .map(|f| f["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["bits", "packet", "pc", "stage"]); // the trace's order, by name
-    assert_eq!(fetch["fields"][1]["role"], "parent");
+    // The parent role is the object's field's; the event's field assigns it, with no role of its own.
+    assert!(fetch["fields"][1].get("role").is_none());
     assert_eq!(fetch["fields"][2]["width"], 40); // the held field's width
     assert_eq!(fetch["fields"][3]["width"], 3); // Execute = 4
+    // The fields named after the instruction's fields assign them; bits is the event's own.
+    let assigns: Vec<bool> = fetch["fields"].as_array().unwrap().iter().map(|f| f["assigns"] == true).collect();
+    assert_eq!(assigns, [false, true, true, true]);
     let stall = event("instruction.stall");
     assert_eq!(stall["fields"][0]["role"], "blocked_by");
     assert_eq!(stall["fields"][0]["optional"], true);
+    assert!(stall["fields"][0].get("assigns").is_none());
     let site = manifest["sites"]
         .as_array()
         .unwrap()
@@ -405,10 +410,10 @@ fn the_manifest_declares_objects_without_properties() {
             .iter()
             .any(|e| e["name"] == "TrapCause")
     );
-    assert_eq!(manifest["counters"][0]["keys"][0], "index");
+    assert!(manifest.get("counters").is_none());
     let header = std::fs::read(&path).unwrap();
     let digest = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(writer.manifest_path()).unwrap());
-    assert_eq!(&header[..8], b"UCBOET\x03\x00");
+    assert_eq!(&header[..8], b"UCBOET\x04\x00");
     assert_eq!(&header[8..40], &digest[..]);
 }
 
@@ -697,6 +702,25 @@ fn a_rejected_call_leaves_the_trace_as_it_was() {
     assert_eq!(std::fs::read(&path).unwrap(), std::fs::read(&good).unwrap());
     let late = catch_unwind(AssertUnwindSafe(|| et.retire(6, 1)));
     assert!(late.is_err(), "recording after close panics");
+}
+
+#[test]
+fn cycles_stop_at_the_last_valid_one() {
+    let path = temp("last_cycle");
+    let writer = open(&path).unordered().open().unwrap();
+    let et: InstEvents = writer.events("core");
+    // The last valid cycle is 2^64 - 2, so that an event's effects, from the cycle after it, fall on a cycle too.
+    for call in [
+        Box::new(|| et.retire(u64::MAX, 1)) as Box<dyn Fn()>,
+        Box::new(|| writer.advance(u64::MAX)),
+        Box::new(|| writer.stop_window(u64::MAX)),
+    ] {
+        let refused = catch_unwind(AssertUnwindSafe(call)).unwrap_err();
+        let message = refused.downcast_ref::<String>().unwrap();
+        assert!(message.contains("is past the last valid cycle, 18446744073709551614"), "{message}");
+    }
+    et.decode(u64::MAX - 1, 1);
+    writer.close().unwrap();
 }
 
 #[test]

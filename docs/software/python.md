@@ -17,9 +17,9 @@ from git, by its tag:
 
 ```sh
 python3 -m pip install \
-  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v6.0.0#subdirectory=software/python"
+  "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v7.0.0#subdirectory=software/python"
 # or, in a uv project:
-uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v6.0.0#subdirectory=software/python"
+uv add "eventtrace-py @ git+https://github.com/ucb-oet/eventtrace@python/v7.0.0#subdirectory=software/python"
 ```
 
 To work on the package itself, install it from an EventTrace checkout instead:
@@ -127,9 +127,10 @@ with its type. `*args` and `**kwargs` are not allowed. The event's name is the o
 `instruction.issue`.
 
 - `lifecycle=Lifecycle.CREATE`, `COMPLETE`, or `ABORT` makes the event create or end its subject.
-- A field with the name of one of the subject's fields records it, from the next cycle, and has its type. A `Field`
-  is read from the object, as `pc` in `fetch`. An `Extra` field is a parameter, with or without a default, as `stage`
-  in `issue`, or a constant given to `@event`, as `stage=Stage.Fetch` in `fetch`.
+- A field with the name of one of the subject's fields assigns it, from the next cycle, has its type, and is marked
+  `"assigns": true` in the manifest; `None` for an optional one assigns nothing. A `Field` is read from the object,
+  as `pc` in `fetch`. An `Extra` field is a parameter, with or without a default, as `stage` in `issue`, or a constant
+  given to `@event`, as `stage=Stage.Fetch` in `fetch`.
 - `blocks=True` says that the event finds its subject blocked, waiting rather than making progress. Record it in every
   cycle the wait holds; the writer writes where each wait begins and ends, as [Waits](producers.md#waits) describes.
   Only an object's event blocks. A field with `Role.BLOCKED_BY` names what it waits on:
@@ -144,18 +145,18 @@ with its type. `*args` and `**kwargs` are not allowed. The event's name is the o
 A subclass of `TraceSource` that is not an object type records events without a subject, named after its class, as
 `Registers.write`. They cannot have a lifecycle.
 
-Such an event with one `Counter[T]` field is a counter: `perfetto` draws one track for each value of its other
-fields, the counter's keys, within its source's scope, and plots the counter's value on it.
-
 ```python
 class Registers(TraceSource):
     class et(Events):
         @event
-        def write(self, cycle: int, index: U32, value: Counter[U64]): ...
+        def write(self, cycle: int, index: U32, value: U64): ...
 
 registers = Registers().bind_trace(writer, scope="core")
-registers.et.write(7, 3, 0x2a)  # at cycle 7, register 3 holds 0x2a
+registers.et.write(7, 3, 0x2a)  # at cycle 7, register 3 is written 0x2a
 ```
+
+To plot such an event's values over time, the model's [view file](../reader.md#view-files) names it as a counter,
+as in `{"counter": "Registers.write", "value": "value", "keys": ["index"]}`.
 
 ## The writer
 
@@ -194,8 +195,8 @@ cycle that would make a chunk's payload pass 4 GiB ends the trace in the same wa
 
 ## Timing
 
-The model passes each event's cycle, an unsigned 64-bit value, as it is. A site may record any number of events in one
-cycle. The writer follows the [timing rules](producers.md#timing) that every software producer shares:
+The model passes each event's cycle, an integer from 0 to 2^64 − 2, the last valid cycle, as it is. A site may record
+any number of events in one cycle. The writer follows the [timing rules](producers.md#timing) that every software producer shares:
 
 - The writer is ordered by default. A model that records events ahead of the cycle it simulates opens it with
   `ordered=False`, and calls `writer.advance(cycle)`.
@@ -209,6 +210,8 @@ hold from the next cycle, while a blocked event describes its own cycle (see [Ti
 When a class is declared:
 
 - each object field's type, its marker, and its role, which needs an `Id`;
+- that no field, of an object or an event, is named `cycle`, `event_id`, `site_id`, or `subject`, which every record
+  already has (an event's fields when the writer opens);
 - one unsigned `Identity` per object type;
 - that a source class declares its events in one nested `Events` class, and none on itself;
 - that each event method starts with `self` and `cycle`, annotates every other parameter, has no `*args` or
@@ -216,17 +219,19 @@ When a class is declared:
 
 When the writer opens:
 
-- each event field's type and role;
+- each event field's type and role: `Role.BLOCKED_BY` only on a blocking event, `Role.ABORTED_BY` only on an abort
+  event, `Role.PARENT` only on an object's field, and at most one field with a role per event, not counting the fields
+  named after the object's, which assign them and whose role stays the object field's;
 - that an event's constants name its subject's `Extra` fields, that event fields named after an object field have
   its type, and that a create event records the object's parent, if it has one;
 - that an event has at most 64 optional fields;
 - that every `Id` field's type is registered;
 - that declarations of one object type, event, or enum name agree;
-- that a counter event has one `Counter` field and no subject, and a lifecycle or blocking event a subject;
+- that a lifecycle or blocking event has a subject;
 - that no class is registered twice under one scope, that `design` names a file, without a `/`, that the trace and
   the manifest have different paths, and that `chunk_bytes` is at least 1.
 
-When an event is recorded: that its source is registered with its scope, that the cycle is an unsigned 64-bit value
+When an event is recorded: that its source is registered with its scope, that the cycle is from 0 to 2^64 − 2 and
 not before the last the writer advanced to, that the writer is open, and that every value, and the subject's
 `Identity`, has its field's type and fits its width, or is absent only where the field is optional. A call that fails
 raises before recording anything, so the trace stays as it was.
@@ -272,4 +277,3 @@ Run them again with `python3 -O`, which checks what the writer skips without che
 - An object's fields have no properties, `const`, `setOnce`, or `mutable`: those are what the RTL runtime enforces.
 - Declarations are checked when the class is declared and when the writer opens, and values when they are recorded,
   rather than at elaboration.
-- Counters exist only in the software producers.
