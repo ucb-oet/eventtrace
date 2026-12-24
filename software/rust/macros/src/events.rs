@@ -113,9 +113,7 @@ struct Object {
 /// A role a parameter's attribute gives it.
 #[derive(Clone, Copy)]
 enum Role {
-    /// `#[blocked_by]`.
     BlockedBy,
-    /// `#[aborted_by]`.
     AbortedBy,
 }
 
@@ -134,11 +132,8 @@ struct Param {
 /// What an event does to its subject's life.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lifecycle {
-    /// `#[event(create)]`.
     Create,
-    /// `#[event(complete)]`.
     Complete,
-    /// `#[event(abort)]`.
     Abort,
 }
 
@@ -383,10 +378,7 @@ fn optional_inner(ty: &Type) -> Option<&Type> {
     }
 }
 
-/// Checks an event: lifecycles and blocking on an object's events only, roles on the events they fit and at most one
-/// per event, fields named once, the object's fields taken without markers of their own, constants setting extra
-/// fields, a create event recording the parent, and at most 64 optional fields. Type agreement with the object's
-/// fields is checked by the generated code.
+/// Checks an event, except that its fields' types agree with the object's, which the generated code checks.
 fn check_event(event: &Event, object: Option<&Object>) -> Result<()> {
     if object.is_none() && event.lifecycle.is_some() {
         return Err(Error::new_spanned(

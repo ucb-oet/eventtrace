@@ -1,7 +1,5 @@
-//! The writer: opens a trace and its manifest, holds each cycle's events until it may append them, and writes them in
-//! chunks, following the timing rules of `docs/software/producers.md`. Above its encoder, the level form of waits
-//! turns a wait reported in every cycle it holds into the records that begin and end it. Also the handle that an
-//! events trait's handle records through, and the writer a thread has enabled for `obj.et()`.
+//! The writer, which follows the rules of `docs/software/producers.md`; the handle that an events trait's handle
+//! records through; and the writer a thread has enabled for `obj.et()`.
 
 use std::any::TypeId;
 use std::cell::{RefCell, RefMut};
@@ -17,15 +15,11 @@ use sha2::{Digest, Sha256};
 use crate::decl::{Declaration, Lifecycle};
 use crate::{Value, manifest};
 
-/// The trace's magic, `UCBOET`.
 const MAGIC: &[u8; 6] = b"UCBOET";
-/// The trace format's version.
 const VERSION: u16 = 4;
-/// A record's code for a cycle marker.
+/// Records' codes: a cycle marker, the end of a wait, and site 0's events; codes 2 and 3 are reserved.
 const CYCLE_CODE: u64 = 0;
-/// A record's code for the end of a wait.
 const END_CODE: u64 = 1;
-/// The code of site 0's events; codes 2 and 3 are reserved.
 const FIRST_SITE_CODE: u64 = 4;
 /// The last valid cycle, 2^64 − 2, so that the cycle after any event's, where its effects hold, is a cycle too.
 const LAST_CYCLE: u64 = u64::MAX - 1;
@@ -33,9 +27,7 @@ const LAST_CYCLE: u64 = u64::MAX - 1;
 /// The handle that `#[events]` makes of a trait, as it implements this, so that a writer can register it and hand it
 /// out. Models do not implement it themselves.
 pub trait Declared: 'static {
-    /// The events trait's declaration.
     const DECLARATION: &'static Declaration;
-    /// The handle recording through `handle`.
     fn bind(handle: Handle) -> Self;
 }
 
@@ -125,8 +117,6 @@ impl Builder {
         out.write_all(MAGIC).map_err(OpenError::Io)?;
         out.write_all(&VERSION.to_le_bytes()).map_err(OpenError::Io)?;
         out.write_all(&Sha256::digest(text.as_bytes())).map_err(OpenError::Io)?;
-        // Each site's event; a blocking site's event is numbered by its first site, so that the sites of one event in
-        // several scopes report the same waits.
         let mut first_sites = HashMap::new();
         let mut sites = Vec::new();
         for r in &self.registered {
@@ -189,7 +179,6 @@ pub enum OpenError {
 }
 
 impl fmt::Display for OpenError {
-    /// Writes what is wrong.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             OpenError::Declaration(message) => write!(f, "cannot open the EventTrace writer: {message}"),
@@ -259,9 +248,8 @@ impl Writer {
         inner.advance_to(cycle);
     }
 
-    /// Opens the recording window at `cycle`, the first cycle it writes. Only a writer opened `.windowed()` starts
-    /// with its window closed, and the window opens once. Panics for a writer that is not windowed, a second start, a
-    /// start after the window stopped, a cycle before the waterline, which may already be written, or after `close`.
+    /// Opens the recording window of a writer opened `.windowed()` at `cycle`, the first cycle it writes. Panics for a
+    /// call that `docs/software/producers.md#recording-window` rejects.
     pub fn start_window(&self, cycle: u64) {
         let mut inner = self.shared.borrow_mut();
         inner.check_window_cycle("start_window", cycle);
@@ -274,9 +262,8 @@ impl Writer {
         inner.window_start = Some(cycle);
     }
 
-    /// Closes the recording window after `cycle`, the last cycle it writes; the window never opens again. Panics for a
-    /// window that has not started or has stopped, a cycle before the window's start or before the waterline, which
-    /// may already be written, or after `close`.
+    /// Closes the recording window after `cycle`, the last cycle it writes; the window never opens again. Panics as
+    /// `start_window` does.
     pub fn stop_window(&self, cycle: u64) {
         let mut inner = self.shared.borrow_mut();
         inner.check_window_cycle("stop_window", cycle);
@@ -304,7 +291,6 @@ impl Writer {
         self.shared.borrow_mut().close()
     }
 
-    /// Where the manifest was written.
     pub fn manifest_path(&self) -> &Path {
         &self.manifest_path
     }
@@ -382,8 +368,7 @@ impl Handle {
 }
 
 /// One event being recorded: its encoding grows in the writer's scratch buffer, and only `finish` hands it to the
-/// writer, so a panic part way leaves the trace as it was. It also keeps its subject's ID and whether it assigns one
-/// of its subject's fields.
+/// writer, so a panic part way leaves the trace as it was.
 pub struct Record<'a> {
     inner: RefMut<'a, Inner>,
     site: u32,
@@ -392,7 +377,6 @@ pub struct Record<'a> {
     assigns: bool,
 }
 
-/// The checks of each event against its declaration, which debug builds make and release builds skip.
 impl Record<'_> {
     /// Encodes the subject's ID. In debug builds, panics if it does not fit `width` bits, the width of its object
     /// type's IDs.
@@ -431,15 +415,16 @@ impl Record<'_> {
     }
 }
 
-/// What the writer knows of a site: its event's name, as `instruction.fetch`, for messages; its subject's object type,
-/// if it has one; for a blocking site, its event, numbered by its first site; whether its event ends or creates its
-/// subject; and the subject's fields its event assigns.
+/// What the writer knows of a site's event.
 struct SiteInfo {
     name: String,
+    /// Its subject's type.
     object: Option<&'static str>,
+    /// For a blocking event, its first site, so that its sites in several scopes report the same waits.
     blocking: Option<u32>,
     ends: bool,
     creates: bool,
+    /// The subject's fields it assigns.
     assigns: Vec<&'static str>,
 }
 
@@ -449,11 +434,9 @@ type Subject = (&'static str, u64);
 /// A wait: its event, numbered by its first site, then its subject's ID, absent mask, and values, as encoded.
 type WaitKey = (u32, Vec<u8>);
 
-/// The level form: a model reports a wait in every cycle it holds, and this works out where each begins and ends. It
-/// takes complete cycles in increasing order. A wait's first report passes on as its begin, and its next reports are
-/// left out while it holds, unless an event of a cycle after its begin assigned a field of its subject: then the report
-/// is written as the wait's end and a new begin in the same cycle, so that no assignment is lost. A wait ends in the
-/// first cycle without its report; its subject's end ends it with no end record.
+/// Turns a wait's reports in every cycle it holds into its begin and end, by the rules of
+/// `docs/software/producers.md#waits`. A report after an assignment to its subject is written again, as an end and a
+/// new begin, so that no assignment is lost.
 #[derive(Default)]
 struct LevelWaits {
     /// The open waits: each one's subject, the cycle of its begin, and the cycle of its last report.
@@ -465,8 +448,7 @@ struct LevelWaits {
 }
 
 impl LevelWaits {
-    /// Removes the waits whose last report was before `cycle` − 1, and returns their ends, each (cycle, wait), in
-    /// increasing order of cycle: each ends in the cycle after its last report, which had none.
+    /// Removes the waits that ended in a cycle before `cycle`, and returns each one's end, (cycle, wait), in order.
     fn ends_before(&mut self, cycle: u64) -> Vec<(u64, WaitKey)> {
         let mut gone: Vec<(u64, WaitKey)> =
             self.open.iter().filter(|(_, w)| w.2 + 1 < cycle).map(|(key, w)| (w.2 + 1, key.clone())).collect();
@@ -477,8 +459,8 @@ impl LevelWaits {
         gone
     }
 
-    /// Takes the events of `cycle`, the next complete cycle, after `ends_before(cycle)`, in site order, each with its
-    /// wait if its site blocks. Returns the waits that end in it, and keeps in `held` the events to write.
+    /// Takes the events of `cycle`, the next complete cycle, after `ends_before(cycle)`, in site order. Returns the
+    /// waits that end in it, and keeps in `held` the events to write.
     fn complete(&mut self, cycle: u64, held: &mut Vec<Held>, sites: &[SiteInfo]) -> Vec<WaitKey> {
         let reported: HashSet<&WaitKey> = held.iter().filter_map(|h| h.wait.as_ref()).collect();
         let mut ends: Vec<WaitKey> = self.open.keys().filter(|key| !reported.contains(key)).cloned().collect();
@@ -522,7 +504,6 @@ impl LevelWaits {
         ends
     }
 
-    /// Removes the open wait `key`, and its subject's last assignment once the subject has no open waits.
     fn forget(&mut self, key: &WaitKey) {
         let (subject, _, _) = self.open.remove(key).expect("the wait is open");
         let waits = self.waiting.get_mut(&subject).expect("its subject waits");
@@ -585,21 +566,22 @@ struct Inner {
     window_ended: bool,
 }
 
-/// One cycle's events: their encodings back to back, and each one's place and what the level form needs of it.
+/// One cycle's events: their encodings back to back, and what the writer needs of each.
 #[derive(Default)]
 struct CycleEvents {
     bytes: Vec<u8>,
     events: Vec<Held>,
 }
 
-/// One event a cycle holds: its site, the place of its encoding, its subject, the wait it reports if its site blocks,
-/// and whether it assigns one of its subject's fields.
+/// One event a cycle holds, its encoding at `start` in the cycle's bytes.
 struct Held {
     site: u32,
     start: u32,
     len: u32,
     subject: Option<Subject>,
+    /// The wait it reports, if its site blocks.
     wait: Option<WaitKey>,
+    /// Whether it assigns one of its subject's fields.
     assigns: bool,
 }
 
@@ -623,7 +605,6 @@ impl Inner {
         }
     }
 
-    /// Panics if the writer is closed.
     fn check_open(&self) {
         if self.closed {
             panic!("the EventTrace writer is closed");
@@ -640,8 +621,7 @@ impl Inner {
         }
     }
 
-    /// Takes the scratch buffer's event, at `site` and `cycle`. An ordered writer holds one cycle, `latest`, and first
-    /// advances to the event's cycle when it is a later one; an unordered writer holds its cycles in `pending`.
+    /// Holds the scratch buffer's event, which an ordered writer first advances to.
     fn commit(&mut self, site: u32, cycle: u64, subject: Option<u64>, assigns: bool) {
         let info = &self.sites[site as usize];
         let subject = info.object.zip(subject);
@@ -667,8 +647,8 @@ impl Inner {
         held.events.push(Held { site, start, len: self.scratch.len() as u32, subject, wait, assigns });
     }
 
-    /// Appends the cycles held before `cycle`, in order, and the ends of the waits that no longer hold in them, and
-    /// moves the waterline to it. Once the window's stop cycle is complete, writes its chunks and its last cycle.
+    /// Appends the cycles before `cycle` and moves the waterline to it. Once the window's stop cycle is complete, ends
+    /// the trace there.
     fn advance_to(&mut self, cycle: u64) {
         if self.latest.as_ref().is_some_and(|(c, _)| *c < cycle) {
             let (c, events) = self.latest.take().expect("checked");
@@ -692,8 +672,6 @@ impl Inner {
         self.waterline = self.waterline.max(cycle);
     }
 
-    /// Appends the complete cycle `cycle`, after the ends of the cycles before it, with the ends the level form finds
-    /// in it and the events it keeps, in site order and one site's in recording order.
     fn complete(&mut self, cycle: u64, mut held: CycleEvents) {
         self.ends_before(cycle);
         // In site order, so that the first site to report a wait in a cycle begins it.
@@ -706,7 +684,7 @@ impl Inner {
         self.spare.push(held);
     }
 
-    /// Appends the ends that the level form finds before `cycle`, each in a cycle of its own ends.
+    /// Appends the waits' ends in the cycles before `cycle`, which have no events.
     fn ends_before(&mut self, cycle: u64) {
         let ends = self.level.ends_before(cycle);
         let mut at = 0;
@@ -718,14 +696,12 @@ impl Inner {
         }
     }
 
-    /// Whether the recording window holds `cycle`: from its first cycle through its last, both included.
     fn in_window(&self, cycle: u64) -> bool {
         self.window_start.is_some_and(|start| start <= cycle) && self.window_stop.is_none_or(|stop| cycle <= stop)
     }
 
-    /// Keeps the events of `cycle` that the trace holds: none outside the recording window, and inside it those
-    /// without a subject and those of the objects created inside it. An object created before the window is left out
-    /// of the trace, as is the subject of an event that no create event made.
+    /// Drops the events of `cycle` that the trace does not hold: all of them outside the recording window, and inside
+    /// it those of the objects not created inside it.
     fn keep_recorded(&mut self, cycle: u64, events: &mut Vec<Held>) {
         if !self.in_window(cycle) {
             events.clear();
@@ -750,13 +726,8 @@ impl Inner {
         }
     }
 
-    /// Appends `cycle`, a later cycle than any appended, with the waits `ends` ends and its events in `held`, which
-    /// `keep_recorded` chose, in site order and one site's in recording order: the encoder ends the waits, begins those
-    /// of the events from blocking sites, and ends its subjects' waits after an event that ends them, and writes what
-    /// the recording window holds. An end names its wait's begin by how many events back it is. The chunk is written
-    /// once it reaches its size, and at once at the window's last cycle. A cycle that would make the chunk's payload
-    /// pass 4 GiB, the most its header can give, ends the trace after the chunk of the cycles before it, as a write
-    /// error does.
+    /// Appends `cycle`, a later cycle than any appended: the ends of the waits `ends`, then the events in `held`, which
+    /// `keep_recorded` chose. Outside the recording window, nothing is written.
     fn append(&mut self, cycle: u64, ends: &[WaitKey], held: &mut CycleEvents) {
         let window = self.in_window(cycle);
         let mut begins = Vec::new();
@@ -821,8 +792,7 @@ impl Inner {
         }
     }
 
-    /// Writes the trace's last cycle, `cycle`, as a final empty chunk, after the chunk being built, unless it is the
-    /// last cycle written; nothing is written after it.
+    /// Ends the trace with its last cycle, `cycle`, as a final empty chunk unless a record of it was written.
     fn write_last(&mut self, cycle: u64) {
         self.write_chunk();
         if self.last_written.is_some_and(|last| cycle <= last) {
@@ -840,7 +810,6 @@ impl Inner {
         self.last_written = Some(cycle);
     }
 
-    /// Writes the chunk, if it has events: its first cycle, its length, and its payload.
     fn write_chunk(&mut self) {
         let Some(cycle) = self.chunk_cycle.take() else {
             return;
@@ -884,10 +853,8 @@ impl Inner {
         self.error.take().map_or(Ok(()), Err)
     }
 
-    /// Appends every cycle held, writes the last chunk, and closes the trace. The trace's last cycle is the later of
-    /// the last recorded and the one before the waterline; a wait still open there is left open, and the trace ends
-    /// with that cycle, as a final empty chunk, when it is after the last cycle written. Returns the run's first write
-    /// error.
+    /// Appends every cycle held and ends the trace with the later of the last cycle recorded and the one before the
+    /// waterline. Returns the run's first write error.
     fn close(&mut self) -> io::Result<()> {
         if self.closed {
             return Ok(());

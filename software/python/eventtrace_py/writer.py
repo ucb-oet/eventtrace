@@ -1,5 +1,4 @@
-"""A streaming, cycle-buffered encoder for docs/formats.md's trace format, version 4, and the level form of waits
-above it, which turns a wait reported in every cycle it holds into the records that begin and end it."""
+"""The writer, which follows the rules of docs/software/producers.md."""
 
 from __future__ import annotations
 
@@ -32,49 +31,41 @@ def varint(value):
 
 @dataclass(frozen=True)
 class _Site:
-    """A registered site: its ID and fields; its event's name if its records begin waits; whether its event ends or
-    creates its subject; and the names of the subject's fields its event assigns."""
+    """A registered site, and what the writer knows of its event."""
 
     id: int
     fields: list
-    blocking: str | None
+    blocking: str | None  # the event's name, if its records report waits
     ends: bool
     creates: bool
-    assigns: frozenset
+    assigns: frozenset  # the names of the subject's fields the event assigns
 
 
 @dataclass(frozen=True)
 class _Record:
-    """One encoded event: its site, its bytes, its subject as (object type, ID), the wait it reports as (event, bytes
-    after its code), whether it ends or creates its subject, and whether it assigns a field of its subject."""
+    """One encoded event."""
 
     site: int
     data: bytes
-    subject: tuple | None
-    wait: tuple | None
+    subject: tuple | None  # (object type, ID)
+    wait: tuple | None  # the wait it reports: (event, bytes after its code)
     ends: bool
     creates: bool
-    assigns: bool
+    assigns: bool  # whether it assigns a field of its subject
 
 
 class _LevelWaits:
-    """The level form: a model reports a wait in every cycle it holds, and this works out where each begins and ends.
-
-    It takes complete cycles in increasing order. A wait's first report passes on as its begin, and its next reports
-    are left out while it holds, unless an event of a cycle after its begin assigned a field of its subject: then the
-    report is written as the wait's end and a new begin in the same cycle, so that no assignment is lost. A wait ends
-    in the first cycle without its report; its subject's end ends it with no end record.
-    """
+    """Turns a wait's reports in every cycle it holds into its begin and end, by the rules of
+    docs/software/producers.md#waits. A report after an assignment to its subject is written again, as an end and a
+    new begin, so that no assignment is lost."""
 
     def __init__(self):
-        """No open waits."""
         self._open = {}  # by wait: [subject, cycle of its begin, cycle of its last report]
         self._waiting = {}  # by subject: its open waits
         self._assigned = {}  # by subject with open waits: the last cycle an event assigned one of its fields
 
     def ends_before(self, cycle):
-        """Removes the waits whose last report was before cycle - 1, and returns their ends, each (cycle, wait), in
-        increasing order of cycle: each ends in the cycle after its last report, which had none."""
+        """Removes the waits that ended in a cycle before `cycle`, and returns each one's end, (cycle, wait), in order."""
         gone = sorted((w[2] + 1, key) for key, w in self._open.items() if w[2] + 1 < cycle)
         for _, key in gone:
             self._forget(key)
@@ -113,7 +104,6 @@ class _LevelWaits:
         return ends, kept
 
     def _forget(self, key):
-        """Removes the open wait `key`, and its subject's last assignment once the subject has no open waits."""
         subject = self._open.pop(key)[0]
         waits = self._waiting[subject]
         waits.discard(key)
@@ -126,9 +116,7 @@ class Writer:
     """Register all (source class, scope) pairs before opening a trace.
 
     TracedObject sources have model-owned IDs; other TraceSource instances emit
-    subjectless events. The writer keeps no field state and checks none of the
-    rules of objects' lives, which the model guarantees; it keeps only the objects
-    created inside the recording window, the only ones whose events it writes.
+    subjectless events. The model guarantees the rules of objects' lives.
     """
 
     def __init__(
@@ -141,19 +129,11 @@ class Writer:
         ordered=True,
         windowed=False,
     ):
-        """Writes the manifest of `sources`, (class, scope) pairs, and opens the trace.
+        """Writes the manifest of `sources`, (class, scope) pairs, beside the trace and opens the trace.
 
-        The manifest goes in the trace's folder, created if missing, as
-        <design>.eventtrace.json, which makes the folder the run's bundle. The
-        trace, plain ETBF, starts with its header. Its chunks are
-        written once they reach `chunk_bytes`, at the end of a cycle. An `ordered` model records events in
-        cycle order, so each event advances the writer to its cycle; one that is not
-        records events ahead and calls advance(). A `windowed` writer starts with its
-        recording window closed, and writes nothing until the model calls
-        start_window(); without it, the window is open from the first cycle.
-        Raises for a declaration it cannot record, such as a conflicting or
-        duplicate one, a design name that is no file name, a `chunk_bytes` below
-        1, or a path ending in .gz or .zst.
+        A model that records events ahead of their cycle passes `ordered=False` and
+        calls advance(). A `windowed` writer writes nothing until start_window().
+        Raises for a declaration it cannot record or an argument it cannot use.
         """
         if not design or "/" in design:
             raise ValueError(f"design {design!r} must name a file, without a /")
@@ -171,6 +151,14 @@ class Writer:
         self._sites = {}
         schemas, objects, enums = {}, {}, {}
         sites = []
+
+        def add_enum(f):
+            """Adds the enum of field `f`, if it has one, which must agree with any other of its name."""
+            if f.enum:
+                variants = {v.name: v.value for v in f.enum}
+                if enums.setdefault(f.enum.__name__, variants) != variants:
+                    raise ValueError(f"conflicting enum {f.enum.__name__}")
+
         sources = list(sources)
         for cls, scope in sources:
             is_object = issubclass(cls, TracedObject)
@@ -212,14 +200,7 @@ class Writer:
                         raise ValueError(
                             f"unregistered referenced type {f.reference.__name__}"
                         )
-                    if f.enum:
-                        variants = {v.name: v.value for v in f.enum}
-                        if (
-                            f.enum.__name__ in enums
-                            and enums[f.enum.__name__] != variants
-                        ):
-                            raise ValueError(f"conflicting enum {f.enum.__name__}")
-                        enums[f.enum.__name__] = variants
+                    add_enum(f)
                 event_name = name + "." + method_name
                 # A field named after one of the subject's fields assigns it, and the role, a parent's, stays the
                 # object field's. Of the event's own fields, at most one has a role, which fits the event.
@@ -280,11 +261,7 @@ class Writer:
         # Object-only enums must be described even if no event currently carries them.
         for cls, _ in sources:
             for f in getattr(cls, "__eventtrace_fields__", []):
-                if f.enum:
-                    variants = {v.name: v.value for v in f.enum}
-                    if f.enum.__name__ in enums and enums[f.enum.__name__] != variants:
-                        raise ValueError(f"conflicting enum {f.enum.__name__}")
-                    enums[f.enum.__name__] = variants
+                add_enum(f)
         # The recording window, from its first cycle to its last, both written; None until the model gives them. A
         # writer that is not windowed is open from the first cycle.
         self._window_start = None if windowed else 0
@@ -323,12 +300,7 @@ class Writer:
         self._window_ended = False  # whether the window's stop cycle is complete and its chunks written
 
     def _emit(self, source, descriptor, cycle, values):
-        """Encodes one event of `source` and holds it with the events of its cycle.
-
-        The cycle may be any at or after the last that the writer advanced to; the
-        writer holds it until it advances past it. An ordered writer advances to each
-        event's cycle. The event is checked whole before it is held.
-        """
+        """Encodes one event of `source`, checks it whole, and holds it with the events of its cycle."""
         self._check_open()
         cycle = self._cycle(cycle)
         if cycle < self._waterline:
@@ -344,9 +316,6 @@ class Writer:
                 f"unregistered trace source {type(source).__name__} in scope {key[1]!r}"
             )
         site = self._sites[key]
-        # The code, the subject if the event has one, the mask of absent optional
-        # fields if it has any, where bit j stands for its j-th optional field, and
-        # the present values.
         code = varint(site.id + FIRST_SITE_CODE)
         data = bytearray(code)
         subject = None
@@ -376,11 +345,9 @@ class Writer:
         self._last_recorded = cycle if self._last_recorded is None else max(self._last_recorded, cycle)
 
     def advance(self, cycle):
-        """Declares that no event will be recorded before `cycle`.
+        """Declares that no event will be recorded before `cycle`, and appends the cycles before it.
 
-        The writer then writes the cycles before it, which it held until now, and
-        the ends of the waits that no longer hold in them. Raises for a cycle
-        before the last one given.
+        Raises for a cycle before the last one given.
         """
         self._check_open()
         cycle = self._cycle(cycle)
@@ -392,8 +359,7 @@ class Writer:
         self._waterline = cycle
 
     def _complete(self, cycle):
-        """Appends every cycle before `cycle`: the held ones, each after the ends of the cycles before it, then the
-        ends of the cycles after the last held one. Once the window's stop cycle is complete, writes its chunks."""
+        """Appends every cycle before `cycle`. Once the window's stop cycle is complete, ends the trace there."""
         for c in sorted(c for c in self._pending if c < cycle):
             self._ends_before(c)
             # In site order, so that the first site to report a wait in a cycle begins it.
@@ -406,9 +372,8 @@ class Writer:
             self._end_window(stop)
 
     def _keep_recorded(self, cycle, records):
-        """Returns the records of `cycle` that the trace holds: none outside the recording window, and inside it those
-        without a subject and those of the objects created inside it. An object created before the window is left out
-        of the trace, as is the subject of an event that no create event made."""
+        """Returns the records of `cycle` that the trace holds: none outside the recording window, and inside it all
+        but those of the objects not created inside it."""
         if not self._in_window(cycle):
             self._recorded.clear()
             return []
@@ -423,7 +388,7 @@ class Writer:
         return kept
 
     def _ends_before(self, cycle):
-        """Appends the ends that the level form finds before `cycle`, each in a cycle of its own ends."""
+        """Appends the waits' ends in the cycles before `cycle`, which have no events."""
         ends = self._level.ends_before(cycle)
         for c in sorted({c for c, _ in ends}):
             self._add_cycle(c, [key for e, key in ends if e == c], [])
@@ -445,12 +410,9 @@ class Writer:
             raise ValueError("trace writer is closed")
 
     def start_window(self, cycle):
-        """Opens the recording window at `cycle`, the first cycle it writes.
+        """Opens the recording window of a `windowed` writer at `cycle`, the first cycle it writes.
 
-        Only a writer opened with `windowed=True` starts with its window closed, and
-        the window opens once. Raises for a writer that is not windowed, a second
-        start, a start after the window stopped, and a cycle before the waterline,
-        which may already be written.
+        Raises for a call that docs/software/producers.md#recording-window rejects.
         """
         self._check_open()
         cycle = self._window_cycle("start_window", cycle)
@@ -461,11 +423,9 @@ class Writer:
         self._window_start = cycle
 
     def stop_window(self, cycle):
-        """Closes the recording window after `cycle`, the last cycle it writes.
+        """Closes the recording window after `cycle`, the last cycle it writes; it never opens again.
 
-        The window never opens again. Raises for a window that has not started or
-        has stopped, a cycle before the window's start, and a cycle before the
-        waterline, which may already be written.
+        Raises as start_window() does.
         """
         self._check_open()
         cycle = self._window_cycle("stop_window", cycle)
@@ -485,13 +445,8 @@ class Writer:
         return cycle
 
     def _add_cycle(self, cycle, ends, events):
-        """Adds `cycle`, a later cycle than any added, with the waits `ends` ends and its `events`, which
-        _keep_recorded chose, in site order, then recording order.
-
-        The encoder ends the waits, begins the waits of the events from blocking sites, and ends its subjects' waits
-        after an event that ends them; it writes what the recording window holds. Each end names its wait's begin by
-        how many events back it is.
-        """
+        """Adds `cycle`, a later cycle than any added: the ends of the waits `ends`, then `events`, which _keep_recorded
+        chose. Outside the recording window, nothing is written."""
         window = self._in_window(cycle)
         written = []
         for key in ends:
@@ -519,18 +474,11 @@ class Writer:
                 self._write_chunk()
 
     def _in_window(self, cycle):
-        """Whether the recording window holds `cycle`: from its first cycle through its last, both included."""
         start, stop = self._window_start, self._window_stop
         return start is not None and start <= cycle and (stop is None or cycle <= stop)
 
     def _append(self, cycle, payload):
-        """Appends the records of `cycle`, if any, to the chunk.
-
-        The chunk starts at its first cycle, and each later cycle follows a marker
-        with its distance from the one before. A chunk that reaches its size is
-        written. A cycle that would make the chunk's payload pass 4 GiB, the most
-        its header can give, ends the trace after the chunk of the cycles before it.
-        """
+        """Appends the records of `cycle`, if any, to the chunk, which is written once it reaches its size."""
         if not payload:
             return
         marker = b""
@@ -549,7 +497,6 @@ class Writer:
             self._write_chunk()
 
     def _write_chunk(self):
-        """Writes the chunk, if it has records: its first cycle, length, and payload."""
         if self._chunk_cycle is None:
             return
         data = self._chunk_cycle.to_bytes(8, "little")
@@ -559,8 +506,7 @@ class Writer:
         self._write(data)
 
     def _write_last(self, cycle):
-        """Writes the trace's last cycle, `cycle`, as a final empty chunk, after the chunk being built, unless it is
-        the last cycle written; nothing is written after it."""
+        """Ends the trace with its last cycle, `cycle`, as a final empty chunk unless a record of it was written."""
         self._write_chunk()
         if self._last_written is None or cycle > self._last_written:
             self._write(cycle.to_bytes(8, "little") + bytes(4))
@@ -609,10 +555,8 @@ class Writer:
     def close(self):
         """Writes every cycle held and closes the trace; a second call does nothing.
 
-        The trace's last cycle is the later of the last recorded and the one before
-        the last that advance() was given; a wait still open there is left open,
-        and the trace ends with that cycle, as a final empty chunk, when it is after
-        the last cycle written.
+        The trace ends with the later of the last cycle recorded and the one before
+        the last that advance() was given.
         """
         if not self._closed:
             try:
