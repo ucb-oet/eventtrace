@@ -301,6 +301,10 @@ impl<'m, R: Read> Events<'m, R> {
                 });
             };
             self.pos += 1;
+            // The 10th byte holds only bit 63, so any higher bit in it, or a byte after it, passes 64 bits.
+            if shift == 63 && byte > 1 {
+                break;
+            }
             v |= u64::from(byte & 0x7f) << shift;
             if byte & 0x80 == 0 {
                 return Ok(v);
