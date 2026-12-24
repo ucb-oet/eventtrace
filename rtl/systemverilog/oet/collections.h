@@ -80,22 +80,20 @@ class Members {
     return View<T>(std::move(out), label() + ".order_by(...)");
   }
 
-  // The one member; the run stops if there are none or several.
+  // The one member, the first, the last, and member `k` counting from 0; the run stops if there is no such member, or,
+  // for only(), several.
   T& only() const {
     if (list().size() != 1) fail("only found " + std::to_string(list().size()) + " members of " + label() + names());
     return *list().front();
   }
-  // The first member; the run stops if there is none.
   T& head() const {
     if (list().empty()) fail("head found no members of " + label());
     return *list().front();
   }
-  // The last member; the run stops if there is none.
   T& last() const {
     if (list().empty()) fail("last found no members of " + label());
     return *list().back();
   }
-  // Member `k`, counting from 0; the run stops if there are not that many.
   T& at(std::size_t k) const {
     if (k >= list().size())
       fail("at(" + std::to_string(k) + ") found only " + std::to_string(list().size()) + " members of " + label() +
@@ -213,7 +211,6 @@ class QueueOps : public Queries<T, Self> {
 template <class T>
 class Collection : public detail::Queries<T, Collection<T>> {
  public:
-  // Declares the set `name`, registered with the library.
   explicit Collection(const char* name)
       : impl_(detail::make_collection<eventtrace::Collection<T>>({detail::CollectionDecl::Kind::Set, name}, name)) {}
 
@@ -233,11 +230,9 @@ class Collection : public detail::Queries<T, Collection<T>> {
 template <class T>
 class Queue : public detail::QueueOps<T, Queue<T>> {
  public:
-  // Declares the queue `name`, with no bound on its members.
   explicit Queue(const char* name)
       : impl_(detail::make_collection<eventtrace::Queue<T>>({detail::CollectionDecl::Kind::Queue, name}, name,
                                                              std::size_t{0})) {}
-  // Declares the queue `name`, which may hold at most `entries` members at the end of a cycle.
   Queue(const char* name, std::size_t entries)
       : impl_(detail::make_collection<eventtrace::Queue<T>>({detail::CollectionDecl::Kind::Queue, name, entries},
                                                              name, entries)) {}
@@ -260,8 +255,7 @@ class Queue : public detail::QueueOps<T, Queue<T>> {
 template <class T>
 class Rob : public detail::QueueOps<T, Rob<T>> {
  public:
-  // Declares the ROB `name` of at most `entries` members, its keys counting modulo `keys`, which must be at least
-  // `entries`.
+  // `keys` must be at least `entries`.
   Rob(const char* name, std::size_t entries, uint64_t keys)
       : impl_(detail::make_collection<eventtrace::Rob<T>>({detail::CollectionDecl::Kind::Rob, name, entries, keys},
                                                            name, entries, keys)) {}
@@ -290,7 +284,6 @@ class Rob : public detail::QueueOps<T, Rob<T>> {
 template <class T>
 class Map : public detail::Queries<T, Map<T>> {
  public:
-  // Declares the map `name`, with keys from 0 to `entries` - 1.
   Map(const char* name, std::size_t entries)
       : impl_(detail::make_collection<eventtrace::Map<T>>({detail::CollectionDecl::Kind::Map, name, entries}, name,
                                                            entries)) {}

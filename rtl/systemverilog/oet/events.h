@@ -23,7 +23,7 @@ class EventBase {
   const ObjectType& (*subject)() = nullptr;
   Lifecycle lifecycle = Lifecycle::None;
   const ObjectType& (*cause)() = nullptr;  // from oet::by<T>()
-  // A subject field the event lists: its index among the subject's fields, and whether records may leave it out.
+  // A subject field the event lists.
   struct Listed {
     int index;  // among the subject's fields
     bool optional;
@@ -105,13 +105,9 @@ class Event : public detail::EventBase {
   }
 
  private:
-  // oet::create: the event creates its subject.
   void option(detail::CreateTag) { lifecycle = detail::Lifecycle::Create; }
-  // oet::complete: the event completes its subject.
   void option(detail::CompleteTag) { lifecycle = detail::Lifecycle::Complete; }
-  // oet::abort: the event aborts its subject.
   void option(detail::AbortTag) { lifecycle = detail::Lifecycle::Abort; }
-  // oet::by<C>(): records may name an object of type C as their cause.
   template <class C>
   void option(detail::ByTag<C>) {
     cause = &detail::object_type<C>;

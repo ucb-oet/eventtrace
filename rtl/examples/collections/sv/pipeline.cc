@@ -99,7 +99,6 @@ void oet_writeback(unsigned long long cycle, unsigned char pc, unsigned char res
     writeback.emit(i);
   });
 }
-// The oldest instruction retires.
 void oet_retire(unsigned long long cycle) {
   oet::at(cycle, retire_call, [] {
     Instruction& i = active.head();
@@ -107,7 +106,6 @@ void oet_retire(unsigned long long cycle) {
     retire.emit(i);
   });
 }
-// The instruction in execute squashes every younger one.
 void oet_squash(unsigned long long cycle) {
   oet::at(cycle, squash_call, [] {
     Instruction& br = in(Stage::Execute);
@@ -117,7 +115,6 @@ void oet_squash(unsigned long long cycle) {
     }
   });
 }
-// The instruction in decode waits on the one in execute.
 void oet_stall(unsigned long long cycle) {
   oet::at(cycle, stall_call, [] { stall.emit(in(Stage::Decode), oet::blocked(in(Stage::Execute))); });
 }
@@ -162,7 +159,6 @@ void oet_request_issue(unsigned long long cycle) {
     request_issue.emit(r);
   });
 }
-// The oldest request is done and leaves.
 void oet_request_done(unsigned long long cycle) {
   oet::at(cycle, request_done_call, [] {
     Request& r = requests.head();

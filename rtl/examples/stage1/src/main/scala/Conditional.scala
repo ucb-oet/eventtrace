@@ -1,6 +1,4 @@
-/* Stage 1 example: event sites under when/elsewhen/otherwise, in a module instantiated twice, with signed, enum,
- * wide, and Absent fields, at counter edges, and creating objects at two sites of one event; and the entry point that
- * elaborates it with tracing on. */
+/* Stage 1 example: its fixture, and the entry point that elaborates it with tracing on. */
 package eventtrace.examples.stage1
 
 import chisel3._

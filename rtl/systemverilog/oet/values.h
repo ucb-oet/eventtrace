@@ -229,16 +229,11 @@ class Field {
   // Stages the other field's value from before the clock edge, as operator=(const V&) does.
   Field& operator=(const Field& other) { return *this = other.value_; }
 
-  // The value from before the clock edge.
+  // All of these read the value from before the clock edge.
   const V& get() const { return value_; }
-  // Reads as get(), so that a field converts to its value and compares as it does.
   operator const V&() const { return value_; }
-  // Whether the field held a value before the clock edge.
   bool is_set() const { return value_.is_set(); }
-
-  // Compares the value from before the clock edge with `b`, as the value type does.
   friend bool operator==(const Field& a, const V& b) { return a.value_ == b; }
-  // Orders the value from before the clock edge against `b`, as the value type does.
   friend std::partial_ordering operator<=>(const Field& a, const V& b)
     requires detail::Ordered<V>
   {

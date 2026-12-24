@@ -70,10 +70,7 @@ class CollectionBase {
   CollectionBase(unsigned index, const char* name) : index_(index), name_(name) {}
   virtual ~CollectionBase() = default;
 
-  // The collection's position among the design's collections.
   unsigned index() const { return index_; }
-
-  // The collection's name, for messages.
   const char* name() const { return name_; }
 
   // Applies the cycle's staged removals, then its additions, which join in the order they were staged, and checks
@@ -94,13 +91,11 @@ class CollectionBase {
 template <class T>
 class Collection final : public CollectionBase {
  public:
-  // Registers the set with `effects`, which applies its staged changes at the end of each cycle.
   Collection(Effects& effects, unsigned index, const char* name);
 
   // The members before the clock edge, in join order.
   const std::vector<T*>& members() const { return members_; }
 
-  // Removes the cycle's leavers, then appends its joiners in the order they were staged. A set requires nothing more.
   void apply(Runtime&) override {
     for (T* o : removes_) {
       members_.erase(std::find(members_.begin(), members_.end(), o));
@@ -132,7 +127,6 @@ struct Staged {
 template <class T>
 class Queue : public CollectionBase {
  public:
-  // Registers the queue with `effects`, which applies its staged changes at the end of each cycle.
   Queue(Effects& effects, unsigned index, const char* name, std::size_t entries);
 
   // The members before the clock edge, oldest first.
@@ -146,8 +140,6 @@ class Queue : public CollectionBase {
     return std::vector<T*>(members_.end() - static_cast<std::ptrdiff_t>(k), members_.end());
   }
 
-  // Removes the cycle's leavers, as leave does, appends its joiners at the tail in the order they were staged, and
-  // checks the queue's entries.
   void apply(Runtime& rt) override {
     leave(rt);
     for (const Staged<T>& a : adds_) join(a.object, 0);
@@ -222,7 +214,6 @@ class Queue : public CollectionBase {
 
   // Whether o leaves this cycle, by pop, rollback, clear, or dropYoungest.
   bool leaving(const T& o) const {
-    // Whether a staged change is to o.
     const auto is = [&](const Staged<T>& s) { return s.object == &o; };
     return std::any_of(pops_.begin(), pops_.end(), is) || std::any_of(drops_.begin(), drops_.end(), is);
   }
@@ -239,7 +230,6 @@ class Queue : public CollectionBase {
 template <class T>
 class Rob final : public Queue<T> {
  public:
-  // Registers the ROB with `effects`, which applies its staged changes at the end of each cycle.
   Rob(Effects& effects, unsigned index, const char* name, std::size_t entries, uint64_t keys)
       : Queue<T>(effects, index, name, entries), keys_count_(keys) {}
 
@@ -277,9 +267,6 @@ class Rob final : public Queue<T> {
                  static_cast<unsigned long long>(tail), static_cast<unsigned long long>(*next_));
   }
 
-  // Removes the cycle's leavers, as leave does, moving the tail back to the oldest that rollback or clear removed;
-  // then appends each joiner, whose key must be below `keys` and the one the tail allocates next; then checks the
-  // ROB's entries.
   void apply(Runtime& rt) override {
     if (const std::optional<uint64_t> rewind = this->leave(rt)) next_ = *rewind;
     for (const Staged<T>& a : this->adds_) {
@@ -308,7 +295,6 @@ class Rob final : public Queue<T> {
 template <class T>
 class Map final : public CollectionBase {
  public:
-  // Registers the map with `effects`, which applies its staged changes at the end of each cycle.
   Map(Effects& effects, unsigned index, const char* name, std::size_t entries);
 
   // The members before the clock edge, in join order.
@@ -326,7 +312,6 @@ class Map final : public CollectionBase {
     rt.violation(site, "%s has no member with key %llu", name(), static_cast<unsigned long long>(key));
   }
 
-  // Removes the cycle's leavers, then adds each joiner, whose key must be below `entries` and held by no member.
   void apply(Runtime& rt) override {
     for (const Staged<T>& r : removes_) {
       const std::size_t at = static_cast<std::size_t>(std::find(members_.begin(), members_.end(), r.object) -
@@ -579,38 +564,32 @@ const T* value_of(const T& v) {
   return &v;
 }
 
-// a == b, false if either is unset.
 template <class A, class B>
 bool eq(const A& a, const B& b) {
   const auto* x = value_of(a);
   const auto* y = value_of(b);
   return x && y && *x == *y;
 }
-// a != b, true if either is unset.
 template <class A, class B>
 bool ne(const A& a, const B& b) {
   return !eq(a, b);
 }
-// a < b, false if either is unset.
 template <class A, class B>
 bool lt(const A& a, const B& b) {
   const auto* x = value_of(a);
   const auto* y = value_of(b);
   return x && y && *x < *y;
 }
-// a <= b, false if either is unset.
 template <class A, class B>
 bool le(const A& a, const B& b) {
   const auto* x = value_of(a);
   const auto* y = value_of(b);
   return x && y && *x <= *y;
 }
-// a > b, false if either is unset.
 template <class A, class B>
 bool gt(const A& a, const B& b) {
   return lt(b, a);
 }
-// a >= b, false if either is unset.
 template <class A, class B>
 bool ge(const A& a, const B& b) {
   return le(b, a);

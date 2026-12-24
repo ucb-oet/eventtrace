@@ -59,13 +59,8 @@ private[eventtrace] case class FieldLayout(
   /** The field's type; an internal error for an event-local field that [[EventSchema.resolve]] has not typed yet. */
   private def resolved: FieldType = tpe.getOrElse(throw new IllegalStateException(s"field $name has no type yet"))
 
-  /** The type's width in bits. */
   def width: Int = resolved.width
-
-  /** Whether the field is an `SInt`. */
   def signed: Boolean = resolved.signed
-
-  /** The field's enum, for a `ChiselEnum` field. */
   def enumDef: Option[EnumDef] = resolved.enumDef
 
   /** The type's name as diagnostics and comments show it, or `Absent` while the field has no type. */

@@ -22,17 +22,15 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   std::vector<std::string> designs;         // the names OET_DESIGN gives, one in a correct build
 
   // The run.
-  // Opens the trace at `path`, with the recording window's triggers, and writes the manifest in its folder as
-  // <design>.eventtrace.json, which makes the folder the run's bundle; the declarations are final from then on. Only
-  // the first call does anything, and the trace finishes at exit if not before.
+  // Opens the trace as Runtime::open does; the declarations are final from then on. The trace finishes at exit if not
+  // before.
   void open(const char* path, const char* start, const char* stop, const char* chunk_bytes);
   // Writes the cycles complete so far and flushes the file; nothing before the trace opens or after it ends.
   void flush();
   // Handles the last cycle and ends the trace; later calls do nothing.
   void finish();
-  // Whether the trace is open.
   bool recording() const { return runtime_ && runtime_->is_open(); }
-  // The runtime, once the trace is open.
+  // Only once the trace is open.
   eventtrace::Runtime& runtime() { return *runtime_; }
   // Stops the run with `message`, after the running handler's context, through the runtime when the trace is open,
   // so that what was written is flushed.
@@ -82,19 +80,12 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   unsigned site_count() const override { return static_cast<unsigned>(site_events_.size()); }
   // No site carries a payload: a handler emits its records in C++.
   unsigned payload_words(unsigned) const override { return 0; }
-  // The manifest event that `site` records.
   const eventtrace::EventInfo& event(unsigned site) const override { return infos_[site_events_[site].event]; }
-  // Whether `site` is the blocking site of its call index and event, whose records report a wait.
   bool blocks(unsigned site) const override { return site_events_[site].blocks; }
-  // The manifest fields that the event of `site` takes from its subject's fields, which its records assign.
   uint64_t assigns(unsigned site) const override { return assigns_[site_events_[site].event]; }
-  // The declared object types, each with its own ID counter.
   unsigned object_type_count() const override { return static_cast<unsigned>(types.size()); }
-  // The manifest's JSON, built when the trace opens, which the runtime writes beside the trace.
   const char* manifest() const override { return manifest_.c_str(); }
-  // SHA-256 of the manifest, computed when the trace opens.
   const char* manifest_sha256() const override { return sha256_.c_str(); }
-  // The name OET_DESIGN gives, which names the manifest's file; open() checks that there is exactly one.
   const char* design() const override { return designs.empty() ? "" : designs[0].c_str(); }
   // Never called, as no record arrives with a payload; it stops the run.
   void handle(eventtrace::Runtime&, unsigned, const uint32_t*) override;
@@ -108,16 +99,12 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   // sites by name and gives each its manifest fields, checks the rules, numbers the sites, and builds what the
   // recording window's triggers read, the manifest, and its hash.
   void finalize();
-  // Stops the run on a declaration that breaks a rule the compiler cannot check: names, reserved and repeated field
-  // names, field and parent counts, enums sharing a name, lifecycles and causes without a subject, how events list
-  // const fields, call indices, and collection sizes.
+  // Stops the run on a declaration that breaks a rule the compiler cannot check.
   void check_declarations() const;
   // The manifest's JSON, laid out as ManifestGen writes it.
   std::string build_manifest() const;
 
   std::optional<eventtrace::Runtime> runtime_;
-  // A site's event, as its index among the manifest's events, and whether the site's records find the subject
-  // blocked.
   struct SiteEvent {
     unsigned event;  // index among the manifest's events
     bool blocks;
@@ -133,7 +120,6 @@ class Library final : public eventtrace::Sites, public eventtrace::Effects {
   std::string manifest_, sha256_;
 };
 
-// The library, as Library::get() returns it.
 inline Library& library() { return Library::get(); }
 
 // The design's name, as OET_DESIGN gives it, registered when the program starts.

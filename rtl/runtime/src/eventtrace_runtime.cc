@@ -24,7 +24,7 @@ constexpr uint64_t kFirstSiteCode = 4;  // the code of site 0's events; codes 2 
 // The last valid cycle, 2^64 - 2, so that the cycle after any event's, where its effects hold, is a cycle too.
 constexpr uint64_t kLastCycle = ~uint64_t{0} - 1;
 
-// The value of hex digit `c`, or -1 if it is not one.
+// -1 for a character that is no hex digit.
 int hex_digit(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -315,8 +315,6 @@ void Runtime::complete_cycle() {
   CycleEvents events = writer_.take_cycle();
   // The waits that ended in the cycles since the last one with records, which the window holds as it stood then.
   ends_before(cycle_);
-  // Whether t has fired by this cycle: a cycle trigger once its cycle is reached, an event trigger if one of this
-  // cycle's events matched it.
   const auto fires = [this](const Trigger& t) {
     return t.mode == Trigger::Mode::Cycle ? cycle_ >= t.cycle : t.hit;
   };
@@ -342,7 +340,6 @@ void Runtime::complete_cycle() {
   handlers_.clear();
 }
 
-// A chunk's header is its first cycle and its payload's length, 8 and 4 bytes.
 void Runtime::ends_before(uint64_t cycle) {
   const auto ends = level_.ends_before(cycle);
   for (std::size_t at = 0; at < ends.size();) {
@@ -404,7 +401,6 @@ void Runtime::append(uint64_t cycle, bool window, const std::vector<std::string>
     waiting_.erase(waits);
   }
   if (!window || payload.empty()) return;
-  // A chunk starts at its first cycle; each later cycle follows a marker with its distance from the one before.
   std::string marker;
   if (!chunk_.empty()) {
     TraceWriter::put_varint(marker, kCycleCode);
@@ -449,7 +445,6 @@ void Runtime::io_error(int error) const {
   fail("cannot write the trace %s: %s", path_.c_str(), std::strerror(error));
 }
 
-// Matches events against only the event triggers that can still fire.
 void Runtime::watch() {
   writer_.watching_.clear();
   if (window_ == Window::Waiting && start_.mode == Trigger::Mode::Event) writer_.watching_.push_back(&start_);

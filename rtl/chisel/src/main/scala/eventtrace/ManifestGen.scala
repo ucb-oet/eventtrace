@@ -2,18 +2,8 @@
  * reading its traces needs. */
 package eventtrace
 
-/** Generates the manifest for tools outside the simulator: what consumers see.
-  *
-  * It lists each event name, with its lifecycle (`create`, `complete`, or `abort`) and its fields, sorted by name;
-  * each object type and its fields, in declaration order, each with its property, `const`, `setOnce`, or `mutable`;
-  * each enum that a field uses, with its variants; and a sites table mapping each site ID, which every record
-  * carries, to its event name, Chisel instance path, and source location, and marking the sites that find their
-  * subject blocked. A field that names the object one came from, aborted it, or blocks it has a `role`, and an event
-  * field that assigns its subject's field of the same name has `"assigns": true`. Payload bit
-  * layouts are internal and left out.
-  *
-  * Unlike the generated C++, the manifest describes the design rather than being compiled into the simulator, so it
-  * does not travel through firtool; see [[EventTrace.manifest]].
+/** Generates the manifest that docs/formats.md describes. Unlike the generated C++, it is not compiled into the
+  * simulator, so it does not travel through firtool; see [[EventTrace.manifest]].
   */
 private[eventtrace] object ManifestGen {
 
