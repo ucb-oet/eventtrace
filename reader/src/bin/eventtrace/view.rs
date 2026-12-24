@@ -1,35 +1,5 @@
 //! A design's view: a small JSON file giving how to draw its objects and plot its counters, beyond what the manifest
-//! says. Which end of an object is normal, which field names its parent, and which events find it blocked come from
-//! the manifest. A view file is one view, as in
-//!
-//!   {"tracks": "stage", "label": "pc", "hide": ["retire"],
-//!    "disassemble": {"bits": "bits", "pc": "pc", "isa": "rv32i"}}
-//!
-//! or a list of views, one per object type to draw, in the order the viewer offers the types, and counters, as in
-//!
-//!   [{"object": "instruction", "tracks": "stage", "label": "pc"},
-//!    {"object": "fetch", "tracks": "stage", "label": "pc"},
-//!    {"counter": "Registers.write", "value": "value", "keys": ["index"]}]
-//!
-//! A counter is an event without a subject, whose field `value` Perfetto plots on a track for each value of its `keys`
-//! fields, within the scope of the site that records it; neither may be an optional field. The waterfall does not draw
-//! counters. A file may also be one counter, or a list of counters only, for a design without objects.
-//!
-//! - object: the object type to draw. A single view may leave it out when the manifest has only one type.
-//! - tracks, optional: the object's field whose value is its stage, or in Perfetto its track, which the event fields
-//!   the manifest marks `assigns` change. An enum field's stages follow its variants' order, then the values seen that
-//!   no variant has. Without it, each object stays in the stage it starts in all its life.
-//! - label, optional: the field, or list of fields, labelling each object; by default, in Perfetto, its ID.
-//! - hide, optional: in Perfetto, events of the object neither marked nor drawing arrows. Their waits are still drawn.
-//! - disassemble, optional: the fields holding an instruction and its PC, and either `isa`, a RISC-V core's ISA string,
-//!   of which only XLEN and the C extension change decoding, or `command`, a program and its arguments that
-//!   disassemble another instruction set, as described in docs/reader.md. Each object's label is followed by the
-//!   instruction, a RISC-V one with a PC-relative target made absolute, as in "0x80000000  j 0x80000050".
-//! - created_in, optional: for create events of the object, the stage it starts in, from the event's cycle until its
-//!   first stage change takes effect: a variant name for an enum tracks field, as in {"decode": "Decode"}, or a number
-//!   for another; it needs `tracks`. An object whose create event it does not name starts in the stage `created`.
-//! - focus, optional: true for the object type in focus when a waterfall file opens, drawn in full, such as
-//!   instruction. At most one view may set it; without one, the first type is in focus.
+//! says, as docs/reader.md#view-files describes.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -94,8 +64,7 @@ impl Labels {
     }
 }
 
-/// The `disassemble` entry: the fields holding an instruction's bits and its PC, and what decodes them: a RISC-V
-/// core's ISA string, or a command. A view gives one of the two.
+/// The `disassemble` entry, which gives one of `isa` and `command`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Disassemble {
@@ -105,7 +74,7 @@ pub struct Disassemble {
     pub command: Option<Vec<String>>,
 }
 
-/// A counter as the view file writes it: its event, the field holding its value, and its key fields.
+/// A counter as the view file writes it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WrittenCounter {
@@ -115,8 +84,7 @@ struct WrittenCounter {
     keys: Vec<String>,
 }
 
-/// A counter to plot: its event, as an index into the manifest's events, which has no subject; the field holding its
-/// value; and its key fields, whose values, with the scope of the site that records it, pick its track.
+/// A counter to plot, its event as an index into the manifest's events.
 pub struct Counter {
     pub event: usize,
     pub value: String,
@@ -209,9 +177,7 @@ fn check_counter(w: WrittenCounter, manifest: &Manifest) -> Result<Counter> {
 }
 
 impl Written {
-    /// The view, drawing `object`: the type the file names, or the manifest's only one. Fails for an object type with
-    /// no events, a tracks field that no event of the type assigns, or a create stage that is not a create event's,
-    /// or not a value of the tracks field.
+    /// The view, drawing `object`: the type the file names, or the manifest's only one.
     fn into_view(self, object: String, manifest: &Manifest) -> Result<View> {
         if !manifest.events.iter().any(|e| e.subject.as_deref() == Some(object.as_str())) {
             return Err(Error(format!("the view draws {object}, which no event of the manifest has as its subject")));

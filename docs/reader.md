@@ -21,11 +21,8 @@ A bundle must hold exactly one manifest, `*.eventtrace.json`, and one trace, `*.
 other files, such as converted ones, may sit beside them. In place of `<bundle>`, a command also takes the manifest and
 the trace as two paths, `<manifest> <trace>`, and the trace may then be a named pipe. Plain, gzip, and zstd traces are
 told apart by their bytes, not their names. The reader refuses the traces that [the format](formats.md#the-trace)
-says a reader refuses, such as one whose header names a different manifest, or one that breaks [objects'
-lives](formats.md#objects-lives): a create whose ID is not above its type's latest, or another event on an object that
-is not live, never created in the trace, ended before the event's cycle, or created in it. It prints the events before
-the error, then exits with failure. It refuses a manifest that breaks a rule of [the manifest](formats.md#the-manifest)
-before reading any record.
+says a reader refuses, after printing the events before the error, and a manifest that breaks a rule of
+[the manifest](formats.md#the-manifest), before reading any record.
 
 ## Text output
 
@@ -157,6 +154,4 @@ create event's fields marked `assigns` but the stage, for every producer.
 
 An object's blocked cycles are those that any of its [waits](formats.md#waits) holds, whatever its stage. Each run of
 them within a stage starts a display segment of that stage, whose `held` counts the run; the cycles after it, up to
-the next run or stage, are not held. A stage change neither ends a wait nor counts as blocked unless a wait holds
-there, and a wait still open when the trace ends is held through its last cycle. The waterfall format stays at
-version 1, so existing viewers read these files without an update.
+the next run or stage, are not held.

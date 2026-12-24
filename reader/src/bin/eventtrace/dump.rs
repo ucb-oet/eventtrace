@@ -1,5 +1,4 @@
-//! `eventtrace dump`: prints a trace as text to standard output, one line per event and per wait's end, and its last
-//! cycle when a final empty chunk gives it, as `text::write_line`, `text::write_end`, and `text::write_last` write them.
+//! `eventtrace dump`: prints a trace as text to standard output, one line per record.
 
 use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::PathBuf;
@@ -9,7 +8,6 @@ use eventtrace_reader::{Events, Manifest, Record, Result, Waits, text};
 
 use crate::{bundle, output};
 
-/// The arguments of `eventtrace dump`: the trace to print, in a bundle or with its manifest.
 #[derive(clap::Args)]
 pub struct Args {
     /// A bundle, the folder of one run holding its design's manifest and its trace; or the manifest, then the trace,
@@ -18,8 +16,6 @@ pub struct Args {
     inputs: Vec<PathBuf>,
 }
 
-/// Prints every event and every wait's end of the trace, then its last cycle if a final empty chunk gives it, to
-/// standard output.
 pub fn run(args: Args) -> Result<()> {
     let (manifest, trace) = bundle::inputs(&args.inputs)?;
     let manifest = Manifest::load(&manifest)?;

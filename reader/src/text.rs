@@ -1,15 +1,4 @@
-//! Events and field values as text, the same in every output. An event is one line of the dump: its cycle, IDs, name,
-//! subject, and present fields, as in
-//!
-//!   eventtrace cycle=399 event_id=0 site_id=1 instruction.decode subject=instruction#0 bits=0x00000517 pc=0x00010000 stage=Decode
-//!
-//! a wait's end is one line naming the event that began it:
-//!
-//!   eventtrace cycle=7 end begin_id=12 instruction.stall subject=instruction#3
-//!
-//! and the trace's last cycle, when a final empty chunk gives it, is the last line:
-//!
-//!   eventtrace cycle=1000 last
+//! Events and field values as text, the same in every output, as docs/reader.md#text-output describes.
 
 use std::fmt;
 use std::io::{self, Write};
@@ -17,14 +6,11 @@ use std::io::{self, Write};
 use crate::manifest::{FieldSchema, FieldType, Manifest};
 use crate::trace::{Event, Value};
 
-/// A field's value as text: an enum by variant name, or as `enum(value)` for a value it does not name, an object ID as
-/// `type#id`, a UInt wider than 16 bits, such as an address, in hex padded to its width, and any other number in
-/// decimal.
+/// A field's value as text.
 pub fn value<'m>(manifest: &'m Manifest, field: &'m FieldSchema, value: Value) -> impl fmt::Display + 'm {
     Text { manifest, field, value }
 }
 
-/// A field's value, displayed as `value` describes.
 struct Text<'m> {
     manifest: &'m Manifest,
     field: &'m FieldSchema,
@@ -32,7 +18,6 @@ struct Text<'m> {
 }
 
 impl fmt::Display for Text<'_> {
-    /// Writes the value as text, by its field's type.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let field = self.field;
         match (field.ty, self.value) {
@@ -70,8 +55,7 @@ pub fn write_last(cycle: u64, out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "eventtrace cycle={cycle} last")
 }
 
-/// Writes the end of the wait that `begin` began, at cycle `cycle`, as one line of the dump: the begin's event ID,
-/// event, and subject.
+/// Writes the end of the wait that `begin` began, at cycle `cycle`, as one line of the dump.
 pub fn write_end(manifest: &Manifest, cycle: u64, begin: &Event, out: &mut impl Write) -> io::Result<()> {
     let schema = &manifest.events[begin.event];
     write!(out, "eventtrace cycle={cycle} end begin_id={} {}", begin.event_id, schema.name)?;

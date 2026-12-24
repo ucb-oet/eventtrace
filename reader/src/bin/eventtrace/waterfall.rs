@@ -1,19 +1,6 @@
-//! `eventtrace waterfall`: converts a trace into a waterfall file for the illilouette viewer, one row per object, with
-//! its stages, label, how it ended, and its events, all already derived, so the viewer applies none of the trace's
-//! rules. The file is illilouette's waterfall.proto, of which proto/waterfall.proto is a copy.
-//!
-//! The view, as `view.rs` describes it, gives each object type to draw, in the order the viewer offers them, with the
-//! field whose value is an object's stage, its label, the instruction to disassemble, the event that ends an object
-//! normally, and the field naming its parent. Rows are in parent order: objects in the order they were created, each
-//! followed by its children, the objects naming it as their parent, in the same order. An object whose parent is not
-//! in the file, such as one created before a recording window, is a root. An object set to a stage at cycle c is in it
-//! from cycle c+1, and one destroyed at cycle c leaves after cycle c. An object created at cycle c starts in c, in the
-//! stage the view gives its create event, else in `created`, the type's first stage, until its first stage change
-//! takes effect; setting the stage it is already in starts no new segment. A type's other stages are its tracks
-//! field's: an enum's variants, then the values seen that no variant has, or every value seen, in numeric order. An
-//! object's blocked cycles are those that any of its waits holds, whatever its stage; each run of them within a stage
-//! segment starts a display segment of that stage, whose `held` counts the run. A row's fields are the object's
-//! fields as its create event assigned them, but the stage.
+//! `eventtrace waterfall`: converts a trace into the waterfall file that docs/reader.md#waterfall describes, with
+//! everything already derived, so that the viewer applies none of the trace's rules. An object whose parent is not in
+//! the file, such as one created before a recording window, is a root.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -67,8 +54,6 @@ impl Texts {
     }
 }
 
-/// The arguments of `eventtrace waterfall`: the view, the trace in a bundle or with its manifest, and the file to
-/// write.
 #[derive(clap::Args)]
 pub struct Args {
     /// The design's view, a JSON file described in docs/reader.md
@@ -114,8 +99,6 @@ struct Origin<'a> {
     known: HashMap<&'a str, (&'a FieldSchema, Value)>,
 }
 
-/// Converts `events` into one waterfall message titled `title`, written to `out`: the manifest's sites, a type per
-/// view, and a row per object drawn, in parent order, with its stages, events, fields, and label.
 fn convert<W: Write>(
     views: &[View],
     manifest: &Manifest,
@@ -171,8 +154,6 @@ fn convert<W: Write>(
     let mut drawn: IndexMap<&str, Drawn> = IndexMap::new();
     for (index, view) in views.iter().enumerate() {
         let object = view.object.as_str();
-        // Stages: first `created`, if some object of the type starts in it; then, of the tracks field, an enum's
-        // variants in their order and the values seen that no variant has, or every value seen, in numeric order.
         let mut stage_values: Vec<Option<Value>> = Vec::new();
         if view.uses_created(manifest) {
             stage_values.push(None);
@@ -236,7 +217,6 @@ fn convert<W: Write>(
         let lifecycle = schema.lifecycle;
         let mut event = pb::Event { cycle: e.cycle, site: e.site_id, ..Default::default() };
         if lifecycle == Some(Lifecycle::Create) {
-            // Every object starts, in its create cycle, in the stage the view gives its create event, else `created`.
             let stage = d.stage_of[&d.view.start(schema.short_name())];
             row.segments.push(pb::Segment { from: e.cycle, stage, ..Default::default() });
         }
@@ -250,13 +230,10 @@ fn convert<W: Write>(
             // Every value the trace assigns is a stage, those of no variant included.
             let stage = d.stage_of[&Some(value)];
             event.effect = Some(Effect::Enters(stage));
-            // A create cycle's segment in the same stage continues into the next cycle.
-            if row.segments.last().is_none_or(|s| s.from != e.cycle || s.stage != stage) {
-                if let Some(last) = row.segments.last_mut().filter(|s| s.from == e.cycle + 1) {
-                    last.stage = stage;
-                } else {
-                    row.segments.push(pb::Segment { from: e.cycle + 1, stage, ..Default::default() });
-                }
+            if let Some(last) = row.segments.last_mut().filter(|s| s.from == e.cycle + 1) {
+                last.stage = stage;
+            } else {
+                row.segments.push(pb::Segment { from: e.cycle + 1, stage, ..Default::default() });
             }
         } else {
             event.effect = Some(Effect::Observes(true));
@@ -337,8 +314,7 @@ fn convert<W: Write>(
                 segments.push(segment);
             }
         }
-        // Each run of blocked cycles within a stage segment starts a display segment of the same stage, whose held
-        // prefix is the run; the cycles after it, up to the next run or stage, are not held.
+        // Each run of blocked cycles within a stage starts a display segment of that stage.
         let runs = blocked.get(key).map(Vec::as_slice).unwrap_or_default();
         let mut displayed = Vec::new();
         for (i, segment) in segments.iter().enumerate() {

@@ -1,7 +1,4 @@
-//! The manifest, which the frontend writes at elaboration: each event with its subject, lifecycle, and fields, each
-//! object type with its fields and their properties, each enum, and each site, marking those whose records begin
-//! waits. A field naming the object one came from, aborted it, or blocks it has a role. `load` refuses a manifest that
-//! breaks a rule of docs/formats.md.
+//! The manifest, as docs/formats.md describes it. `load` refuses one that breaks a rule stated there.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -25,14 +22,11 @@ fn sorted_and_unique<'a>(names: impl Iterator<Item = &'a str>, what: &str) -> st
     }
 }
 
-/// Fails unless each of `names`, the field names of `what`, appears once.
-fn unique<'a>(names: impl Iterator<Item = &'a str>, what: &str) -> std::result::Result<(), String> {
+/// The first name, in order, that appears twice in `names`.
+fn duplicate<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let mut names: Vec<&str> = names.collect();
     names.sort_unstable();
-    match names.windows(2).find(|pair| pair[0] == pair[1]) {
-        Some(pair) => Err(format!("{what} has two fields named {}", pair[0])),
-        None => Ok(()),
-    }
+    names.windows(2).find(|pair| pair[0] == pair[1]).map(|pair| pair[0])
 }
 
 /// A design's manifest as `load` reads it, with the hash and lookups that `load` derives from it.
@@ -191,9 +185,6 @@ pub struct Site {
 }
 
 impl Manifest {
-    /// Reads the manifest at `path`, hashing its bytes and indexing its sites and enums. Fails if the file cannot be
-    /// read, is not a manifest, lists its sites other than numbered from 0 in ID order, has a site emitting an event it
-    /// does not list, or breaks another rule that `check` checks.
     pub fn load(path: &Path) -> Result<Manifest> {
         let bytes = std::fs::read(path).map_err(|e| Error(format!("cannot read {}: {e}", path.display())))?;
         let mut manifest: Manifest = serde_json::from_slice(&bytes)
@@ -230,14 +221,14 @@ impl Manifest {
     fn check(&self) -> std::result::Result<(), String> {
         sorted_and_unique(self.events.iter().map(|e| e.name.as_str()), "events")?;
         sorted_and_unique(self.objects.iter().map(|o| o.name.as_str()), "object types")?;
-        let mut enums: Vec<&str> = self.enums.iter().map(|e| e.name.as_str()).collect();
-        enums.sort_unstable();
-        if let Some(pair) = enums.windows(2).find(|pair| pair[0] == pair[1]) {
-            return Err(format!("two enums are named {}", pair[0]));
+        if let Some(name) = duplicate(self.enums.iter().map(|e| e.name.as_str())) {
+            return Err(format!("two enums are named {name}"));
         }
         for o in &self.objects {
             let what = format!("object type {}", o.name);
-            unique(o.fields.iter().map(|f| f.name.as_str()), &what)?;
+            if let Some(name) = duplicate(o.fields.iter().map(|f| f.name.as_str())) {
+                return Err(format!("{what} has two fields named {name}"));
+            }
             for f in &o.fields {
                 self.check_field(f, &format!("{what}'s field {}", f.name))?;
                 if f.role.is_some_and(|role| role != Role::Parent) {
@@ -316,9 +307,7 @@ impl Manifest {
         Ok(())
     }
 
-    /// Checks a field of an event or an object type, described as `what`: not a reserved name, and its type with what
-    /// it needs: a width from 1 to 64 bits, but none for an `Id`, which names a listed object type, and a listed enum
-    /// for an `Enum`. Only an `Id` field has a role.
+    /// Checks a field of an event or an object type, described as `what`, on its own.
     fn check_field(&self, f: &FieldSchema, what: &str) -> std::result::Result<(), String> {
         if RESERVED_FIELD_NAMES.contains(&f.name.as_str()) {
             return Err(format!("{what} has a name every record already has ({})", RESERVED_FIELD_NAMES.join(", ")));

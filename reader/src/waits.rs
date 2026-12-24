@@ -81,11 +81,6 @@ impl<'m> Waits<'m> {
         ended
     }
 
-    /// The waits still open, by their begins, in the order they began.
-    pub fn open(&self) -> impl Iterator<Item = &Event> {
-        self.open.values()
-    }
-
     /// Ends the trace: the subjects its last cycle ended end their waits, and every other open wait holds through
     /// that cycle. Returns those waits.
     pub fn finish(mut self) -> Vec<Wait> {
