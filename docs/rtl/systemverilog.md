@@ -24,6 +24,9 @@ a set, and `rtl/examples/structures/sv` covers queues, ROBs, and maps.
   module that calls uses it once; only the first open counts. The module may call `oet_flush()` to write the cycles
   complete so far, as `eventtrace_flush` does for Chisel. Without `OET_ENABLE`, it is nothing.
 
+A trace has one clock, as in Chisel OET: give every `` `OET_SETUP `` the same clock, since modules on different clocks
+count different edges, and their cycles cannot be compared.
+
 The design's own DPI imports go inside `` `ifdef OET_ENABLE ``, so that a build without it compiles nothing of the
 trace and has no DPI symbols. Here is a counter that records a tick every eighth cycle:
 

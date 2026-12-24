@@ -14,6 +14,10 @@ import eventtrace.Utils                // only for the edge helpers
 Each annotation is a *site*. A site emits its event on every clock edge at which the `when` conditions around it hold,
 as a `printf` would. Like a `printf`, it emits nothing while its module's reset is held.
 
+A trace has one clock: a cycle is an edge of the clock that every site runs on, counted from the start of the
+simulation, not from reset. Put every site of a design on the same clock; sites on different clocks count different
+edges, and their cycles cannot be compared.
+
 ## Events
 
 `EventTrace.event` emits an event with no subject. Its block captures the event's fields:

@@ -14,14 +14,16 @@ the trace or converts it into views for [Perfetto](https://ui.perfetto.dev) or t
 
 - **Event.** A named record that a site emits at a cycle, such as on every clock edge at which a Chisel annotation's
   `when` conditions hold. An event has fields: values it captures, such as a cause or an address.
-- **Site.** One place in the code that emits an event, such as one annotation. Several sites may emit the same event
-  name, for example a retire in two different places; they then must declare the same fields.
+- **Site.** Where an event comes from. In an RTL design, a site is one annotation in one instance of its module; in a
+  software model, one event recorded under one scope, a name the model gives for where in it the event happens, such
+  as `"core0"`, which stands for an instance path. Several sites may emit the same event name, for example a retire in
+  two different places; they then must declare the same fields.
 - **Object.** Something with a lifetime, such as an instruction or a fetch packet. An object has a type, declared as
   a class, and an ID that is unique within its type and never used again, each higher than the IDs created before it:
   the RTL runtime counts IDs from 0, and a software model supplies its own. A create event starts its life, later
-  events change its fields, and an event ends it, either normally,
-  having completed its work, or by aborting it. An object's fields are `const` (set when it is created), `setOnce`,
-  or `mutable`.
+  events change its fields, and an event ends it, either normally, having completed its work, or by aborting it. In
+  an RTL design, each field also has a property, `const` (set when it is created), `setOnce`, or `mutable`, which the
+  RTL implementations check; it is not part of what a trace means.
 - **Subject.** The object an event is about. An event without a subject records values only.
 - **Collection.** A set of live objects, in the order they joined it. Queries over a collection find the object an
   event acts on, such as "the instruction in Execute" or "the oldest instruction". Only the RTL implementations have
