@@ -133,6 +133,38 @@ class Fixed(TracedObject):
         def go(self, cycle: int): ...
 
 
+@object_type(name="uop")
+class Uop(TracedObject):
+    """An object whose stage, `phase`, is a number rather than an enum, and whose create event blocks."""
+
+    id: Identity[U64]
+    slot: Field[U32]
+    phase: Extra[U32]
+
+    def __init__(self, id, slot, writer):
+        self.id, self.slot = id, slot
+        self.bind_trace(writer, scope="core")
+
+    class et(Events):
+        @event(lifecycle=Lifecycle.CREATE, blocks=True)
+        def make(self, cycle: int, slot: U32, cause: U32): ...
+
+        @event
+        def move(self, cycle: int, phase: U32): ...
+
+        @event(blocks=True)
+        def wait(self, cycle: int): ...
+
+        @event(lifecycle=Lifecycle.COMPLETE)
+        def done(self, cycle: int): ...
+
+
+class Probe(TraceSource):
+    class et(Events):
+        @event
+        def reading(self, cycle: int, value: U32, lane: U32 | None = None): ...
+
+
 def chunk_cycles(trace):
     """The first cycle of each chunk of `trace`, which, written with a chunk size of 1, is each cycle's."""
     cycles, pos = [], 40
@@ -847,6 +879,113 @@ class SDKTests(unittest.TestCase):
                 [(1, 0, 0), (3, 2, 0), (15, 2, 6)],
             ],
         )
+
+    def convert(self, command, view, writer):
+        """Converts `writer`'s recording with `view`, a view file's JSON, by `command`, and returns the output decoded
+        as text by protoc, or the reader's error as a CalledProcessError."""
+        path = self.root / f"{command}.view.json"
+        path.write_text(json.dumps(view))
+        output = self.root / f"out.{command}"
+        subprocess.run(
+            [self.binary, command, str(path), str(writer.manifest_path), str(writer.path), str(output)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        message = {"waterfall": "illilouette.Waterfall", "perfetto": "perfetto.protos.Trace"}[command]
+        protos = Path(__file__).resolve().parents[3] / "proto"
+        return subprocess.check_output(
+            ["protoc", f"--decode={message}", f"--proto_path={protos}", f"{command}.proto"],
+            input=output.read_bytes(),
+        ).decode()
+
+    @staticmethod
+    def waterfall_rows(decoded):
+        """Each row of a decoded waterfall file: its segments as (from, stage, held), and its field names."""
+        rows = []
+        for row in re.findall(r"^rows \{\n(.*?)^\}", decoded, re.MULTILINE | re.DOTALL):
+            segments = [
+                tuple(int(dict(re.findall(r"(from|stage|held): (\d+)", body)).get(f, 0)) for f in ("from", "stage", "held"))
+                for body in re.findall(r"^  segments \{\n(.*?)^  \}", row, re.MULTILINE | re.DOTALL)
+            ]
+            fields = re.findall(r"^  fields \{\n    name: (\d+)", row, re.MULTILINE)
+            rows.append((segments, [int(f) for f in fields]))
+        return rows
+
+    @staticmethod
+    def waterfall_texts(decoded):
+        """A decoded waterfall file's text table, and its types' stages as texts."""
+        strings = [json.loads(s) for s in re.findall(r'^strings: (".*")$', decoded, re.MULTILINE)]
+        stages = [
+            [strings[int(i)] for i in re.findall(r"stages: (\d+)", body)]
+            for body in re.findall(r"^types \{\n(.*?)^\}", decoded, re.MULTILINE | re.DOTALL)
+        ]
+        return strings, stages
+
+    def test_views_draw_every_wait_and_the_create_events_assignments(self):
+        if not self.binary or not shutil.which("protoc"):
+            self.skipTest("set EVENTTRACE_BIN and install protoc for converter checks")
+        writer = Writer(self.root / "run.etbf", design="core", sources=[(Uop, "core")])
+        u = Uop(1, 3, writer)
+        u.et.make(1, cause=9)  # blocked in its create cycle
+        u.et.wait(2)
+        u.et.wait(3)  # blocked before its first stage, which holds from 4
+        u.et.move(3, phase=5)
+        u.et.move(6, phase=5)  # the stage it is already in
+        u.et.move(8, phase=7)
+        u.et.done(10)
+        writer.close()
+        # The waterfall: the uop starts in `created`, where its waits from cycle 1 to 3 show; reassigning phase 5
+        # changes no segment; the row's fields are those make assigned, slot but not the captured cause.
+        decoded = self.convert("waterfall", {"object": "uop", "tracks": "phase", "label": "slot"}, writer)
+        strings, stages = self.waterfall_texts(decoded)
+        self.assertEqual(stages, [["created", "0x00000005", "0x00000007"]])  # a 32-bit UInt is shown in hex
+        [(segments, fields)] = self.waterfall_rows(decoded)
+        self.assertEqual(segments, [(1, 0, 3), (4, 1, 0), (9, 2, 0)])
+        self.assertEqual([strings[f] for f in fields], ["slot"])
+        # created_in names the start stage by a number, for a field that is not an enum.
+        decoded = self.convert("waterfall", {"object": "uop", "tracks": "phase", "created_in": {"make": 2}}, writer)
+        self.assertEqual(self.waterfall_texts(decoded)[1], [["0x00000002", "0x00000005", "0x00000007"]])
+        self.assertEqual(self.waterfall_rows(decoded)[0][0], [(1, 0, 3), (4, 1, 0), (9, 2, 0)])
+        # Without tracks, the uop stays in `created` all its life.
+        decoded = self.convert("waterfall", {"object": "uop"}, writer)
+        self.assertEqual(self.waterfall_texts(decoded)[1], [["created"]])
+        self.assertEqual(self.waterfall_rows(decoded)[0][0], [(1, 0, 3)])
+        # Perfetto: a `created` track; the hidden wait event still draws its wait; the reassignment is a mark.
+        decoded = self.convert("perfetto", {"object": "uop", "tracks": "phase", "hide": ["wait"]}, writer)
+        self.assertIn('name: "created"', decoded)
+        begins = re.findall(r'type: TYPE_SLICE_BEGIN\n.*?name: "(\w+)', decoded, re.DOTALL)
+        self.assertIn("wait", begins)
+        self.assertIn("make", begins)
+        self.assertEqual(len(re.findall(r'type: TYPE_INSTANT\n(?:.*\n)*?\s*name: "move"', decoded)), 1)
+        self.assertEqual(decoded.count("TYPE_SLICE_BEGIN"), decoded.count("TYPE_SLICE_END"))
+        # created_in needs tracks.
+        with self.assertRaises(subprocess.CalledProcessError) as refused:
+            self.convert("waterfall", {"object": "uop", "created_in": {"make": 2}}, writer)
+        self.assertIn("names no tracks field", refused.exception.stderr)
+
+    def test_a_counter_with_an_optional_field_is_refused(self):
+        if not self.binary or not shutil.which("protoc"):
+            self.skipTest("set EVENTTRACE_BIN and install protoc for converter checks")
+        with Writer(self.root / "run.etbf", design="core", sources=[(Probe, "core")]) as writer:
+            Probe().bind_trace(writer, scope="core").et.reading(1, 7)
+        with self.assertRaises(subprocess.CalledProcessError) as refused:
+            self.convert("perfetto", {"counter": "Probe.reading", "value": "value", "keys": ["lane"]}, writer)
+        self.assertIn("field lane is optional", refused.exception.stderr)
+        self.assertIn("counter_value: 7", self.convert("perfetto", {"counter": "Probe.reading", "value": "value"}, writer))
+
+    @unittest.skipIf(__debug__, "run the tests with python -O, which writes a value no variant has")
+    def test_the_waterfall_shows_a_stage_no_variant_has(self):
+        if not self.binary or not shutil.which("protoc"):
+            self.skipTest("set EVENTTRACE_BIN and install protoc for converter checks")
+        with self.writer() as writer:
+            a = Instruction(1, 0x100, writer)
+            a.et.fetch(1)
+            a.et.issue(2, location=3)  # fits Location's 2 bits, but no variant has it
+            a.et.complete(4)
+        decoded = self.convert("waterfall", {"object": "instruction", "tracks": "location"}, writer)
+        self.assertEqual(self.waterfall_texts(decoded)[1], [["created", "Fetch", "S1", "Execute", "Location(3)"]])
+        self.assertEqual(self.waterfall_rows(decoded)[0][0], [(1, 0, 0), (2, 1, 0), (3, 4, 0)])
 
     def test_small_chunks_read_back_whole(self):
         if not self.binary:

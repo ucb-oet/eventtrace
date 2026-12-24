@@ -3,20 +3,21 @@
 //!
 //! The view, as `view.rs` describes it, gives each object type to draw, the field whose values are its tracks, and
 //! how to label its slices; each type's tracks form one group, in the view's order. Every field an object's create
-//! event sets, but the track, becomes an argument of its slices. An object's events that neither create it nor carry
-//! the track field, less those the view hides, are marked at their cycle on the subject's track. An Id field naming an
-//! object of a type drawn, in any event the view does not hide, draws an arrow from a mark on that object's track,
-//! such as "stall of instruction#13" on its blocker's, to the event's mark, or, for an event not marked, to the slice
-//! it or its wait begins.
+//! event sets, but the track, becomes an argument of its slices. An object's events that neither create it nor assign
+//! the track field, less those the view hides, are marked at their cycle on the subject's track, and so is a shown
+//! event that sets the stage the object is already in. An Id field naming an object of a type drawn, in any event the
+//! view does not hide, draws an arrow from a mark on that object's track, such as "stall of instruction#13" on its
+//! blocker's, to the event's mark, or, for an event not marked, to the slice it or its wait begins.
 //!
 //! An object set to a value at cycle c holds it from cycle c+1, and leaves it at the cycle after the event that moves
-//! or destroys it. An object created at cycle c holds, in c, the value the view gives its create event, if any, which
-//! the value it enters continues when the two are the same; the create event's arrows end at that slice. Time is one
-//! nanosecond per cycle, so Perfetto's time axis reads in cycles. Objects that hold one value at the same time get
-//! lanes: a track gains a sibling while they overlap.
+//! or destroys it. An object created at cycle c starts in c, in the value the view gives its create event, else in
+//! `created`, whose track comes first, until its first stage change takes effect; the value it enters continues the
+//! slice when the two are the same, and the create event's arrows end at that slice. Time is one nanosecond per cycle,
+//! so Perfetto's time axis reads in cycles. Objects that hold one value at the same time get lanes: a track gains a
+//! sibling while they overlap.
 //!
-//! A wait that a shown event begins is a slice nested in its object's slice, named after the event, with its fields as
-//! arguments, from the wait's first cycle to its end. Slices on a track nest, so a wait is cut where its object's slice
+//! A wait is a slice nested in its object's slice, named after the event that began it, even a hidden one, with its
+//! fields as arguments, from the wait's first cycle to its end. Slices on a track nest, so a wait is cut where its object's slice
 //! changes, and where a wait that began before it ends; each piece continues it, and only the first ends its arrows.
 
 use std::collections::{HashMap, HashSet};
@@ -32,7 +33,7 @@ use prost::Message;
 
 use crate::disasm::Disassembler;
 use crate::{bundle, output};
-use crate::view::{self, Counter, View};
+use crate::view::{self, CREATED, Counter, View};
 
 /// Perfetto's messages, generated from proto/perfetto.proto.
 mod pb {
@@ -133,35 +134,37 @@ impl<W: Write> Writer<W> {
 struct Resources {
     parent: u64,
     ranks: HashMap<Value, usize>,
-    lanes: HashMap<Value, Vec<bool>>,
-    uuids: HashMap<(Value, usize), u64>,
+    lanes: HashMap<Option<Value>, Vec<bool>>,
+    uuids: HashMap<(Option<Value>, usize), u64>,
 }
 
 impl Resources {
-    /// A free lane of `value`'s track, adding one if every lane is taken: the lane and its track.
-    fn take<W: Write>(&mut self, writer: &mut Writer<W>, value: Value, title: &str) -> Result<(usize, u64)> {
-        let lanes = self.lanes.entry(value).or_default();
+    /// A free lane of `stage`'s track, adding one if every lane is taken: the lane and its track. A stage is a value
+    /// of the tracks field, or `None` for the default start stage, `created`, whose track comes first; an enum's
+    /// variants follow in their order, then other values as they appear.
+    fn take<W: Write>(&mut self, writer: &mut Writer<W>, stage: Option<Value>, title: &str) -> Result<(usize, u64)> {
+        let lanes = self.lanes.entry(stage).or_default();
         let lane = lanes.iter().position(|taken| !taken).unwrap_or(lanes.len());
         if lane == lanes.len() {
             lanes.push(false);
             let name = if lane == 0 { title.to_string() } else { format!("{title} {}", lane + 1) };
-            let rank = self.ranks.get(&value).copied().unwrap_or(self.ranks.len()) * 1024 + lane;
-            let uuid = writer.track(name, Some(self.parent), Some(rank as i32), false)?;
-            self.uuids.insert((value, lane), uuid);
+            let position = stage.map_or(0, |v| 1 + self.ranks.get(&v).copied().unwrap_or(self.ranks.len()));
+            let uuid = writer.track(name, Some(self.parent), Some((position * 1024 + lane) as i32), false)?;
+            self.uuids.insert((stage, lane), uuid);
         }
-        self.lanes.get_mut(&value).unwrap()[lane] = true;
-        Ok((lane, self.uuids[&(value, lane)]))
+        self.lanes.get_mut(&stage).unwrap()[lane] = true;
+        Ok((lane, self.uuids[&(stage, lane)]))
     }
 
-    /// Frees `lane` of `value`'s track for another object.
-    fn release(&mut self, value: Value, lane: usize) {
-        self.lanes.get_mut(&value).unwrap()[lane] = false;
+    /// Frees `lane` of `stage`'s track for another object.
+    fn release(&mut self, stage: Option<Value>, lane: usize) {
+        self.lanes.get_mut(&stage).unwrap()[lane] = false;
     }
 }
 
-/// An object while it holds a value of the track field.
+/// An object while it is in a stage: a value of the track field, or `None` for `created`.
 struct Slice {
-    value: Value,
+    stage: Option<Value>,
     lane: usize,
     track: u64,
 }
@@ -196,14 +199,13 @@ pub fn run(args: Args) -> Result<()> {
 /// What a view draws of its object type.
 struct Drawn<'a> {
     view: &'a View,
-    track_field: &'a FieldSchema,
-    /// By create event's short name, the value its object holds during that event's cycle.
-    created_in: HashMap<&'a str, Value>,
+    /// The field whose values are the type's stages, if the view names one.
+    track_field: Option<&'a FieldSchema>,
     resources: Resources,
     dasm: Option<Disassembler>,
 }
 
-/// Begins `key`'s slice holding `value` at cycle `at`, labelled from its create event, ending the arrows `flows`.
+/// Begins `key`'s slice in `stage` at cycle `at`, labelled from its create event, ending the arrows `flows`.
 #[allow(clippy::too_many_arguments)]
 fn begin<'a, W: Write>(
     writer: &mut Writer<W>,
@@ -212,19 +214,23 @@ fn begin<'a, W: Write>(
     objects: &Objects<'a>,
     slices: &mut IndexMap<Key<'a>, Slice>,
     key: Key<'a>,
-    value: Value,
+    stage: Option<Value>,
     at: u64,
     flows: Vec<u64>,
 ) -> Result<()> {
     let (object, id) = (key.object_type, key.id);
-    let title = text::value(manifest, d.track_field, value).to_string();
-    let (lane, track) = d.resources.take(writer, value, &title)?;
-    slices.insert(key, Slice { value, lane, track });
+    let title = match (stage, d.track_field) {
+        (Some(value), Some(field)) => text::value(manifest, field, value).to_string(),
+        _ => CREATED.to_string(),
+    };
+    let (lane, track) = d.resources.take(writer, stage, &title)?;
+    slices.insert(key, Slice { stage, lane, track });
     // The fields its create event set, but the track, and the instruction they hold. The object is live, created in
     // the trace, since the reader refuses an event on any other.
     let create = objects.create_event(&key).expect("a slice begins for a live object");
+    let tracks = d.view.tracks.as_deref();
     let mut created: Vec<(String, String)> =
-        fields(manifest, create).into_iter().filter(|(name, _)| *name != d.view.tracks).collect();
+        fields(manifest, create).into_iter().filter(|(name, _)| Some(name.as_str()) != tracks).collect();
     if let (Some(dis), Some(dasm)) = (&d.view.disassemble, d.dasm.as_mut()) {
         let bits = create.get(manifest, &dis.bits).and_then(Value::unsigned);
         let pc = create.get(manifest, &dis.pc).and_then(Value::unsigned);
@@ -297,12 +303,8 @@ fn convert<W: Write>(
         let object = view.object.as_str();
         // Whether an event's subject is the view's object type.
         let of_object = |e: &&EventSchema| e.subject.as_deref() == Some(object);
-        let track_field = manifest
-            .events
-            .iter()
-            .filter(of_object)
-            .find_map(|e| e.assignment(&view.tracks))
-            .ok_or_else(|| Error(format!("no event of {object} assigns its field {}", view.tracks)))?;
+        let tracks = view.tracks.as_deref();
+        let track_field = tracks.and_then(|tracks| view::tracks_field(manifest, object, tracks));
         for hidden in &view.hide {
             if !manifest.events.iter().filter(of_object).any(|e| e.short_name() == hidden) {
                 return Err(Error(format!("the view hides {hidden}, which is not an event of {object}")));
@@ -316,7 +318,7 @@ fn convert<W: Write>(
             .filter(|(_, e)| of_object(e))
             .filter(|(_, e)| !view.hide.iter().any(|h| h == e.short_name()));
         for (i, e) in shown {
-            if e.lifecycle != Some(Lifecycle::Create) && e.assignment(&view.tracks).is_none() {
+            if e.lifecycle != Some(Lifecycle::Create) && tracks.and_then(|tracks| e.assignment(tracks)).is_none() {
                 marked.insert(i);
             }
             let ids = e.fields.iter().filter(|f| f.ty == FieldType::Id);
@@ -326,8 +328,8 @@ fn convert<W: Write>(
             });
             arrows.insert(i, named.collect());
         }
-        let ranks = match (track_field.ty, &track_field.enum_name) {
-            (FieldType::Enum, Some(enum_name)) => manifest
+        let ranks = match track_field.map(|f| (f.ty, &f.enum_name)) {
+            Some((FieldType::Enum, Some(enum_name))) => manifest
                 .enums
                 .iter()
                 .find(|e| &e.name == enum_name)
@@ -336,14 +338,10 @@ fn convert<W: Write>(
             _ => HashMap::new(),
         };
         let dasm = view.disassemble.as_ref().map(Disassembler::new).transpose()?;
-        let created_in = view
-            .created_in
-            .keys()
-            .filter_map(|event| Some((event.as_str(), Value::Unsigned(view.created_in(manifest, event)?))))
-            .collect();
-        let parent = writer.track(format!("{object} {}", view.tracks), None, None, true)?;
+        let title = tracks.map_or(object.to_string(), |tracks| format!("{object} {tracks}"));
+        let parent = writer.track(title, None, None, true)?;
         let resources = Resources { parent, ranks, lanes: HashMap::new(), uuids: HashMap::new() };
-        drawn.insert(object, Drawn { view, track_field, created_in, resources, dasm });
+        drawn.insert(object, Drawn { view, track_field, resources, dasm });
     }
 
     let counter_schemas: HashMap<usize, &Counter> = counters.iter().map(|c| (c.event, c)).collect();
@@ -388,7 +386,7 @@ fn convert<W: Write>(
         }
         // Every event of a cycle sees the state before its clock edge; their changes start at the next cycle.
         let mut ends: IndexMap<Key, Option<&str>> = IndexMap::new();
-        let mut creates: Vec<(Key, Value, Vec<u64>)> = Vec::new();
+        let mut creates: Vec<(Key, Option<Value>, Vec<u64>)> = Vec::new();
         let mut begins: IndexMap<Key, (Value, Vec<u64>)> = IndexMap::new();
         let mut waits_begun: Vec<(Key, WaitSlice)> = Vec::new();
         for e in &cycle.events {
@@ -399,7 +397,7 @@ fn convert<W: Write>(
                     e.get(manifest, key).map(|v| text::value(manifest, field, v).to_string())
                         .ok_or_else(|| Error(format!("counter {name} has an absent key {key}")))
                 }).collect::<Result<Vec<_>>>()?;
-                let scope = manifest.sites.iter().find(|s| s.site_id == e.site_id).and_then(|s| s.instance.as_deref()).unwrap_or("");
+                let scope = manifest.sites[e.site_id as usize].instance.as_deref().unwrap_or("");
                 let key = (e.event, scope.to_string(), keys.clone());
                 let track = match counter_tracks.get(&key) {
                     Some(&track) => track,
@@ -418,18 +416,19 @@ fn convert<W: Write>(
             let Some(d) = drawn.get(key.object_type) else { continue };
             let schema = &manifest.events[e.event];
             let destroys = schema.lifecycle.is_some_and(Lifecycle::ends);
-            let assigns = schema.assignment(&d.view.tracks).is_some();
-            let value = if destroys || !assigns { None } else { e.get(manifest, &d.view.tracks) };
-            let created = if schema.lifecycle == Some(Lifecycle::Create) {
-                d.created_in.get(schema.short_name()).copied()
-            } else {
-                None
-            };
-            // A shown event from a blocking site begins a wait, drawn as slices in the object's slices.
-            let waits_here = manifest.site_blocks(e.site_id) && arrows.contains_key(&e.event);
+            let assigned = d.view.tracks.as_deref().and_then(|tracks| schema.assignment(tracks));
+            let value = if destroys { None } else { assigned.and_then(|f| e.get(manifest, &f.name)) };
+            // A create event's object starts in the stage the view gives it, or `created`.
+            let created = (schema.lifecycle == Some(Lifecycle::Create)).then(|| d.view.start(schema.short_name()));
+            // Any event from a blocking site begins a wait, drawn as slices in the object's slices, even a hidden one.
+            let waits_here = manifest.site_blocks(e.site_id);
             let drawable = slices.contains_key(&key) || created.is_some();
+            // An event that assigns the stage the object is already in changes no slice, so it is marked instead.
+            let unchanged = value.is_some() && slices.get(&key).is_some_and(|slice| slice.stage == value);
+            let shown = arrows.contains_key(&e.event);
             // The event's arrows end at its mark, on the subject's track, or at the slice it or its wait begins.
-            let mark = slices.get(&key).filter(|_| marked.contains(&e.event) && !waits_here).map(|slice| slice.track);
+            let marks = (marked.contains(&e.event) || (shown && unchanged)) && !waits_here;
+            let mark = slices.get(&key).filter(|_| marks).map(|slice| slice.track);
             let mut flows = Vec::new();
             if mark.is_some() || value.is_some() || created.is_some() || (waits_here && drawable) {
                 for &(id, object_type) in arrows.get(&e.event).into_iter().flatten() {
@@ -457,11 +456,11 @@ fn convert<W: Write>(
             } else if let Some(stage) = created {
                 // Its create cycle, whose slice the value it enters continues if the same.
                 creates.push((key, stage, flows));
-                if let Some(value) = value.filter(|&value| value != stage) {
+                if let Some(value) = value.filter(|&value| Some(value) != stage) {
                     ends.entry(key).or_insert(None);
                     begins.insert(key, (value, vec![]));
                 }
-            } else if let Some(value) = value {
+            } else if let Some(value) = value.filter(|_| !unchanged) {
                 ends.entry(key).or_insert(None);
                 let entry = begins.entry(key).or_insert((value, vec![]));
                 entry.0 = value;
@@ -520,7 +519,7 @@ fn apply<'a, W: Write>(
             undraw(writer, slice.track, at, waits.get(&key).map_or(0, Vec::len))?;
             let args = how.map(|how| vec![("end".to_string(), how.to_string())]).unwrap_or_default();
             writer.event(at, Type::SliceEnd, slice.track, None, args, vec![], vec![])?;
-            drawn.get_mut(key.object_type).unwrap().resources.release(slice.value, slice.lane);
+            drawn.get_mut(key.object_type).unwrap().resources.release(slice.stage, slice.lane);
         }
         if how.is_some() {
             for wait in waits.remove(&key).unwrap_or_default() {
@@ -530,7 +529,7 @@ fn apply<'a, W: Write>(
     }
     for (key, (value, flows)) in changes.begins {
         let d = drawn.get_mut(key.object_type).unwrap();
-        begin(writer, manifest, d, objects, slices, key, value, at, flows)?;
+        begin(writer, manifest, d, objects, slices, key, Some(value), at, flows)?;
         if let Some(list) = waits.get_mut(&key) {
             draw(writer, slices[&key].track, at, list)?;
         }

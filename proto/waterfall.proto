@@ -1,12 +1,10 @@
 // A copy of illilouette's proto/waterfall.proto, which illilouette owns: the format of the files that
-// `eventtrace waterfall` writes for its viewer. Copied from illilouette's commit fb32515. illilouette keeps its
-// field numbers stable, so a copy that lags it still writes files the viewer reads.
+// `eventtrace waterfall` writes for its viewer. Copied from illilouette's main at commit 5d469c1.
+// illilouette keeps its field numbers stable, so a copy that lags it still writes files the viewer reads.
 //
 // The waterfall file: what a post-processor writes from an EventTrace trace, its manifest, and the design's view
-// configuration, and what the viewer loads as it is. Everything the viewer draws is already derived here, so the
-// viewer applies none of the trace's rules.
-//
-// A file is one Waterfall message. TODO: a chunked, indexed layout for large files, served by row range.
+// configuration. Everything the viewer draws is already derived here; the viewer applies none of the trace's rules.
+// A file is one Waterfall message.
 syntax = "proto3";
 
 package illilouette;
@@ -26,8 +24,8 @@ message Waterfall {
   repeated Type types = 7;
   // In display order.
   repeated Row rows = 8;
-  // Index into types of the type in focus when the file opens, drawn in full, as the design's view names it, such as
-  // "instruction"; 0, the first type, when the view names none.
+  // Index into types of the type in focus when the file opens, as the design's view names it, such as "instruction";
+  // 0, the first type, when the view names none.
   uint32 focus = 9;
 }
 
@@ -67,9 +65,8 @@ message Row {
   uint32 ended_by = 6;
   // Whether that event is its type's normal end. False for an object that left without, for example, retiring.
   bool normal_end = 7;
-  // The object's const fields, as its create event set them, such as an instruction's pc and bits. Fields of the
-  // create event itself, such as a stall's cause, are on that event. Files from a manifest that does not list the
-  // object's fields hold every field the create event set, other than its stage.
+  // The object's fields as its create event assigned them, other than its stage, such as an instruction's pc and
+  // bits. Values the create event only captured, such as a stall's cause, are on that event.
   repeated Field fields = 8;
   repeated Event events = 9;
   // The row index of its parent, as the view names it, such as an instruction's fetch packet. Absent for a root,
