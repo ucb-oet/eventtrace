@@ -7,17 +7,19 @@
 //! normally, and the field naming its parent. Rows are in parent order: objects in the order they were created, each
 //! followed by its children, the objects naming it as their parent, in the same order. An object whose parent is not
 //! in the file, such as one created before a recording window, is a root. An object set to a stage at cycle c is in it
-//! from cycle c+1, and one destroyed at cycle c leaves after cycle c. An object created at cycle c is drawn in c only
-//! in the stage the view gives its create event, which the stage it enters continues when the two are the same. An object's blocked cycles are those that any of its waits holds, whatever its stage;
-//! each run of them within a stage segment starts a display segment of that stage, whose `held` counts the run. A
-//! row's fields are the object's const fields, as its create event set them, or, with a manifest that does not list
-//! the object's fields, every field its create event set; the stage is left out either way.
+//! from cycle c+1, and one destroyed at cycle c leaves after cycle c. An object created at cycle c starts in c, in the
+//! stage the view gives its create event, else in `created`, the type's first stage, until its first stage change
+//! takes effect; setting the stage it is already in starts no new segment. A type's other stages are its tracks
+//! field's: an enum's variants, then the values seen that no variant has, or every value seen, in numeric order. An
+//! object's blocked cycles are those that any of its waits holds, whatever its stage; each run of them within a stage
+//! segment starts a display segment of that stage, whose `held` counts the run. A row's fields are the object's
+//! fields as its create event assigned them, but the stage.
 
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
 
-use eventtrace_reader::manifest::{FieldSchema, FieldType, Lifecycle, Property, Role};
+use eventtrace_reader::manifest::{FieldSchema, FieldType, Lifecycle, Role};
 use eventtrace_reader::objects::Key;
 use eventtrace_reader::text;
 use eventtrace_reader::{Error, Event, Events, Manifest, Record, Result, Value, Waits};
@@ -98,12 +100,9 @@ struct Drawn<'a> {
     view: &'a View,
     /// Its index in the file's types.
     index: u32,
-    stage_of: HashMap<Value, u32>,
-    /// The object's const fields, if the manifest gives its type's fields properties, as an RTL manifest does; a row
-    /// shows those of its create event's fields, or all of them but the track when this is `None`.
-    consts: Option<Vec<&'a str>>,
-    /// By create event's short name, the stage its object is in during that event's cycle.
-    created_in: HashMap<&'a str, u32>,
+    /// Each stage's index in its type's stages, by the tracks field's value; `None` is the default start stage,
+    /// `created`.
+    stage_of: HashMap<Option<Value>, u32>,
     dasm: Option<Disassembler>,
 }
 
@@ -172,51 +171,50 @@ fn convert<W: Write>(
     let mut drawn: IndexMap<&str, Drawn> = IndexMap::new();
     for (index, view) in views.iter().enumerate() {
         let object = view.object.as_str();
-        let track = view.tracks.as_str();
-        let track_type = manifest
-            .events
-            .iter()
-            .filter(|e| e.subject.as_deref() == Some(object))
-            .find_map(|e| e.assignment(track))
-            .ok_or_else(|| Error(format!("no event of {object} assigns its field {track}")))?;
-        // Stages: an enum's variants in their order; otherwise the values seen, in numeric order.
-        let stage_values: Vec<Value> = match (track_type.ty, &track_type.enum_name) {
-            (FieldType::Enum, Some(enum_name)) => manifest
-                .enums
-                .iter()
-                .find(|e| &e.name == enum_name)
-                .map(|e| e.values.values().map(|&v| Value::Unsigned(v)).collect())
-                .unwrap_or_default(),
-            _ => {
-                let of_object = mine.iter().filter(|e| Key::subject(manifest, e).unwrap().object_type == object);
-                let assigned = of_object.filter(|e| manifest.events[e.event].assignment(track).is_some());
-                let mut values: Vec<Value> = assigned.filter_map(|e| e.get(manifest, track)).collect();
-                values.sort_by_key(|v| match *v {
-                    Value::Unsigned(v) => i128::from(v),
-                    Value::Signed(v) => i128::from(v),
-                });
-                values.dedup();
-                values
-            }
-        };
-        let stage_of: HashMap<Value, u32> = stage_values.iter().enumerate().map(|(i, &v)| (v, i as u32)).collect();
-        let created_in = view
-            .created_in
-            .keys()
-            .filter_map(|event| Some((event.as_str(), stage_of[&Value::Unsigned(view.created_in(manifest, event)?)])))
-            .collect();
+        // Stages: first `created`, if some object of the type starts in it; then, of the tracks field, an enum's
+        // variants in their order and the values seen that no variant has, or every value seen, in numeric order.
+        let mut stage_values: Vec<Option<Value>> = Vec::new();
+        if view.uses_created(manifest) {
+            stage_values.push(None);
+        }
+        let track_field = view.tracks.as_deref().and_then(|tracks| view::tracks_field(manifest, object, tracks));
+        if let (Some(tracks), Some(field)) = (view.tracks.as_deref(), track_field) {
+            let variants: Vec<Value> = match (field.ty, &field.enum_name) {
+                (FieldType::Enum, Some(enum_name)) => manifest
+                    .enums
+                    .iter()
+                    .find(|e| &e.name == enum_name)
+                    .map(|e| e.values.values().map(|&v| Value::Unsigned(v)).collect())
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let of_object = mine.iter().filter(|e| Key::subject(manifest, e).unwrap().object_type == object);
+            let assigned = of_object.filter(|e| manifest.events[e.event].assignment(tracks).is_some());
+            let seen = assigned.filter_map(|e| e.get(manifest, tracks)).chain(view.created_in.values().copied());
+            let mut others: Vec<Value> = seen.filter(|v| !variants.contains(v)).collect();
+            others.sort_by_key(|v| match *v {
+                Value::Unsigned(v) => i128::from(v),
+                Value::Signed(v) => i128::from(v),
+            });
+            others.dedup();
+            stage_values.extend(variants.into_iter().chain(others).map(Some));
+        }
+        let stage_of: HashMap<Option<Value>, u32> =
+            stage_values.iter().enumerate().map(|(i, &v)| (v, i as u32)).collect();
         let name = texts.get(object);
-        let stages = stage_values.iter().map(|&v| texts.get(&text::value(manifest, track_type, v).to_string())).collect();
+        let stages = stage_values
+            .iter()
+            .map(|&v| match (v, track_field) {
+                (Some(v), Some(field)) => texts.get(&text::value(manifest, field, v).to_string()),
+                _ => texts.get(view::CREATED),
+            })
+            .collect();
         file.types.push(pb::Type { name, stages });
         if view.focus {
             file.focus = index as u32;
         }
         let dasm = view.disassemble.as_ref().map(Disassembler::new).transpose()?;
-        let consts = manifest.object(object).filter(|o| o.fields.iter().any(|f| f.property.is_some())).map(|o| {
-            let consts = o.fields.iter().filter(|f| f.property == Some(Property::Const));
-            consts.map(|f| f.name.as_str()).collect()
-        });
-        drawn.insert(object, Drawn { view, index: index as u32, stage_of, consts, created_in, dasm });
+        drawn.insert(object, Drawn { view, index: index as u32, stage_of, dasm });
     }
     // Each field is written as its own event declares it: two events of one type may each have a field of one name,
     // such as `trap`'s UInt `cause` and `mark_replay`'s enum `cause`.
@@ -229,27 +227,28 @@ fn convert<W: Write>(
     for e in &mine {
         let key = Key::subject(manifest, e).unwrap();
         let d = &drawn[key.object_type];
-        let track = d.view.tracks.as_str();
+        let track = d.view.tracks.as_deref();
+        // Whether `field` is the one that assigns the object's stage.
+        let is_track = |field: &FieldSchema| field.assigns && Some(field.name.as_str()) == track;
         let schema = &manifest.events[e.event];
         let row = rows.entry(key).or_insert_with(|| pb::Row { r#type: d.index, id: key.id, ..Default::default() });
         let origin = origins.entry(key).or_default();
         let lifecycle = schema.lifecycle;
         let mut event = pb::Event { cycle: e.cycle, site: e.site_id, ..Default::default() };
         if lifecycle == Some(Lifecycle::Create) {
-            if let Some(&stage) = d.created_in.get(schema.short_name()) {
-                row.segments.push(pb::Segment { from: e.cycle, stage, ..Default::default() });
-            }
+            // Every object starts, in its create cycle, in the stage the view gives its create event, else `created`.
+            let stage = d.stage_of[&d.view.start(schema.short_name())];
+            row.segments.push(pb::Segment { from: e.cycle, stage, ..Default::default() });
         }
+        let assigned = track.and_then(|track| schema.assignment(track)).and_then(|f| e.get(manifest, &f.name));
         if lifecycle.is_some_and(Lifecycle::ends) {
             event.effect = Some(Effect::Ends(true));
             row.end = Some(e.cycle + 1);
             row.ended_by = texts.get(schema.short_name());
             row.normal_end = lifecycle == Some(Lifecycle::Complete);
-        } else if let Some(value) = schema.assignment(track).and_then(|_| e.get(manifest, track)) {
-            let stage = *d
-                .stage_of
-                .get(&value)
-                .ok_or_else(|| Error(format!("{track} {value} at cycle {} is not one of the stages", e.cycle)))?;
+        } else if let Some(value) = assigned {
+            // Every value the trace assigns is a stage, those of no variant included.
+            let stage = d.stage_of[&Some(value)];
             event.effect = Some(Effect::Enters(stage));
             // A create cycle's segment in the same stage continues into the next cycle.
             if row.segments.last().is_none_or(|s| s.from != e.cycle || s.stage != stage) {
@@ -265,7 +264,7 @@ fn convert<W: Write>(
         let fields: Vec<(&FieldSchema, Value)> = e.present_fields(manifest).collect();
         let parent_field = manifest.object(&d.view.object).and_then(|o| o.parent()).map(|f| f.name.as_str());
         for &(field, value) in &fields {
-            if field.name == track && !lifecycle.is_some_and(Lifecycle::ends) {
+            if is_track(field) && !lifecycle.is_some_and(Lifecycle::ends) {
                 continue;
             }
             let name_text = texts.get(&field.name);
@@ -283,10 +282,8 @@ fn convert<W: Write>(
                     Some(Key { object_type: field.object.as_deref()?, id: value.unsigned()? })
                 });
             }
-            // Whether the row shows a field of the create event: not the stage, and a const field if the manifest
-            // gives the type's fields properties.
-            let shown = |name: &str| name != track && d.consts.as_ref().is_none_or(|consts| consts.contains(&name));
-            for &(field, value) in fields.iter().filter(|(f, _)| shown(&f.name)) {
+            // The row shows the object's fields as its create event assigned them, but its stage.
+            for &(field, value) in fields.iter().filter(|(f, _)| f.assigns && !is_track(f)) {
                 let name_text = texts.get(&field.name);
                 let value_text = texts.get(&text_of(field, value));
                 row.fields.push(pb::Field { name: name_text, text: value_text, ..Default::default() });
