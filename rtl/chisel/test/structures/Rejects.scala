@@ -2,9 +2,9 @@
 package eventtrace.tests.structures
 
 import chisel3._
-import circt.stage.ChiselStage
 import eventtrace.EventTrace
 import eventtrace.EventTrace.syntax._
+import eventtrace.tests.Rejection
 
 /** A design whose body runs inside one module with an 8-bit input `a`, a queue, a ROB with 4 entries and 8 keys, and
   * a map with 4 entries.
@@ -79,17 +79,5 @@ object Rejects extends App {
     }, "is inside an iter block, which may hold only events on its member")
   )
 
-  val failures = cases.filterNot { case (label, gen, expected) =>
-    val error =
-      try { ChiselStage.emitCHIRRTL(gen()); None }
-      catch { case e: Throwable => Some(e) }
-    val messages = error.toSeq.flatMap { e =>
-      Iterator.iterate[Throwable](e)(_.getCause).takeWhile(_ != null).flatMap(t => Option(t.getMessage)).toSeq
-    }
-    messages.find(_.contains(expected)) match {
-      case Some(message) => println(s"PASS: $label rejected: $message"); true
-      case None          => println(s"FAIL: $label: expected an error containing '$expected', got $error"); false
-    }
-  }
-  if (failures.nonEmpty) throw new RuntimeException(s"${failures.length} rejection case(s) failed")
+  Rejection.check(cases)
 }

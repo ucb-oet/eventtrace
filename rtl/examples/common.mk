@@ -16,11 +16,7 @@ SIM            := $(BUILD_DIR)/obj_dir/VTestTop
 # source changed, and does nothing otherwise.
 ELABORATED := $(EVENTTRACE_DIR)/build/elaborated
 
-# The reader's command, which Cargo rebuilds when the reader or the trace format changes.
-READER_DIR := $(EVENTTRACE_DIR)/reader
-EVENTTRACE := $(READER_DIR)/target/release/eventtrace
-READER_SOURCES := $(shell find $(READER_DIR)/src $(EVENTTRACE_DIR)/proto -type f) \
-	$(addprefix $(READER_DIR)/,build.rs Cargo.toml Cargo.lock)
+include $(EVENTTRACE_DIR)/reader/build.mk
 
 # Prints a trace as text, given its bundle.
 DUMP := $(EVENTTRACE) dump
@@ -42,9 +38,6 @@ $(BUNDLE)/run.etbf: $(SIM)
 
 $(BUILD_DIR)/run.log: $(BUNDLE)/run.etbf $(EVENTTRACE)
 	$(DUMP) $(BUNDLE) > $@
-
-$(EVENTTRACE): $(READER_SOURCES)
-	cargo build --release --quiet --manifest-path $(READER_DIR)/Cargo.toml
 
 $(ELABORATED): FORCE
 	$(MAKE) --no-print-directory -C $(EVENTTRACE_DIR) elaborate

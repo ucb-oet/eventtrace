@@ -1,13 +1,6 @@
 // Drives a small pipeline through the C++ library without a simulator, as a SystemVerilog design's DPI functions
 // would, and checks the trace by reading it back with the reader, and the manifest line by line. Each broken rule
 // runs in a child process, which must stop with its message.
-#include <sys/wait.h>
-#include <unistd.h>
-#ifdef __linux__
-#include <sys/prctl.h>
-#endif
-
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "../../runtime/test/child.h"
 #include "oet.h"
 
 extern "C" void oet_open(const char* path, const char* start, const char* stop, const char* chunk_bytes);
@@ -158,31 +152,14 @@ void dpi_tick(long long cycle, unsigned count, int delta, unsigned long long sta
 // with a message containing `error` or, given none, finish.
 template <class F>
 void expect_violation(const char* label, const char* error, F body, const char* path = nullptr) {
-  int err[2];
-  if (pipe(err) != 0) std::abort();
-  const pid_t child = fork();
-  if (child == 0) {
-#ifdef __linux__
-    prctl(PR_SET_DUMPABLE, 0);  // abort without a core dump, which a crash reporter such as apport takes a second over
-#endif
-    dup2(err[1], 2);
+  const Child child = run_child([&] {
     oet_open(path ? path : (std::string("build/oet_violation_") + label + ".etbf").c_str(), "", "", "");
     body();
     oet_finish();
-    std::_Exit(0);
-  }
-  close(err[1]);
-  std::string message;
-  char buffer[512];
-  for (ssize_t n; (n = read(err[0], buffer, sizeof buffer)) > 0;) message.append(buffer, static_cast<std::size_t>(n));
-  close(err[0]);
-  int status = 0;
-  waitpid(child, &status, 0);
-  const bool ok = error ? WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && message.find(error) != std::string::npos
-                        : WIFEXITED(status) && WEXITSTATUS(status) == 0;
-  if (!ok) {
+  });
+  if (!child.ended(error)) {
     std::printf("FAIL: %s should %s \"%s\", but printed \"%s\"\n", label, error ? "stop with" : "finish, not",
-                error ? error : "stop", message.c_str());
+                error ? error : "stop", child.errors.c_str());
     ++failures;
   }
 }
@@ -370,11 +347,6 @@ int main(int argc, char** argv) {
          "the manifest's sites have no instance or source");
 
   if (failures) return 1;
-  std::printf("PASS (%s build): calls without a trace open do nothing; %s broken rules and a trace path naming the "
-              "manifest stop the run with their messages; the pipeline's records are written in site order with "
-              "blocking sites, causes, values up to 64 bits wide, a parent, and a subjectless event, oet_flush() writes "
-              "the complete cycles, and the reader reads them from the bundle the library wrote in a new folder, the "
-              "trace and its manifest\n",
-              kChecked ? "checked" : "unchecked", kChecked ? "17" : "13 (4 checks of values are off)");
+  std::printf("PASS (%s build): the library's records, manifest and errors\n", kChecked ? "checked" : "unchecked");
   return 0;
 }

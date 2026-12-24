@@ -155,8 +155,5 @@ END {
   if (!fq_full) fail("the fetch queue never filled its 4 entries")
   if (!rs_full) fail("the reservation station never filled its 4 slots")
   if (bad) exit 1
-  print "PASS: " ngot " records match the model exactly: " dispatched " dispatches wrapping the ROB's keys, " \
-    rollbacks " rollbacks removing members and " empty_rollbacks " to the tail itself, " flushes " fetch-queue " \
-    "flushes, " jump_drops " jumps dropping younger fetch-queue entries and " jumps_alone " dropping none, " \
-    "operations finishing out of order, and the fetch queue and reservation station both full at times"
+  print "PASS: " ngot " records match the model exactly"
 }

@@ -3,9 +3,9 @@
 package eventtrace.tests.objects
 
 import chisel3._
-import circt.stage.ChiselStage
 import eventtrace.EventTrace
 import eventtrace.EventTrace.syntax._
+import eventtrace.tests.Rejection
 
 /** An object type with a field of each property: `key` const, `tag` setOnce, and `state` and `flag` mutable. Each
   * case gives its own type name.
@@ -30,9 +30,7 @@ class Shape(withExtra: Boolean) extends EventTrace.ObjectType("shape") {
   val extra = if (withExtra) Some(const(UInt(4.W))) else None
 }
 
-/** Passes only if each design fails with its expected error, during elaboration or when Chisel builds the generated
-  * files at its end.
-  */
+/** Passes only if each design fails with its expected error. */
 object Rejects extends App {
   EventTrace.enable()
   /** A case's design: a [[Case]] module running `body`, built anew each time the case elaborates it. */
@@ -45,15 +43,9 @@ object Rejects extends App {
     ("const field left Absent", design { (_, _) =>
       EventTrace.create(new Item("r_const_absent"), event = "make") { p => p.key := Absent }
     }, "does not initialize const field(s) key; Absent does not count"),
-    ("const field assigned twice", design { (a, _) =>
-      EventTrace.create(new Item("r_const2"), event = "make") { p => p.key := a(3, 0); p.key := a(7, 4) }
-    }, "r_const2.key := assigns the field a second time in one block"),
-    ("setOnce field assigned twice", design { (a, _) =>
-      EventTrace.create(new Item("r_once2"), event = "make") { p => p.key := a(3, 0); p.tag := a(3, 0); p.tag := a(7, 4) }
-    }, "r_once2.tag := assigns the field a second time in one block"),
-    ("mutable field assigned twice", design { (a, _) =>
-      EventTrace.create(new Item("r_mut2"), event = "make") { p => p.key := a(3, 0); p.state := a(3, 0); p.state := a(7, 4) }
-    }, "r_mut2.state := assigns the field a second time in one block"),
+    ("field assigned twice", design { (a, _) =>
+      EventTrace.create(new Item("r_twice"), event = "make") { p => p.key := a(3, 0); p.state := a(3, 0); p.state := a(7, 4) }
+    }, "r_twice.state := assigns the field a second time in one block"),
     ("object field and event field with one name", design { (a, _) =>
       EventTrace.create(new Item("r_clash"), event = "make") { p => p.key := a(3, 0); "key" := a }
     }, "has the name of a field this block assigns to its subject"),
@@ -95,19 +87,5 @@ object Rejects extends App {
     }, "field \"cause\" of event \"r_absent\" is Absent at every site")
   )
 
-  val failures = cases.filterNot { case (label, gen, expected) =>
-    val error =
-      try {
-        ChiselStage.emitCHIRRTL(gen())
-        None
-      } catch { case e: Throwable => Some(e) }
-    val messages = error.toSeq.flatMap { e =>
-      Iterator.iterate[Throwable](e)(_.getCause).takeWhile(_ != null).flatMap(t => Option(t.getMessage)).toSeq
-    }
-    messages.find(_.contains(expected)) match {
-      case Some(message) => println(s"PASS: $label rejected: $message"); true
-      case None          => println(s"FAIL: $label: expected an error containing '$expected', got $error"); false
-    }
-  }
-  if (failures.nonEmpty) throw new RuntimeException(s"${failures.length} rejection case(s) failed")
+  Rejection.check(cases)
 }

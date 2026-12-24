@@ -4,9 +4,9 @@ package eventtrace.tests.events
 
 import chisel3._
 import chisel3.util.Cat
-import circt.stage.ChiselStage
 import eventtrace.{EventTrace, Utils}
 import eventtrace.EventTrace.syntax._
+import eventtrace.tests.Rejection
 
 /** Two sites share the name "rest", but `phase` is 2 bits at one and 3 bits at the other. */
 class MismatchedFields extends Module {
@@ -134,15 +134,5 @@ object Rejects extends App {
     ("edge built inside a when", () => new EdgeInsideWhen, "Utils.rising creates a register, so call it outside any `when`"),
     ("edge as an event's condition", () => new EdgeAsCondition, "compute the edge into a `val` before the `when`")
   )
-  val failures = cases.filterNot { case (label, gen, expected) =>
-    val error = try { ChiselStage.emitCHIRRTL(gen()); None } catch { case e: Throwable => Some(e) }
-    val messages = error.toSeq.flatMap { e =>
-      Iterator.iterate[Throwable](e)(_.getCause).takeWhile(_ != null).flatMap(t => Option(t.getMessage)).toSeq
-    }
-    messages.find(_.contains(expected)) match {
-      case Some(message) => println(s"PASS: $label rejected: $message"); true
-      case None          => println(s"FAIL: $label: expected an error containing '$expected', got $error"); false
-    }
-  }
-  if (failures.nonEmpty) throw new RuntimeException(s"${failures.length} rejection case(s) failed")
+  Rejection.check(cases)
 }
