@@ -13,6 +13,20 @@ mod derive;
 mod events;
 mod object;
 
+/// The names every record already has, which no field of an event or an object type may take.
+const RESERVED_FIELD_NAMES: [&str; 4] = ["cycle", "event_id", "site_id", "subject"];
+
+/// Fails for a field named with a reserved name.
+fn check_field_name(name: &syn::Ident) -> syn::Result<()> {
+    if RESERVED_FIELD_NAMES.iter().any(|r| name == r) {
+        return Err(syn::Error::new_spanned(
+            name,
+            format!("{name} is a reserved name: every record already has {}", RESERVED_FIELD_NAMES.join(", ")),
+        ));
+    }
+    Ok(())
+}
+
 /// Makes the model's struct an object type: `#[object(name = "uop")]`. Its ID is the field marked `#[id]`, or what
 /// `id = Self::method` returns. Its fields marked `#[field]` or `#[parent(Type)]` are the object's, which events read
 /// from it, and `#[width(n)]` narrows one; unmarked fields are the model's own. Trace-only fields, which the struct

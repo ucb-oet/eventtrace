@@ -228,6 +228,11 @@ class SDKTests(unittest.TestCase):
                 a.et.issue(-1)
             with self.assertRaises(ValueError):
                 a.et.issue(1 << 64)
+            # The last valid cycle is 2^64 - 2: an event's effects hold from the cycle after it.
+            with self.assertRaises(ValueError):
+                a.et.issue((1 << 64) - 1)
+            with self.assertRaises(ValueError):
+                writer.advance((1 << 64) - 1)
             with self.assertRaises(ValueError):
                 Instruction(1, 4, writer, scope="other").et.fetch(99)
             a.et.issue(2)
@@ -522,10 +527,80 @@ class SDKTests(unittest.TestCase):
                 [self.binary, "dump", str(writer.manifest_path), str(writer.path)], text=True
             )
             self.assertIn("child.make subject=child#5 packet=packet#3", dump)
+        # The parent role is the object field's; the create event's field assigns it, with no role of its own.
+        manifest = json.loads(writer.manifest_path.read_bytes())
+        make = next(e for e in manifest["events"] if e["name"] == "child.make")
+        self.assertEqual(make["fields"], [{"name": "packet", "type": "Id", "object": "packet", "assigns": True}])
+        child = next(o for o in manifest["objects"] if o["name"] == "child")
+        self.assertEqual(child["fields"][0]["role"], "parent")
         with self.assertRaisesRegex(TypeError, "records the object's parent"):
             Writer(self.root / "orphan.etbf", design="core", sources=[(Packet, "core"), (Orphan, "core")])
         with self.assertRaisesRegex(TypeError, "sets one of the object's Extra fields"):
             Writer(self.root / "fixed.etbf", design="core", sources=[(Fixed, "core")])
+
+    def test_roles_fit_their_events(self):
+        """An event's own field may have Role.BLOCKED_BY on a blocking event, Role.ABORTED_BY on an abort event, and
+        no Role.PARENT; one field at most has a role; an object's field may have only Role.PARENT."""
+
+        def opened(events, fields=None):
+            """Opens a writer for an object type with `events` as its events, and `fields`, if any, as its own."""
+            namespace = {"__annotations__": {"id": Identity[U64], **(fields or {})}, "et": events}
+            cls = object_type(name="probe")(type("Probe", (TracedObject,), namespace))
+            Writer(self.root / "probe.etbf", design="core", sources=[(Instruction, "core"), (cls, "probe")]).close()
+
+        # The annotations are written out in full, since this file's annotations are resolved in its module.
+        class NotBlocking(Events):
+            @event
+            def stall(self, cycle: int, by: Annotated[Id[Instruction] | None, Role.BLOCKED_BY] = None): ...
+
+        class NotAborting(Events):
+            @event(lifecycle=Lifecycle.COMPLETE)
+            def retire(self, cycle: int, by: Annotated[Id[Instruction] | None, Role.ABORTED_BY] = None): ...
+
+        class OwnParent(Events):
+            @event
+            def note(self, cycle: int, of: Annotated[Id[Instruction], Role.PARENT]): ...
+
+        class TwoRoles(Events):
+            @event(blocks=True)
+            def stall(
+                self,
+                cycle: int,
+                by: Annotated[Id[Instruction] | None, Role.BLOCKED_BY] = None,
+                also: Annotated[Id[Instruction] | None, Role.BLOCKED_BY] = None,
+            ): ...
+
+        class Fine(Events):
+            @event(blocks=True)
+            def stall(self, cycle: int, by: Annotated[Id[Instruction] | None, Role.BLOCKED_BY] = None): ...
+
+        with self.assertRaisesRegex(TypeError, r"probe\.stall\.by: Role\.BLOCKED_BY needs a blocking event"):
+            opened(NotBlocking)
+        with self.assertRaisesRegex(TypeError, r"probe\.retire\.by: Role\.ABORTED_BY needs an abort event"):
+            opened(NotAborting)
+        with self.assertRaisesRegex(TypeError, r"probe\.note\.of: Role\.PARENT belongs on an object's field"):
+            opened(OwnParent)
+        with self.assertRaisesRegex(TypeError, "probe.stall: an event has at most one field with a role"):
+            opened(TwoRoles)
+        with self.assertRaisesRegex(TypeError, r"probe\.waits: an object's field may have only Role\.PARENT"):
+            opened(Fine, {"waits": Field[Annotated[Id[Instruction] | None, Role.BLOCKED_BY]]})
+        opened(Fine)
+
+    def test_reserved_names_are_refused(self):
+        with self.assertRaisesRegex(TypeError, "subject is a reserved name: every record already has cycle, event_id"):
+
+            @object_type(name="named")
+            class Named(TracedObject):
+                id: Identity[U64]
+                subject: Field[U32]
+
+        class Reserved(TraceSource):
+            class et(Events):
+                @event
+                def write(self, cycle: int, site_id: U32): ...
+
+        with self.assertRaisesRegex(TypeError, "site_id is a reserved name"):
+            Writer(self.root / "reserved.etbf", design="core", sources=[(Reserved, "core")])
 
     def test_events_have_their_own_namespace(self):
         with self.writer() as writer:

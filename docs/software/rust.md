@@ -213,8 +213,8 @@ A cycle that would make a chunk's payload pass 4 GiB ends the trace in the same 
 
 ## Timing
 
-The model passes each event's cycle, a `u64`, as it is. A site may record any number of events in one cycle. The
-writer follows the [timing rules](producers.md#timing) that every software producer shares:
+The model passes each event's cycle, a `u64` from 0 to 2^64 − 2, the last valid cycle, as it is. A site may record any
+number of events in one cycle. The writer follows the [timing rules](producers.md#timing) that every software producer shares:
 
 - The writer is ordered by default. A model that records events ahead of the cycle it simulates opens it with
   `.unordered()`, and calls `writer.advance(cycle)`.
@@ -227,7 +227,11 @@ hold from the next cycle, while a blocked event describes its own cycle (see [Ti
 
 When the model compiles:
 
-- each field's type, its marker, and its role, which needs an `Id`;
+- each field's type, its marker, and its role, which needs an `Id`: `#[blocked_by]` only on an `#[event(blocks)]`,
+  `#[aborted_by]` only on an `#[event(abort)]`, and at most one field with a role per event; a parameter named after a
+  `#[parent]` field assigns it, and the parent role stays the object field's;
+- that no field, of an object or an event, is named `cycle`, `event_id`, `site_id`, or `subject`, which every record
+  already has;
 - one ID per object type;
 - that each event method starts with `&self` and `cycle: u64`, has no body, names each parameter, and has at most one
   lifecycle;
@@ -244,7 +248,8 @@ When the writer opens:
 - that no trait is registered twice under one scope, that `design` names a file, without a `/`, and that the trace and
   the manifest have different paths.
 
-When an event is recorded: that the writer is open, that the cycle is not before the last the writer advanced to,
+When an event is recorded: that the writer is open, that the cycle is at most 2^64 − 2 and not before the last the
+writer advanced to,
 that every value fits its width, and, through the plain handle, that the subject's ID fits its object's ID type, such
 as 8 bits for an `#[id]` field of type `u8`. A call that fails panics before recording anything, so the trace stays as
 it was. `obj.et()` also panics if the enabled writer did not register the object's events trait.

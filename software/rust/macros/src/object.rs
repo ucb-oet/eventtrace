@@ -114,6 +114,7 @@ pub fn expand(attr: TokenStream, mut item: ItemStruct) -> Result<TokenStream> {
             }
             continue;
         };
+        crate::check_field_name(&name)?;
         let accessor = format_ident!("__et_{}", name);
         let (kind, event_ty, ty_expr, body) = match held {
             Held::Field => {
@@ -154,6 +155,7 @@ pub fn expand(attr: TokenStream, mut item: ItemStruct) -> Result<TokenStream> {
     }
     for extra in &args.extra {
         let (name, ty) = (&extra.name, &extra.ty);
+        crate::check_field_name(name)?;
         let ty_expr = quote_spanned! { ty.span() => <#ty as ::eventtrace_rs::Value>::TY };
         handshake.push(quote!(extra #name: #ty = { #ty_expr }));
     }

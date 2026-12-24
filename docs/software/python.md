@@ -195,8 +195,8 @@ cycle that would make a chunk's payload pass 4 GiB ends the trace in the same wa
 
 ## Timing
 
-The model passes each event's cycle, an unsigned 64-bit value, as it is. A site may record any number of events in one
-cycle. The writer follows the [timing rules](producers.md#timing) that every software producer shares:
+The model passes each event's cycle, an integer from 0 to 2^64 − 2, the last valid cycle, as it is. A site may record
+any number of events in one cycle. The writer follows the [timing rules](producers.md#timing) that every software producer shares:
 
 - The writer is ordered by default. A model that records events ahead of the cycle it simulates opens it with
   `ordered=False`, and calls `writer.advance(cycle)`.
@@ -210,6 +210,8 @@ hold from the next cycle, while a blocked event describes its own cycle (see [Ti
 When a class is declared:
 
 - each object field's type, its marker, and its role, which needs an `Id`;
+- that no field, of an object or an event, is named `cycle`, `event_id`, `site_id`, or `subject`, which every record
+  already has (an event's fields when the writer opens);
 - one unsigned `Identity` per object type;
 - that a source class declares its events in one nested `Events` class, and none on itself;
 - that each event method starts with `self` and `cycle`, annotates every other parameter, has no `*args` or
@@ -217,7 +219,9 @@ When a class is declared:
 
 When the writer opens:
 
-- each event field's type and role;
+- each event field's type and role: `Role.BLOCKED_BY` only on a blocking event, `Role.ABORTED_BY` only on an abort
+  event, `Role.PARENT` only on an object's field, and at most one field with a role per event, not counting the fields
+  named after the object's, which assign them and whose role stays the object field's;
 - that an event's constants name its subject's `Extra` fields, that event fields named after an object field have
   its type, and that a create event records the object's parent, if it has one;
 - that an event has at most 64 optional fields;
@@ -227,7 +231,7 @@ When the writer opens:
 - that no class is registered twice under one scope, that `design` names a file, without a `/`, that the trace and
   the manifest have different paths, and that `chunk_bytes` is at least 1.
 
-When an event is recorded: that its source is registered with its scope, that the cycle is an unsigned 64-bit value
+When an event is recorded: that its source is registered with its scope, that the cycle is from 0 to 2^64 − 2 and
 not before the last the writer advanced to, that the writer is open, and that every value, and the subject's
 `Identity`, has its field's type and fits its width, or is absent only where the field is optional. A call that fails
 raises before recording anything, so the trace stays as it was.
