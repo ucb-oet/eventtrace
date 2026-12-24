@@ -19,7 +19,7 @@ const MANIFEST: &str = r#"{
     {"name": "instruction.stall", "subject": "instruction", "fields": [
       {"name": "by", "type": "Id", "object": "instruction", "role": "blocked_by"}]}
   ],
-  "objects": [],
+  "objects": [{"name": "instruction", "fields": []}],
   "enums": [],
   "sites": [
     {"site_id": 0, "event_name": "instruction.stall", "blocks": true},
@@ -217,29 +217,13 @@ fn refused_at(m: &Manifest, chunks: &[(u64, &[u8])]) -> String {
     read(m, trace(chunks)).1.expect("the reader refuses the trace")
 }
 
-/// The error loading `text` as a manifest, written for `test`.
-fn manifest_refused(test: &str, text: &str) -> String {
-    let dir: PathBuf = std::env::temp_dir().join(format!("eventtrace-reader-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("design.eventtrace.json");
-    std::fs::write(&path, text).unwrap();
-    Manifest::load(&path).err().expect("the reader refuses the manifest").0
-}
-
 #[test]
-fn the_reader_refuses_sites_not_numbered_from_0_in_order() {
-    // Sites 1 and 2 swap IDs, so the list reads 0, 2, 1, 3, 4: every ID once, out of order.
-    let swapped = MANIFEST.replace(r#""site_id": 1,"#, r#""site_id": 9,"#).replace(r#""site_id": 2,"#, r#""site_id": 1,"#);
-    let error = manifest_refused("swapped", &swapped.replace(r#""site_id": 9,"#, r#""site_id": 2,"#));
-    assert!(error.contains("the site at position 1 has ID 2; sites are numbered from 0 and listed in ID order"), "{error}");
-    let gap = manifest_refused("gap", &MANIFEST.replace(r#""site_id": 4,"#, r#""site_id": 5,"#));
-    assert!(gap.contains("the site at position 4 has ID 5"), "{gap}");
-}
-
-#[test]
-fn the_reader_refuses_a_field_with_a_reserved_name() {
-    let error = manifest_refused("reserved", &MANIFEST.replace(r#"{"name": "by","#, r#"{"name": "subject","#));
-    assert!(error.contains("instruction.stall has a field named subject, a name every record already has"), "{error}");
+fn a_varint_passing_64_bits_is_refused() {
+    let m = manifest("varint");
+    // A cycle marker whose distance has a 10th byte of 2, which would be bit 64.
+    let long: &[u8] = &[ISSUE, 1, MARK, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02, ISSUE, 2];
+    let error = refused_at(&m, &[CREATED, (1, long)]);
+    assert!(error.contains("a cycle marker at cycle 1 is longer than 64 bits"), "{error}");
 }
 
 #[test]

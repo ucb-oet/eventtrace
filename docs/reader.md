@@ -24,7 +24,8 @@ told apart by their bytes, not their names. The reader refuses the traces that [
 says a reader refuses, such as one whose header names a different manifest, or one that breaks [objects'
 lives](formats.md#objects-lives): a create whose ID is not above its type's latest, or another event on an object that
 is not live, never created in the trace, ended before the event's cycle, or created in it. It prints the events before
-the error, then exits with failure.
+the error, then exits with failure. It refuses a manifest that breaks a rule of [the manifest](formats.md#the-manifest)
+before reading any record.
 
 ## Text output
 

@@ -57,7 +57,8 @@ The manifest is a JSON object with four lists, `events`, `objects`, `enums`, and
   the subject finished its work), and is missing for any other event.
 - `fields` are sorted by name. That is the order the trace's values follow. A field's `type` is `Bool`, `UInt`,
   `SInt`, `Enum` (with `enum`, the enum's name), or `Id` (with `object`, the type of the object it names, and no
-  width). A field that some site leaves `Absent` has `"optional": true`. No field is named `cycle`, `event_id`,
+  width); every other type has a `width`, its bits, from 1 to 64. A field that some site leaves `Absent` has
+  `"optional": true`. No field is named `cycle`, `event_id`,
   `site_id`, or `subject`, which every record already has.
 - An `Id` field that names what the subject waits on has `"role": "blocked_by"`, and one that names what aborted it
   `"role": "aborted_by"`, whatever the field's name; RTL names it `by`. Only an event with a blocking site has a
@@ -82,8 +83,9 @@ The variants' order carries no meaning in a trace; a view may use it as its defa
 enum may hold a value that is no variant, as a hardware register can; readers show it by its number, as `FetchStage(6)`.
 
 `sites`: one line per site, mapping the site ID that every event carries to its event name, where the site is, and its
-source location. Site IDs are numbered from 0 without gaps, and listed in ID order, so the n-th line is site n − 1. A site is one annotation in one instance of its module in an RTL design, and one event recorded
-under one scope in a software model. `instance` is the module's instance path, or the scope, which stands for one.
+source location. Site IDs are numbered from 0 without gaps, and listed in ID order, so the n-th line is site n − 1.
+A site is one annotation in one instance of its module in an RTL design, and one event recorded under one scope in a
+software model. `instance` is the module's instance path, or the scope, which stands for one.
 `instance` and `source` are optional: SystemVerilog OET, whose sites have no single place in the design, leaves them
 out. A site whose records find their subject blocked, and so begin [waits](#waits), has
 `"blocks": true`:
@@ -159,9 +161,14 @@ Event IDs are not stored. Events are numbered from 0 in the order the trace hold
 A reader refuses a trace that breaks a rule of this section, of its chunks, or of its varints. That includes an end
 whose d is 0 or more than the events before it, an end naming an event that began no wait still open (one not from a
 blocking site, or whose wait an end or its subject's end already ended), an end after an event of its cycle, and a
-cycle past 2^64 − 2. It gives the records before the first record that breaks one, and then stops with an error. It
-also refuses a manifest whose sites are not numbered from 0 in ID order, or with a field named as every record's
-`cycle`, `event_id`, `site_id`, or `subject`.
+cycle past 2^64 − 2. It gives the records before the first record that breaks one, and then stops with an error.
+
+A reader also refuses a manifest that breaks a rule of [the manifest](#the-manifest), when it loads it, before any
+record. It checks every rule the manifest alone can show: the lists' order and unique names; each field's type, its
+width, and the object type or enum it names; reserved names; where roles go and how many; that a field marked
+`assigns` names a field of its subject's type, of the same type; that each create event of a type with a parent
+assigns the parent field and no other event does; that only events with a subject have a lifecycle or a blocking
+site; at most 64 optional fields per event; that every enum listed is used; and the sites' numbering and events.
 
 A trace may end in the middle of a chunk, if its simulation stopped without finishing it. A reader decodes the
 chunk's complete records and reports that the trace is cut off. A trace may also be compressed as a whole, with gzip
