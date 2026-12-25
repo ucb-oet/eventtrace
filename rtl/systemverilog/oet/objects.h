@@ -11,7 +11,6 @@ namespace detail {
 class Library;
 class EventBase;
 
-// A field's declaration in an object type.
 struct FieldDecl {
   std::string name;
   Property property;
@@ -191,16 +190,12 @@ eventtrace::Store<T>& store() {
   return s;
 }
 
-// The type of oet::create: the event creates its subject.
+// The types of an event's options: oet::create, oet::complete, oet::abort, oet::by<T>(), and oet::optional(member).
 struct CreateTag {};
-// The type of oet::complete: the event completes its subject, which then leaves its store.
 struct CompleteTag {};
-// The type of oet::abort: the event aborts its subject, which then leaves its store.
 struct AbortTag {};
-// The type of oet::by<T>(): records may name an object of type T as what blocks or aborted the subject.
 template <class T>
 struct ByTag {};
-// The type of oet::optional(member): a listed subject field that some records leave unassigned.
 template <class F>
 struct OptionalField {
   F member;
@@ -249,27 +244,25 @@ template <class T>
 constexpr detail::ByTag<T> by() {
   return {};
 }
-// Names the object that aborted the subject, at emit.
+// Names the object that aborted the subject, at emit, by the object or its ID.
 template <class T>
   requires std::derived_from<T, Object>
 detail::Mode by(const T& cause) {
   return {detail::Mode::Kind::AbortedBy, cause.id, &detail::object_type<T>};
 }
-// As by(cause), with the cause given by its ID.
 template <class T>
 detail::Mode by(const Id<T>& cause) {
   return {detail::Mode::Kind::AbortedBy, cause.value(), &detail::object_type<T>};
 }
 
-// The record finds its subject blocked, by an unknown cause or by `cause`.
+// The record finds its subject blocked, by an unknown cause or by `cause`, an object of the type the event's
+// oet::by<T>() declares or its ID.
 inline detail::Mode blocked() { return {detail::Mode::Kind::Blocked, std::nullopt, nullptr}; }
-// The record finds its subject blocked by `cause`, of the type the event's oet::by<T>() declares.
 template <class T>
   requires std::derived_from<T, Object>
 detail::Mode blocked(const T& cause) {
   return {detail::Mode::Kind::Blocked, cause.id, &detail::object_type<T>};
 }
-// As blocked(cause), with the cause given by its ID.
 template <class T>
 detail::Mode blocked(const Id<T>& cause) {
   return {detail::Mode::Kind::Blocked, cause.value(), &detail::object_type<T>};

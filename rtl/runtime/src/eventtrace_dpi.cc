@@ -24,9 +24,7 @@ eventtrace::Runtime runtime(tracker);
 
 }  // namespace
 
-// Every sink calls this at the start of the simulation with the path from +eventtrace=<path>, the recording window's
-// triggers from +eventtrace_start and +eventtrace_stop, and the chunk size from +eventtrace_chunk_bytes, each empty if
-// not given; only the first call does anything.
+// Every sink calls this at the start of the simulation, with each plusarg's value or an empty string.
 extern "C" void eventtrace_open(const char* path, const char* start, const char* stop, const char* chunk_bytes) {
   runtime.open(path, start, stop, chunk_bytes);
 }

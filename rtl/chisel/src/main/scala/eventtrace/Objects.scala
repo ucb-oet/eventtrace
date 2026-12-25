@@ -217,40 +217,20 @@ final class BitsField private[eventtrace] (owner: ObjectType, name: String, tpe:
   /** Assigns `value` to this field of the open event's subject, which the event's record also carries. */
   def :=(value: Bits)(implicit sourceInfo: SourceInfo): Unit = Sites.assignField(this, Some(value), sourceInfo)
 
-  /** Predicate: this field equals the value `that`. */
+  /** Predicates comparing this field with a value. */
   def ===(that: Bits)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Eq, that)
-
-  /** Predicate: this field differs from the value `that`. */
   def =/=(that: Bits)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ne, that)
-
-  /** Predicate: this field is less than the value `that`. */
   def <(that: Bits)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Lt, that)
-
-  /** Predicate: this field is at most the value `that`. */
   def <=(that: Bits)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Le, that)
-
-  /** Predicate: this field is greater than the value `that`. */
   def >(that: Bits)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Gt, that)
-
-  /** Predicate: this field is at least the value `that`. */
   def >=(that: Bits)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ge, that)
 
-  /** Predicate: this field equals the field `that`. */
+  /** Predicates comparing this field with another field. */
   def ===(that: BitsField)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Eq, that)
-
-  /** Predicate: this field differs from the field `that`. */
   def =/=(that: BitsField)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ne, that)
-
-  /** Predicate: this field is less than the field `that`. */
   def <(that: BitsField)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Lt, that)
-
-  /** Predicate: this field is at most the field `that`. */
   def <=(that: BitsField)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Le, that)
-
-  /** Predicate: this field is greater than the field `that`. */
   def >(that: BitsField)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Gt, that)
-
-  /** Predicate: this field is at least the field `that`. */
   def >=(that: BitsField)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ge, that)
 }
 
@@ -260,40 +240,20 @@ final class EnumField[T <: EnumType] private[eventtrace] (owner: ObjectType, nam
   /** Assigns `value` to this field of the open event's subject, which the event's record also carries. */
   def :=(value: T)(implicit sourceInfo: SourceInfo): Unit = Sites.assignField(this, Some(value), sourceInfo)
 
-  /** Predicate: this field equals the enum value `that`. */
+  /** Predicates comparing this field with a value. */
   def ===(that: T)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Eq, that)
-
-  /** Predicate: this field differs from the enum value `that`. */
   def =/=(that: T)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ne, that)
-
-  /** Predicate: this field's variant value is less than `that`'s. */
   def <(that: T)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Lt, that)
-
-  /** Predicate: this field's variant value is at most `that`'s. */
   def <=(that: T)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Le, that)
-
-  /** Predicate: this field's variant value is greater than `that`'s. */
   def >(that: T)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Gt, that)
-
-  /** Predicate: this field's variant value is at least `that`'s. */
   def >=(that: T)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ge, that)
 
-  /** Predicate: this field equals the field `that`. */
+  /** Predicates comparing this field with another field. */
   def ===(that: EnumField[T])(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Eq, that)
-
-  /** Predicate: this field differs from the field `that`. */
   def =/=(that: EnumField[T])(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ne, that)
-
-  /** Predicate: this field's variant value is less than the field `that`'s. */
   def <(that: EnumField[T])(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Lt, that)
-
-  /** Predicate: this field's variant value is at most the field `that`'s. */
   def <=(that: EnumField[T])(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Le, that)
-
-  /** Predicate: this field's variant value is greater than the field `that`'s. */
   def >(that: EnumField[T])(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Gt, that)
-
-  /** Predicate: this field's variant value is at least the field `that`'s. */
   def >=(that: EnumField[T])(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ge, that)
 }
 

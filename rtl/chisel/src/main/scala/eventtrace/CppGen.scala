@@ -7,12 +7,11 @@ package eventtrace
   *  - `eventtrace::generated`: the events' types, with names exactly as written. One struct per event name, with
   *    fields sorted by name, and one enum class per `ChiselEnum` in `generated::enums`. The decoders return them and
   *    the encoders take them; consumers see the manifest and the trace instead.
-  *  - `eventtrace::etbf`: one overloaded `encode` per event, which hands it to the runtime's ETBF trace writer: its
-  *    subject, and its present fields' values in the manifest's order.
-  *  - `eventtrace::sites`: runtime internals. Each site's payload word count, and its event's name, fields, and
-  *    whether it has a subject, by which recording triggers name them and the trace writer lays out its events. A decoder per site, since a site's payload layout is internal and may differ
-  *    between sites of one event. The tracked objects of each type that a collection holds. And `Tracker`, whose
-  *    handler for each site resolves its queries, stages its effects, and writes its events to the trace.
+  *  - `eventtrace::etbf`: one overloaded `encode` per event, which hands it to the runtime's trace writer.
+  *  - `eventtrace::sites`: runtime internals. What the runtime needs to know of each site. A decoder per site, since
+  *    a payload's layout may differ between sites of one event. The tracked objects of each type that a collection
+  *    holds. And `Tracker`, whose handler for each site resolves its queries, stages its effects, and writes its
+  *    events.
   *
   * An event with a subject sits in a namespace named after its object type, so `packet.arrive` is
   * `generated::packet::arrive`.
@@ -33,10 +32,7 @@ private[eventtrace] object CppGen {
     else if (CppKeywords(name)) Some("names must not be C++ keywords")
     else None
 
-  /** The generated header, [[FileName]], for one elaboration's sites with every field typed, its object types, and
-    * its collections. `manifest` is the design's manifest, which the runtime writes beside the trace as
-    * `<design>.eventtrace.json`, and `manifestSha256` its hash, which the trace's header carries.
-    */
+  /** The generated header, [[FileName]], for one elaboration; `sites` have every field typed. */
   def header(
     sites:          Seq[SiteLayout],
     objectTypes:    Seq[ObjectTypeInfo],
@@ -244,10 +240,7 @@ private[eventtrace] object CppGen {
        |""".stripMargin
   }
 
-  /** Hands one event to the runtime's trace writer: its subject, the positions of its absent fields, and its present
-    * fields' values in the manifest's order, which the trace holds in that order. The writer keeps the absent
-    * positions in a 64-bit mask, and encodes them as the trace's mask over the optional fields.
-    */
+  /** Hands one event to the runtime's trace writer, which keeps the positions of absent fields in a 64-bit mask. */
   private def eventEncoder(e: EventSchema): String = {
     e.fields.zipWithIndex.find { case (f, i) => i >= 64 && e.optional(f.name) }.foreach { case (f, i) =>
       throw new IllegalArgumentException(

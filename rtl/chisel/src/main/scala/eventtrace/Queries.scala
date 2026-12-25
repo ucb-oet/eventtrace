@@ -72,25 +72,14 @@ class View[T <: ObjectType] private[eventtrace] (private[eventtrace] val expr: V
   */
 final class Size private[eventtrace] (private[eventtrace] val view: ViewExpr, location: String) {
 
-  /** Test: the view has exactly `k` members. */
+  /** Tests of the size against `k`, which must be at least 0. */
   def ===(k: Int)(implicit sourceInfo: SourceInfo): Test = test(CompareOp.Eq, k, sourceInfo)
-
-  /** Test: the view has other than `k` members. */
   def =/=(k: Int)(implicit sourceInfo: SourceInfo): Test = test(CompareOp.Ne, k, sourceInfo)
-
-  /** Test: the view has fewer than `k` members. */
   def <(k: Int)(implicit sourceInfo: SourceInfo): Test = test(CompareOp.Lt, k, sourceInfo)
-
-  /** Test: the view has at most `k` members. */
   def <=(k: Int)(implicit sourceInfo: SourceInfo): Test = test(CompareOp.Le, k, sourceInfo)
-
-  /** Test: the view has more than `k` members. */
   def >(k: Int)(implicit sourceInfo: SourceInfo): Test = test(CompareOp.Gt, k, sourceInfo)
-
-  /** Test: the view has at least `k` members. */
   def >=(k: Int)(implicit sourceInfo: SourceInfo): Test = test(CompareOp.Ge, k, sourceInfo)
 
-  /** The test comparing the view's size with `k` by `op`; `k` must be at least 0. */
   private def test(op: CompareOp, k: Int, sourceInfo: SourceInfo): Test = {
     if (k < 0) Sites.elaborationError(s"compares a view's size with $k; a size is at least 0", sourceInfo)
     new Test(view, op, k)
@@ -118,36 +107,22 @@ private[eventtrace] final case class Guard(test: Test, holds: Boolean)
 
 /** A field or an object's `id`, which `orderBy` can rank by. Only this library implements it. */
 trait Key {
-
-  /** The field or ID as a query operand. */
   private[eventtrace] def operand: Operand
 }
 
 /** An object's ID: compare it with another object's in a query, or capture it as an event field. */
 final class IdRef private[eventtrace] (private[eventtrace] val handle: ObjectType) extends Key {
 
-  /** The ID of the object the handle resolves to, as a query operand. */
   private[eventtrace] def operand: Operand = Operand.Id(handle)
 
-  /** Predicate: this ID equals `that`. */
+  /** Predicates comparing this ID with `that`; both must be IDs of one object type, since IDs are counted per type. */
   def ===(that: IdRef)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Eq, that)
-
-  /** Predicate: this ID differs from `that`. */
   def =/=(that: IdRef)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ne, that)
-
-  /** Predicate: this ID is less than `that`. */
   def <(that: IdRef)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Lt, that)
-
-  /** Predicate: this ID is at most `that`. */
   def <=(that: IdRef)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Le, that)
-
-  /** Predicate: this ID is greater than `that`. */
   def >(that: IdRef)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Gt, that)
-
-  /** Predicate: this ID is at least `that`. */
   def >=(that: IdRef)(implicit sourceInfo: SourceInfo): Pred = compare(CompareOp.Ge, that)
 
-  /** This ID compared with `that` by `op`; both must be IDs of one object type, since IDs are counted per type. */
   private def compare(op: CompareOp, that: IdRef)(implicit sourceInfo: SourceInfo): Pred = {
     if (that.handle.typeName != handle.typeName)
       Sites.elaborationError(
@@ -162,36 +137,20 @@ final class IdRef private[eventtrace] (private[eventtrace] val handle: ObjectTyp
   * `===` and the ordering comparisons are false when either side is unset, and `=/=` is true.
   */
 sealed trait Pred {
-
-  /** Predicate: both this and `that` hold. */
   def &&(that: Pred): Pred = Pred.And(this, that)
-
-  /** Predicate: this or `that` holds. */
   def ||(that: Pred): Pred = Pred.Or(this, that)
-
-  /** Predicate: this does not hold. */
   def unary_! : Pred = Pred.Not(this)
 
   /** A hardware `Bool` as a term, as in `where(p => p.stage =/= Stage.Buffer || rvc)`; it travels in the payload. */
   def &&(that: Bool)(implicit sourceInfo: SourceInfo): Pred = Pred.And(this, Pred.holds(that, sourceInfo))
-
-  /** Predicate: this holds or the hardware `Bool` `that` is true; `that` travels in the payload. */
   def ||(that: Bool)(implicit sourceInfo: SourceInfo): Pred = Pred.Or(this, Pred.holds(that, sourceInfo))
 }
 
 /** The forms of predicate, as generation reads them. */
 private[eventtrace] object Pred {
-
-  /** `left` compared with `right` by `op`. */
   final case class Compare(op: CompareOp, left: Operand, right: Operand) extends Pred
-
-  /** Both `left` and `right` hold. */
   final case class And(left: Pred, right: Pred) extends Pred
-
-  /** `left` or `right` holds. */
   final case class Or(left: Pred, right: Pred) extends Pred
-
-  /** `pred` does not hold. */
   final case class Not(pred: Pred) extends Pred
 
   /** A `Bool` as a predicate: it equals true. */
@@ -204,25 +163,12 @@ private[eventtrace] object Pred {
 /** A comparison as written in diagnostics, and its C++ helper in `eventtrace::query`. */
 private[eventtrace] sealed abstract class CompareOp(val written: String, val helper: String)
 
-/** The six comparisons. */
 private[eventtrace] object CompareOp {
-
-  /** Equal: `==` in diagnostics, `query::eq` in the generated C++. */
   case object Eq extends CompareOp("==", "eq")
-
-  /** Not equal: `!=` in diagnostics, `query::ne` in the generated C++. */
   case object Ne extends CompareOp("!=", "ne")
-
-  /** Less than: `<` in diagnostics, `query::lt` in the generated C++. */
   case object Lt extends CompareOp("<", "lt")
-
-  /** At most: `<=` in diagnostics, `query::le` in the generated C++. */
   case object Le extends CompareOp("<=", "le")
-
-  /** Greater than: `>` in diagnostics, `query::gt` in the generated C++. */
   case object Gt extends CompareOp(">", "gt")
-
-  /** At least: `>=` in diagnostics, `query::ge` in the generated C++. */
   case object Ge extends CompareOp(">=", "ge")
 }
 
@@ -233,20 +179,13 @@ private[eventtrace] sealed trait Operand {
   def tpe: FieldType
 }
 
-/** The values a query can compare. */
 private[eventtrace] object Operand {
 
-  /** A field of the member being tested or of another handle. */
+  /** A field, or the ID, of the member being tested or of another handle. */
   final case class Field(handle: ObjectType, field: ObjectField) extends Operand {
-
-    /** The field's declared type. */
     def tpe: FieldType = field.tpe
   }
-
-  /** The ID of the member being tested or of another handle. */
   final case class Id(handle: ObjectType) extends Operand {
-
-    /** A 64-bit ID of the handle's object type. */
     def tpe: FieldType = FieldType.id(handle.typeName)
   }
 
@@ -263,12 +202,9 @@ private[eventtrace] object Operand {
   * member being tested.
   */
 private[eventtrace] sealed trait ViewExpr {
-
-  /** The collection whose members the view draws from. */
   def collection: CollectionInfo
 }
 
-/** The steps a view is built from. */
 private[eventtrace] object ViewExpr {
 
   /** Every member of `collection`, in join order. */
@@ -276,15 +212,11 @@ private[eventtrace] object ViewExpr {
 
   /** The members of `input` for which `pred`, written over `member`, holds, in `input`'s order. */
   final case class Where(input: ViewExpr, member: ObjectType, pred: Pred) extends ViewExpr {
-
-    /** The input's collection. */
     def collection: CollectionInfo = input.collection
   }
 
   /** The members of `input` ranked by `key`, written over `member`, ascending; ties keep `input`'s order. */
   final case class OrderBy(input: ViewExpr, member: ObjectType, key: Operand) extends ViewExpr {
-
-    /** The input's collection. */
     def collection: CollectionInfo = input.collection
   }
 
@@ -295,22 +227,13 @@ private[eventtrace] object ViewExpr {
   final case class Youngest(collection: CollectionInfo, count: Operand) extends ViewExpr
 }
 
-/** How a handle picks one member of a view. */
+/** How a handle picks one member of a view: by the [[View]] method of the same name, or by key. */
 private[eventtrace] sealed trait Chooser
 
-/** The ways to pick a member. */
 private[eventtrace] object Chooser {
-
-  /** The first member, as [[View.head]] picks it. */
   case object Head extends Chooser
-
-  /** The last member, as [[View.last]] picks it. */
   case object Last extends Chooser
-
-  /** Member `k`, counting from 0, as [[View.at]] picks it. */
   final case class At(k: Int) extends Chooser
-
-  /** The one member, as [[View.only]] picks it. */
   case object Only extends Chooser
 
   /** The member of a ROB or map with key `key`, from the collection itself. */
@@ -320,7 +243,6 @@ private[eventtrace] object Chooser {
 /** What produced a handle, which decides where it may be used. */
 private[eventtrace] sealed trait Binding
 
-/** The ways a handle can be produced. */
 private[eventtrace] object Binding {
 
   /** Constructed, but produced by no create block or query. */
@@ -355,7 +277,6 @@ private[eventtrace] object Queries {
     * handle, whose object does not exist before the edge, nor to the member of another query.
     */
   def checkPred(pred: Pred, member: ObjectType, sourceInfo: SourceInfo): Unit = {
-    /** Checks the handle a field or ID operand refers to; other operands refer to none. */
     def check(o: Operand): Unit = o match {
       case Operand.Field(h, _) => checkHandle(h)
       case Operand.Id(h)       => checkHandle(h)
@@ -376,7 +297,6 @@ private[eventtrace] object Queries {
       case Binding.Unbound =>
         Sites.elaborationError("a where refers to an object that no create block or query produced", sourceInfo)
     }
-    /** Checks every operand of `p`. */
     def walk(p: Pred): Unit = p match {
       case Pred.Compare(_, l, r) => check(l); check(r)
       case Pred.And(l, r)        => walk(l); walk(r)

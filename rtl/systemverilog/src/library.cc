@@ -257,9 +257,7 @@ Call::Call(const char* n, unsigned c, Events list) : name(n), count(c) {
 }  // namespace oet
 
 
-// The SystemVerilog side's entry points, which `OET_SETUP imports: the first opens the trace given as
-// +eventtrace=<path>, with the recording window's triggers and the chunk size, and the manifest beside it as
-// <design>.eventtrace.json.
+// The SystemVerilog side's entry points, which `OET_SETUP imports.
 extern "C" void oet_open(const char* path, const char* start, const char* stop, const char* chunk_bytes) {
   oet::detail::library().open(path, start, stop, chunk_bytes);
 }
@@ -267,6 +265,5 @@ extern "C" void oet_open(const char* path, const char* start, const char* stop, 
 // Writes the cycles complete so far to the trace and flushes the file, for a design that calls it during a long run.
 extern "C" void oet_flush() { oet::detail::library().flush(); }
 
-// Finishes the trace, from `OET_SETUP's final block.
 extern "C" void oet_finish() { oet::detail::library().finish(); }
 

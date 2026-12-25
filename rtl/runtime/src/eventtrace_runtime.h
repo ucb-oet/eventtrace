@@ -21,14 +21,11 @@ class Runtime;
 
 // What the generated half says about each site's event, by which recording triggers name events, fields, and enum
 // variants.
-//
-// One variant of an enum field: its name, and the value the field holds for it.
 struct EnumVariant {
   const char* name;
   uint64_t value;
 };
 
-// One field of an event: its name, whether it is signed, its variants if it is an enum, and whether it is optional.
 struct FieldInfo {
   const char* name;
   bool is_signed;               // ZigZag-encoded in the trace
@@ -37,7 +34,6 @@ struct FieldInfo {
   bool optional;                // some site leaves it absent, so the trace's absent mask has a bit for it
 };
 
-// The event a site emits: its name, its fields, whether it has a subject, and whether it ends or creates it.
 struct EventInfo {
   const char* name;         // as the manifest names it, such as instruction.decode
   const FieldInfo* fields;  // in the manifest's order, or null if it has none
@@ -53,30 +49,23 @@ class Sites {
  public:
   virtual ~Sites() = default;
 
-  // The number of sites; site IDs run from 0 below it.
   virtual unsigned site_count() const = 0;
 
   // The number of 32-bit words in a site's payload, which every record from that site must carry.
   virtual unsigned payload_words(unsigned site) const = 0;
-  // A site's event: its name, and its fields in the manifest's order.
   virtual const EventInfo& event(unsigned site) const = 0;
 
-  // Whether a site's records find their subject blocked, as the manifest's `blocks` says: each reports a wait.
+  // Whether a site's records report waits, as the manifest's `blocks` says.
   virtual bool blocks(unsigned site) const = 0;
 
   // The fields that a site's records assign to their subject, one bit each by position in the manifest's order.
   virtual uint64_t assigns(unsigned site) const = 0;
 
-  // The number of object types; each type's index, below it, selects its own count of object IDs.
   virtual unsigned object_type_count() const = 0;
 
-  // The design's manifest, as JSON text, which the runtime writes beside the trace.
+  // The design's manifest, as JSON text, its SHA-256, in hex, and the design's name, which names the manifest's file.
   virtual const char* manifest() const = 0;
-
-  // SHA-256 of the design's manifest, in hex, which the trace's header carries.
   virtual const char* manifest_sha256() const = 0;
-
-  // The design's name, which names its manifest's file, <design>.eventtrace.json.
   virtual const char* design() const = 0;
 
   // Handles one record of the cycle being flushed: resolves its queries against the state before the clock edge,
@@ -91,7 +80,6 @@ class Sites {
 // cycle n, and `event:<name>[,<field>=<value>...]` at the first event of that name whose listed fields hold those
 // values.
 struct Trigger {
-  // What fires the trigger: nothing, when none was given; reaching `cycle`; or an event matching `sites` and `fields`.
   enum class Mode { None, Cycle, Event };
   Mode mode = Mode::None;
   std::string spec;   // as given, for messages
@@ -107,11 +95,10 @@ struct Trigger {
 // An object, as its type, numbered among the sites' subject types, and its ID.
 using Subject = std::pair<unsigned, unsigned long long>;
 
-// One event a handler emitted: its site, the place of its encoding in its cycle's bytes, its subject, and what the
-// waits need of it.
+// One event a handler emitted.
 struct Emitted {
   unsigned site;
-  std::size_t start;
+  std::size_t start;  // of its encoding in its cycle's bytes
   std::size_t size;
   std::optional<Subject> subject;
   std::string wait;  // for a blocking site's record, its wait: its event's number, then its encoding after the code
@@ -120,21 +107,18 @@ struct Emitted {
   bool creates;      // it creates its subject
 };
 
-// The events of one cycle, in the order handlers emitted them: their encodings back to back, and each one's place.
+// The events of one cycle, in the order handlers emitted them.
 struct CycleEvents {
   std::string bytes;
   std::vector<Emitted> events;
 };
 
-// The level form of waits: a blocking site reports a wait in every cycle it holds, and this works out where each
-// begins and ends. It takes complete cycles in increasing order. A wait's first report passes on as its begin, and its
-// next reports are left out while it holds, unless an event of a cycle after its begin assigned a field of its
-// subject: then the report is written as the wait's end and a new begin in the same cycle, so that no assignment is
-// lost. A wait ends in the first cycle without its report; its subject's end ends it with no end record.
+// Turns a wait's reports in every cycle it holds into its begin and end, by the rules of
+// docs/software/producers.md#waits. A report after an assignment to its subject is written again, as an end and a new
+// begin, so that no assignment is lost.
 class LevelWaits {
  public:
-  // Removes the waits whose last report was before `cycle` - 1, and returns their ends, each (cycle, wait), in
-  // increasing order of cycle: each ends in the cycle after its last report, which had none.
+  // Removes the waits that ended in a cycle before `cycle`, and returns each one's end, (cycle, wait), in order.
   std::vector<std::pair<uint64_t, std::string>> ends_before(uint64_t cycle);
 
   // Takes the events of `cycle`, the next complete cycle, after ends_before(cycle). Returns the waits that end in it,
@@ -142,14 +126,12 @@ class LevelWaits {
   std::vector<std::string> complete(uint64_t cycle, std::vector<Emitted>& events);
 
  private:
-  // An open wait: its subject, the cycle of its begin, and the cycle of its last report.
   struct Open {
     Subject subject;
-    uint64_t begin;
-    uint64_t last;
+    uint64_t begin;  // the cycle of its begin
+    uint64_t last;   // the cycle of its last report
   };
 
-  // Removes the open wait `key`, and its subject's last assignment once the subject has no open waits.
   void forget(const std::string& key);
 
   std::unordered_map<std::string, Open> open_;
@@ -157,24 +139,19 @@ class LevelWaits {
   std::map<Subject, uint64_t> assigned_;  // the last cycle an event assigned a field of a subject with open waits
 };
 
-// Encodes each event as docs/formats.md describes the trace. Handlers write each event they emit: its site, its subject
-// if it has one, the positions of its absent fields, and the values of its present fields in the manifest's order. The
-// trace holds them in that order; a handler may give them in any order, since the writer keeps each part apart.
+// Encodes each event as docs/formats.md describes the trace. Between begin() and end(), a handler gives the event's
+// parts in any order, but its present fields' values in the manifest's.
 //
 // The writer does not check an event against its site's event: its frontend gives it events that fit. Chisel's
 // generated encoders do by construction, and SystemVerilog OET checks each record before it reaches the writer.
 class TraceWriter {
  public:
-  // Starts an event emitted by `site`, with no subject, values, or absent fields yet.
   void begin(unsigned site);
 
-  // Sets the event's subject: the ID of the object it is about.
   void subject(unsigned long long id) { subject_ = id; }
 
-  // Appends the next present field's value as a varint.
+  // Appends the next present field's value; a signed field's is ZigZag-encoded.
   void value(uint64_t v) { put_varint(values_, v); }
-
-  // Appends the next present field's value, ZigZag-encoded, as the trace carries signed fields.
   void value_signed(int64_t v) { value((static_cast<uint64_t>(v) << 1) ^ static_cast<uint64_t>(v >> 63)); }
 
   // Marks the field at position `field`, in the manifest's order, as absent; positions are below 64.
@@ -196,13 +173,12 @@ class TraceWriter {
   // The cycle's events; then starts the next cycle.
   CycleEvents take_cycle();
 
-  // Appends `v` to `s` as a varint: seven bits per byte, least significant first.
   static void put_varint(std::string& s, uint64_t v);
 
   // Appends the `bytes` low bytes of `v` to `s`, least significant first.
   static void put_fixed(std::string& s, uint64_t v, unsigned bytes);
 
-  const Sites* sites_ = nullptr;    // the design's sites, which give each event's subject and optional fields
+  const Sites* sites_ = nullptr;
   std::vector<Trigger*> watching_;  // event triggers that each event is matched against
   std::vector<unsigned> events_of_;    // each site's event, numbered by name
   std::vector<unsigned> subjects_of_;  // each site's subject type, numbered by name
@@ -221,25 +197,18 @@ class TraceWriter {
 // which the C++ library queues and which emits its events itself.
 class Runtime {
  public:
-  // A runtime for the design whose generated half is `sites`, which supplies the site table and handles each record.
   explicit Runtime(Sites& sites);
 
-  // Sends records to the file at `path`, creating its folder if missing, and first writes the design's manifest in
-  // that folder as <design>.eventtrace.json, which makes the folder the run's bundle. Each sink calls it at the start
-  // of the simulation with the path given as +eventtrace=<path>; the first call opens the file, and later calls do
-  // nothing. Until a file is open, the runtime ignores every record, so a simulation run without the plusarg pays only
-  // for the calls that deliver them. The run stops for a design name that names no file, or a trace path that is the
-  // manifest's.
+  // Opens the trace at `path` and writes the design's manifest beside it, creating the folder if missing. Every sink
+  // calls it at the start of the simulation, with the values of +eventtrace, +eventtrace_start, +eventtrace_stop, and
+  // +eventtrace_chunk_bytes; only the first call counts. Until then the runtime ignores every record, so a simulation
+  // run without +eventtrace pays only for the calls that deliver them.
   //
-  // `start` and `stop`, from +eventtrace_start and +eventtrace_stop, are the triggers of the recording window, or
-  // empty to record from the first cycle or to the last. Records are handled from the first cycle either way; only
-  // the window's cycles are written, without the events of objects created before it.
-  //
-  // `chunk_bytes`, from +eventtrace_chunk_bytes, is the size at which a chunk is written, at the end of a cycle: a
-  // number of at least 1, in decimal or with 0x in hex, or empty for 1 MiB. The run stops for any other.
+  // `start` and `stop` are the recording window's triggers, or empty to record from the first cycle or to the last.
+  // Records are handled from the first cycle either way. `chunk_bytes` is a number of at least 1, in decimal or with
+  // 0x in hex, or empty for 1 MiB.
   void open(const char* path, const char* start = "", const char* stop = "", const char* chunk_bytes = "");
 
-  // Where handlers write the events they emit.
   TraceWriter& writer() { return writer_; }
 
   // Takes one record whose payload is `words` 32-bit words. The payload is copied, since the caller owns it only
@@ -265,15 +234,13 @@ class Runtime {
   // The cycle being handled.
   uint64_t cycle() const { return cycle_; }
 
-  // A sequence number for the event a handler emits, which the tracker uses to tell one event's effects from
-  // another's. It is internal: it counts events outside the recording window too, so it is not the event's number in
-  // the trace, which is its position there.
+  // A sequence number by which the tracker tells one event's effects from another's. It counts events outside the
+  // recording window too, so it is not the event's number in the trace.
   unsigned long long next_event_id() { return next_event_id_++; }
 
-  // The next ID of an object type: each type counts from 0. Handlers call it for create events.
+  // The next ID of an object type: each type counts from 0.
   unsigned long long create(unsigned object_type) { return next_object_ids_.at(object_type)++; }
 
-  // The name of the event a site emits, for messages.
   const char* site_name(unsigned site) const { return sites_.event(site).name; }
 
   // Stops at a record that breaks a rule of the tracked model, naming its event, site, and cycle. Records of
@@ -291,32 +258,24 @@ class Runtime {
     std::size_t offset;  // of its payload in words_
   };
 
-  // Starts buffering `cycle`, which is at or after the one buffered, after handling that one if `cycle` is later.
+  // Starts buffering `cycle`, after handling the cycle buffered if `cycle` is later.
   void begin_cycle(uint64_t cycle);
 
-  // Handles the buffered cycle, if any: its payload records in site-ID order, stopping if a site fired twice, then
-  // its handlers by order, then the commit. Appends the ends of the waits that no longer hold, then the cycle's
-  // events that the window writes less the repeated reports of waits, moves the window on, and clears the buffers for
-  // the next cycle.
+  // Handles the buffered cycle, if any, appends what the window holds of it, and moves the window on.
   void complete_cycle();
 
-  // Keeps the events of the cycle being handled that the trace holds: none outside the recording window, and inside
-  // it the events without a subject and those on the objects created inside it, which `recorded_` follows. An object
-  // created before the window is left out of the trace, as docs/formats.md says.
+  // Drops the events that the trace does not hold: all of them outside the recording window, and inside it those of
+  // the objects created before it.
   void keep_recorded(bool window, std::vector<Emitted>& events);
 
-  // Appends the ends that the level form finds before `cycle`, each in a cycle of its own ends, which the window holds
-  // while it is open and its stop cycle, if it has one, is not passed.
+  // Appends the waits' ends in the cycles before `cycle`, which have no records.
   void ends_before(uint64_t cycle);
 
-  // Appends `cycle`, a later cycle than any appended, with the waits `ends` ends and its `events`, which keep_recorded
-  // chose: ends the waits, writing their ends if `window`, the recording window, holds the cycle; begins those of the
-  // events from blocking sites; and ends the waits of the subjects its events end. An end names its wait's begin by
-  // how many events back it is.
+  // Appends `cycle`, a later cycle than any appended: the ends of the waits `ends`, then the events that keep_recorded
+  // chose. `window` is whether the recording window holds the cycle; outside it, nothing is written.
   void append(uint64_t cycle, bool window, const std::vector<std::string>& ends, const CycleEvents& events);
 
-  // Writes the trace's last cycle, `cycle`, as a final empty chunk, after the chunk being built, unless it is the last
-  // cycle written; nothing is written after it.
+  // Ends the trace with its last cycle, `cycle`, as a final empty chunk unless a record of it was written.
   void write_last(uint64_t cycle);
 
   // Writes the chunk being built, if it has any records, and starts the next. Const so that a failure can write what
@@ -326,8 +285,7 @@ class Runtime {
   // Stops the run at the first error writing the trace, `error` being its errno, without writing again.
   [[noreturn]] void io_error(int error) const;
 
-  // Parses `spec`, given as +`plusarg`, into a trigger, stopping the run if it is malformed or names an event, field,
-  // or variant the sites lack. An empty spec gives a trigger whose mode is None.
+  // Parses `spec`, given as +`plusarg`, stopping the run if it is malformed or names what the sites lack.
   Trigger parse_trigger(const char* plusarg, const char* spec) const;
 
   // Points the writer at the event triggers that can still fire, given the window's state.
@@ -340,8 +298,7 @@ class Runtime {
   mutable bool io_failed_ = false;  // whether a write failed, after which nothing more is written
   TraceWriter writer_;
   mutable std::string chunk_;       // the chunk's payload: complete cycles' events, after the first with cycle markers
-  // The size at which a chunk is written, at the end of a cycle. By default 1 MiB: large enough that chunk headers cost
-  // nothing, small enough that a crash loses little.
+  // 1 MiB by default: large enough that chunk headers cost nothing, small enough that a crash loses little.
   std::size_t chunk_bytes_ = std::size_t{1} << 20;
   uint64_t chunk_cycle_ = 0;        // the cycle of the chunk's first records
   uint64_t chunk_last_cycle_ = 0;   // the cycle of the chunk's last records

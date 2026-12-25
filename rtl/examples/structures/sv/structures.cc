@@ -44,7 +44,6 @@ oet::Call execute_call{"execute", {uop_execute, insn_complete}};
 oet::Call mispredict_call{"mispredict", {insn_squash, uop_squash, insn_flush}};
 oet::Call commit_call{"commit", {insn_commit}};
 
-// The next PC joins the fetch queue's tail.
 void oet_fetch(unsigned long long cycle, unsigned char pc) {
   oet::at(cycle, fetch_call, [=] {
     Insn& i = insn_fetch.create();
@@ -98,7 +97,6 @@ void oet_mispredict(unsigned long long cycle, unsigned char cut, unsigned char e
   });
 }
 
-// The ROB's head commits.
 void oet_commit(unsigned long long cycle) {
   oet::at(cycle, commit_call, [] { insn_commit.emit(rob.pop()); });
 }

@@ -86,12 +86,11 @@ These apply to trace code in the designs EventTrace annotates, such as Rocket, S
 
 For first-party Scala, C++, Rust, Python, and SystemVerilog, including the examples:
 
-- Place a doc comment immediately above every class, trait, object, struct, enum, module, function, method,
-  constructor, macro, and named local helper: Scaladoc in Scala, `///` in Rust, `//` in C++ and SystemVerilog. In
-  Python, use a docstring as the declaration's first statement. Say what the declaration does, and explain its inputs,
-  outputs, behavior, or invariants when a reader needs them to understand it.
-- Keep comments concise and specific, and update them when the implementation changes. A comment that only repeats
-  the declaration's name is not enough.
+- Comment a declaration when its name and signature do not say what a reader needs: a constraint, a unit, a reason, an
+  effect. One comment may cover a group of similar declarations.
+- Place it immediately above the declaration: Scaladoc in Scala, `///` in Rust, `//` in C++ and SystemVerilog. In
+  Python, use a docstring as the declaration's first statement.
+- Keep comments concise and specific, and update them when the implementation changes.
 
 ## Documentation
 
