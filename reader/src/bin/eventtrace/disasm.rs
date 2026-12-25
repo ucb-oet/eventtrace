@@ -1,7 +1,5 @@
-//! Instructions as text for a view's labels. A RISC-V core's go through rvdasm, as GNU objdump prints them with
-//! `-M no-aliases`, for an ISA string such as rv32i or rv64gc: each instruction as it is encoded, a compressed one
-//! under its own name, and no pseudo-instructions. Any other instruction set's go through a command its owner
-//! provides, which reads `<pc> <bits>` lines in hex and answers each with the instruction's text, or an empty line.
+//! Instructions as text for a view's labels: a RISC-V core's through rvdasm, and any other instruction set's through
+//! the command that docs/reader.md#other-instruction-sets describes.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};

@@ -1,24 +1,7 @@
-//! `eventtrace perfetto`: converts a trace into a Perfetto trace of resources, one track per value of an object field,
-//! with a slice for each object while it holds that value. Open the output at https://ui.perfetto.dev.
+//! `eventtrace perfetto`: converts a trace into the Perfetto trace that docs/reader.md#perfetto describes.
 //!
-//! The view, as `view.rs` describes it, gives each object type to draw, the field whose values are its tracks, and
-//! how to label its slices; each type's tracks form one group, in the view's order. Every field an object's create
-//! event sets, but the track, becomes an argument of its slices. An object's events that neither create it nor assign
-//! the track field, less those the view hides, are marked at their cycle on the subject's track, and so is a shown
-//! event that sets the stage the object is already in. An Id field naming an object of a type drawn, in any event the
-//! view does not hide, draws an arrow from a mark on that object's track, such as "stall of instruction#13" on its
-//! blocker's, to the event's mark, or, for an event not marked, to the slice it or its wait begins.
-//!
-//! An object set to a value at cycle c holds it from cycle c+1, and leaves it at the cycle after the event that moves
-//! or destroys it. An object created at cycle c starts in c, in the value the view gives its create event, else in
-//! `created`, whose track comes first, until its first stage change takes effect; the value it enters continues the
-//! slice when the two are the same, and the create event's arrows end at that slice. Time is one nanosecond per cycle,
-//! so Perfetto's time axis reads in cycles. Objects that hold one value at the same time get lanes: a track gains a
-//! sibling while they overlap.
-//!
-//! A wait is a slice nested in its object's slice, named after the event that began it, even a hidden one, with its
-//! fields as arguments, from the wait's first cycle to its end. Slices on a track nest, so a wait is cut where its object's slice
-//! changes, and where a wait that began before it ends; each piece continues it, and only the first ends its arrows.
+//! An event's arrows end at its mark, or, for an event not marked, at the slice it or its wait begins. A create
+//! event's slice continues when the first stage the object enters is the one it starts in.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -174,8 +157,6 @@ fn fields(manifest: &Manifest, event: &Event) -> Vec<(String, String)> {
     event.present_fields(manifest).map(|(f, v)| (f.name.clone(), text::value(manifest, f, v).to_string())).collect()
 }
 
-/// The arguments of `eventtrace perfetto`: the view, the trace in a bundle or with its manifest, and the file to
-/// write.
 #[derive(clap::Args)]
 pub struct Args {
     /// The design's view, a JSON file described in docs/reader.md
@@ -285,8 +266,6 @@ struct Changes<'a> {
     begins: IndexMap<Key<'a>, (Value, Vec<u64>)>,
 }
 
-/// Converts `records` into a Perfetto trace on `out`, as the module describes, with a track under Counters for each
-/// counter's scope and keys.
 fn convert<W: Write>(
     views: &[View],
     counters: &[Counter],
@@ -394,9 +373,9 @@ fn convert<W: Write>(
                 let name = &manifest.events[e.event].name;
                 let keys = counter.keys.iter().map(|key| {
                     let field = manifest.events[e.event].fields.iter().find(|f| &f.name == key).unwrap();
-                    e.get(manifest, key).map(|v| text::value(manifest, field, v).to_string())
-                        .ok_or_else(|| Error(format!("counter {name} has an absent key {key}")))
-                }).collect::<Result<Vec<_>>>()?;
+                    let value = e.get(manifest, key).expect("the view's keys are in every record");
+                    text::value(manifest, field, value).to_string()
+                }).collect::<Vec<_>>();
                 let scope = manifest.sites[e.site_id as usize].instance.as_deref().unwrap_or("");
                 let key = (e.event, scope.to_string(), keys.clone());
                 let track = match counter_tracks.get(&key) {
@@ -408,8 +387,7 @@ fn convert<W: Write>(
                         track
                     }
                 };
-                let value = e.get(manifest, &counter.value)
-                    .ok_or_else(|| Error(format!("counter {name} has an absent value")))?;
+                let value = e.get(manifest, &counter.value).expect("the view's value is in every record");
                 writer.counter(cycle.cycle, track, value)?;
             }
             let Some(key) = Key::subject(manifest, e) else { continue };
@@ -420,7 +398,6 @@ fn convert<W: Write>(
             let value = if destroys { None } else { assigned.and_then(|f| e.get(manifest, &f.name)) };
             // A create event's object starts in the stage the view gives it, or `created`.
             let created = (schema.lifecycle == Some(Lifecycle::Create)).then(|| d.view.start(schema.short_name()));
-            // Any event from a blocking site begins a wait, drawn as slices in the object's slices, even a hidden one.
             let waits_here = manifest.site_blocks(e.site_id);
             let drawable = slices.contains_key(&key) || created.is_some();
             // An event that assigns the stage the object is already in changes no slice, so it is marked instead.

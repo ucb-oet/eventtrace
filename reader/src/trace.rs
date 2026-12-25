@@ -1,7 +1,5 @@
-//! Reading a trace, as docs/formats.md describes it: its header's checks, then each record, chunk by chunk: each event
-//! with its fields decoded and its subject checked against the objects' lives, each wait's end naming the event that
-//! began it, and the trace's last cycle when a final empty chunk gives it. The stream is read as it arrives, so a
-//! trace may come through a pipe.
+//! Reading a trace, as docs/formats.md describes it. The stream is read as it arrives, so a trace may come through a
+//! pipe.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -25,13 +23,9 @@ const MAGIC: &[u8; 6] = b"UCBOET";
 /// The header's length: the magic, the version, and the manifest's SHA-256.
 const HEADER_BYTES: usize = 40;
 
-/// A record's code for a cycle marker.
+/// Records' codes: a cycle marker, the end of a wait, and site 0's events; codes 2 and 3 are reserved.
 const CYCLE_CODE: u64 = 0;
-
-/// A record's code for the end of a wait.
 const END_CODE: u64 = 1;
-
-/// The code of site 0's events; the codes between the end's and this one are reserved.
 const FIRST_SITE_CODE: u64 = 4;
 
 /// One record of a trace, as `Events` gives it.
