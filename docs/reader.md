@@ -1,5 +1,5 @@
 <!-- How to read traces with the `eventtrace` command: building it, its text output, the view files and the
-     disassemblers they name, and the Perfetto and waterfall converters. -->
+     disassemblers they name, and the Perfetto, waterfall, and tables converters. -->
 
 # Reading traces
 
@@ -16,6 +16,7 @@ Every subcommand reads a run's [bundle](formats.md#bundles), the folder holding 
 | `eventtrace dump <bundle>` | Every event as a line of text, on standard output. |
 | `eventtrace perfetto <view> <bundle> <output>` | A Perfetto trace, to open at https://ui.perfetto.dev. |
 | `eventtrace waterfall <view> <bundle> <output>` | A waterfall file for the illilouette viewer. |
+| `eventtrace tables <view> <bundle> <folder>` | A new folder of Parquet tables, to query with a tool such as DuckDB. |
 
 A bundle must hold exactly one manifest, `*.eventtrace.json`, and one trace, `*.etbf`, `*.etbf.gz`, or `*.etbf.zst`;
 other files, such as converted ones, may sit beside them. In place of `<bundle>`, a command also takes the manifest and
@@ -57,9 +58,10 @@ A field that a site leaves `Absent` is left out of the line.
 
 ## View files
 
-The two converters need to know how to draw each object type, and which events to plot as counters, beyond what the
+The converters need to know how to draw each object type, and which events to plot as counters, beyond what the
 manifest says. A view file gives this as JSON: either one view, or a list of views, one per object type, in the order
-the viewer offers them, and counters. Rocket's is:
+the viewer offers them, and counters. `tables` uses only a view's `object`, `tracks`, `created_in`, and `disassemble`.
+Rocket's is:
 
 ```json
 [
@@ -155,3 +157,47 @@ create event's fields marked `assigns` but the stage, for every producer.
 An object's blocked cycles are those that any of its [waits](formats.md#waits) holds, whatever its stage. Each run of
 them within a stage starts a display segment of that stage, whose `held` counts the run; the cycles after it, up to
 the next run or stage, are not held.
+
+## Tables
+
+`tables` writes a trace as Parquet files, one per table, for queries over a whole run. It creates the folder, which must
+not exist yet, and removes it again if it fails, as on a trace that is cut off. Which tables there are, and their
+columns, follow from the manifest and the view alone, so every run of a design has the same ones. A table without rows is
+still written: its event never happened.
+
+| Table | A row for each | Columns |
+|---|---|---|
+| `object.<type>` | object | `id`, `created_cycle`, `ended_cycle`, `ended_by`, `aborted`, then the type's fields that only create events assign, and `disassembly` if the view gives `disassemble` |
+| `history.<type>.<field>` | time a field held one value | `id`, `value`, `from_cycle`, `to_cycle` |
+| `event.<name>` | event | `event_id`, `cycle`, `site_id`, `subject` if the event has one, then the event's fields |
+| `waits` | [wait](formats.md#waits) | `object` (the subject's type), `id`, `event` and `event_id` (the event that began it), `from_cycle`, `to_cycle` |
+| `sites` | site | `site_id`, `event`, `instance`, `source`, `blocks` |
+
+- `created_cycle` and `ended_cycle` are the cycles of the events that created and ended the object, and `ended_by` is the
+  latter's name. The object exists from the cycle after `created_cycle` through `ended_cycle`. The three columns about its
+  end are empty for an object still live when the trace ends.
+- A field that some later event assigns has a history, and so does the view's `tracks` field. Assigning the value a field
+  already holds starts no new row. The history starts in the cycle after the create event, or, for the `tracks` field, in
+  the cycle of a create event that `created_in` names. Until a field is first assigned it has no row.
+- `from_cycle` is the first cycle that a row covers, and `to_cycle` the first after it, so `to_cycle - from_cycle` is its
+  length. What is still open when the trace ends runs through the trace's last cycle.
+- A wait's cause and blocker are fields of the event that began it: join `waits` with that event's table on `event_id`.
+  An object may be in several waits at once, so the sum of their lengths can exceed its blocked cycles.
+- A `Bool` is a boolean, an `Enum` its text as `dump` writes it, an `Id` the ID alone, whose object type the manifest
+  gives, and a `UInt` or `SInt` a 64-bit integer. Only a value that a row may lack makes a column nullable.
+- Tables about objects are in the order of the objects' IDs, then of time, and `waits` has each object type in turn. The
+  tables of events without a subject are in the trace's order, and `sites` in the order of site IDs.
+
+For example, the PCs that spent the most cycles in waits begun by Rocket's `instruction.stall`, by cause, in DuckDB:
+
+```sql
+SELECT hex(i.pc) AS pc, i.disassembly, s.cause, sum(w.to_cycle - w.from_cycle) AS cycles
+FROM 'tables/waits.parquet' w
+JOIN 'tables/event.instruction.stall.parquet' s USING (event_id)
+JOIN 'tables/object.instruction.parquet' i ON i.id = w.id
+GROUP BY ALL ORDER BY cycles DESC LIMIT 10;
+```
+
+An object type with a field named as one of the object table's own columns, such as `id`, is refused. An object's rows are
+kept in memory until every older object of its type has ended, so an object that lives long, or never ends, makes the
+command use more memory.
