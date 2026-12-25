@@ -9,7 +9,7 @@ CXXFLAGS  := -O2 -Wall -Wextra -Werror -I$(CSRC)
 test: $(BUILD_DIR)/runtime_test
 	$(BUILD_DIR)/runtime_test
 
-$(BUILD_DIR)/runtime_test: test/runtime_test.cc $(CSRC)/eventtrace_runtime.cc $(CSRC)/eventtrace_runtime.h
+$(BUILD_DIR)/runtime_test: test/runtime_test.cc test/child.h $(CSRC)/eventtrace_runtime.cc $(CSRC)/eventtrace_runtime.h
 	mkdir -p $(BUILD_DIR)
 	$(CXX) -std=c++17 $(CXXFLAGS) -o $@ test/runtime_test.cc $(CSRC)/eventtrace_runtime.cc
 

@@ -154,11 +154,5 @@ END {
     if (!seen[names[i]]) fail("the model never expects " names[i] ", so the run does not cover it")
 
   if (bad) exit 1
-  print "PASS: " n " records match the pipeline model exactly: " seen["decode"] " instructions created, " \
-    seen["retire"] " retired and " seen["squash"] " squashed through queries on one collection, " seen["stall"] \
-    " stalls naming their blockers, each a wait that ends in the next cycle, " seen["sample"] \
-    " samples in ranked order, and tests on view sizes keeping " \
-    seen["busy"] " busy, " seen["crowd"] " crowd, and " seen["idle"] " idle records, and " seen["request.issue"] \
-    " requests keeping the ID of the instruction that issued them; " seen["pick"] " picks by a query with a " \
-    "hardware Bool as a term"
+  print "PASS: " n " records match the pipeline model exactly"
 }

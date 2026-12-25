@@ -26,7 +26,7 @@ endif
 # Every input of an elaboration. The Chisel library ships the runtime's C++ as resources, through a link to
 # runtime/src that find does not follow.
 SCALA_SOURCES := $(shell find rtl/chisel/src rtl/runtime/src rtl/examples/*/src -type f) \
-	$(wildcard rtl/chisel/test/*/*.scala) build.sbt project/build.properties
+	$(wildcard rtl/chisel/test/*.scala rtl/chisel/test/*/*.scala) build.sbt project/build.properties
 
 # The examples, each the sbt project of its name, whose Main elaborates it into its build/rtl; the test directories
 # whose MisuseMain elaborates the fixture their violations.cc drives; and those whose Rejects must each fail to
@@ -35,9 +35,7 @@ EXAMPLES := stage1 collections structures
 MISUSE   := collections structures
 REJECTS  := events objects collections structures
 
-# The reader's command, which every suite that reads a trace back uses.
-EVENTTRACE     := $(abspath reader/target/release/eventtrace)
-READER_SOURCES := $(shell find reader/src proto -type f) $(addprefix reader/,build.rs Cargo.toml Cargo.lock)
+include reader/build.mk
 
 # Runs the Python producer's tests as built, then with python -O, which skips its value checks.
 PYTHON_TESTS := PYTHONPATH=software/python EVENTTRACE_BIN=$(EVENTTRACE) python3
@@ -69,9 +67,6 @@ $(ELABORATED): $(SCALA_SOURCES) $(if $(filter-out $(wildcard $(GENERATED)),$(GEN
 	@mkdir -p $(@D) && touch $@
 
 FORCE:
-
-$(EVENTTRACE): $(READER_SOURCES)
-	cargo build --release --quiet --manifest-path reader/Cargo.toml
 
 .PHONY: runtime systemverilog chisel stage1 collections structures python rust reader disabled sv-off rust-release
 runtime:

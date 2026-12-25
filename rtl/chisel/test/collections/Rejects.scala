@@ -3,9 +3,9 @@
 package eventtrace.tests.collections
 
 import chisel3._
-import circt.stage.ChiselStage
 import eventtrace.EventTrace
 import eventtrace.EventTrace.syntax._
+import eventtrace.tests.Rejection
 
 /** The stage an instruction is in, which its `stage` field holds. */
 object Stage extends ChiselEnum {
@@ -201,24 +201,8 @@ object Rejects extends App {
     }, "assigns the ID of an object of type request to a field holding IDs of type instruction")
   )
 
-  val outside =
-    try { EventTrace.collection(new Instruction); None }
-    catch { case e: IllegalArgumentException => Some(e.getMessage) }
-  val outsideOk = outside.exists(_.contains("is declared outside a module"))
-  println(s"${if (outsideOk) "PASS" else "FAIL"}: collection outside a module rejected: $outside")
-
-  val failures = cases.filterNot { case (label, gen, expected) =>
-    val error =
-      try { ChiselStage.emitCHIRRTL(gen()); None }
-      catch { case e: Throwable => Some(e) }
-    val messages = error.toSeq.flatMap { e =>
-      Iterator.iterate[Throwable](e)(_.getCause).takeWhile(_ != null).flatMap(t => Option(t.getMessage)).toSeq
-    }
-    messages.find(_.contains(expected)) match {
-      case Some(message) => println(s"PASS: $label rejected: $message"); true
-      case None          => println(s"FAIL: $label: expected an error containing '$expected', got $error"); false
-    }
-  }
-  if (failures.nonEmpty || !outsideOk)
-    throw new RuntimeException(s"${failures.length + (if (outsideOk) 0 else 1)} rejection case(s) failed")
+  Rejection.check(cases)
+  require(Rejection.rejected("collection outside a module", "is declared outside a module") {
+    EventTrace.collection(new Instruction)
+  })
 }

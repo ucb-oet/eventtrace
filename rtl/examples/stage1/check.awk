@@ -147,9 +147,5 @@ END {
     }
   }
   if (bad) exit 1
-  print "PASS: " n " records from " sites " sites over edges 0 to 52, with reset at edges 0-2 and 27-28; every site " \
-    "fired exactly in its branch's cycles, the two lane instances have their own sites, a negative signed field " \
-    "decodes, enum fields print as variant names, a three-word payload decodes, an Absent field is left out, edge " \
-    "helpers fire once per run, " packets " packets from two create sites of one event are numbered in site order, " \
-    "and event IDs follow (cycle, site) order through the final cycle"
+  print "PASS: " n " records from " sites " sites, each firing exactly in its branch's cycles with its fields"
 }

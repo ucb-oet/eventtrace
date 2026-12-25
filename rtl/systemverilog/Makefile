@@ -10,11 +10,7 @@ HEADERS     := oet.h $(wildcard oet/*.h src/*.h) $(RUNTIME_SRC)/eventtrace_runti
 LIB_O       := $(patsubst src/%.cc,$(BUILD_DIR)/%.o,$(wildcard src/*.cc)) $(BUILD_DIR)/eventtrace_runtime.o
 UNCHECKED_O := $(filter-out $(BUILD_DIR)/emit.o,$(LIB_O)) $(BUILD_DIR)/emit_unchecked.o
 
-# The reader, which the library's test reads its trace back with.
-READER_DIR := ../../reader
-EVENTTRACE := $(READER_DIR)/target/release/eventtrace
-READER_SOURCES := $(shell find $(READER_DIR)/src ../../proto -type f) \
-	$(addprefix $(READER_DIR)/,build.rs Cargo.toml Cargo.lock)
+include ../../reader/build.mk
 
 .PHONY: test clean
 # oet_test runs as the library is built by default, checking each record, and with EVENTTRACE_UNCHECKED.
@@ -48,14 +44,13 @@ $(BUILD_DIR)/eventtrace_runtime.o: $(RUNTIME_SRC)/eventtrace_runtime.cc $(HEADER
 $(BUILD_DIR)/oet_reject_%: test/oet_rejects.cc $(LIB_O) $(HEADERS)
 	$(CXX) $(CXXFLAGS) -DCASE=$* -o $@ test/oet_rejects.cc $(LIB_O)
 
+$(BUILD_DIR)/oet_test $(BUILD_DIR)/oet_test_unchecked: ../runtime/test/child.h
+
 $(BUILD_DIR)/oet_test: test/oet_test.cc $(LIB_O) $(HEADERS)
 	$(CXX) $(CXXFLAGS) -o $@ test/oet_test.cc $(LIB_O)
 
 $(BUILD_DIR)/oet_test_unchecked: test/oet_test.cc $(UNCHECKED_O) $(HEADERS)
 	$(CXX) $(CXXFLAGS) -DEVENTTRACE_UNCHECKED -o $@ test/oet_test.cc $(UNCHECKED_O)
-
-$(EVENTTRACE): $(READER_SOURCES)
-	cargo build --release --quiet --manifest-path $(READER_DIR)/Cargo.toml
 
 clean:
 	rm -rf $(BUILD_DIR)

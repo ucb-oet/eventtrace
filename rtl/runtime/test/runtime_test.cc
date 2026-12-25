@@ -1,12 +1,5 @@
 // Feeds the runtime synthetic records, so its ordering does not depend on the order a simulator happens to use, and
 // checks the trace it writes byte by byte against docs/formats.md, then its chunks and the recording window's triggers.
-#include <sys/wait.h>
-#include <unistd.h>
-#ifdef __linux__
-#include <sys/prctl.h>
-#endif
-
-#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "child.h"
 #include "eventtrace_runtime.h"
 
 namespace {
@@ -179,29 +173,10 @@ std::vector<uint64_t> window(const char* start, const char* stop) {
 // finish normally.
 template <class F>
 void expect_child(const std::string& what, const char* error, F body) {
-  int err[2];
-  if (pipe(err) != 0) std::abort();
-  const pid_t child = fork();
-  if (child == 0) {
-#ifdef __linux__
-    prctl(PR_SET_DUMPABLE, 0);  // abort without a core dump, which a crash reporter such as apport takes a second over
-#endif
-    dup2(err[1], 2);
-    body();
-    std::_Exit(0);
-  }
-  close(err[1]);
-  std::string message;
-  char buffer[512];
-  for (ssize_t n; (n = read(err[0], buffer, sizeof buffer)) > 0;) message.append(buffer, static_cast<std::size_t>(n));
-  close(err[0]);
-  int status = 0;
-  waitpid(child, &status, 0);
-  const bool ok = error ? WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT && message.find(error) != std::string::npos
-                        : WIFEXITED(status) && WEXITSTATUS(status) == 0;
-  if (!ok) {
+  const Child child = run_child(body);
+  if (!child.ended(error)) {
     std::printf("FAIL: %s should %s%s%s, but printed \"%s\"\n", what.c_str(), error ? "stop with \"" : "finish",
-                error ? error : "", error ? "\"" : "", message.c_str());
+                error ? error : "", error ? "\"" : "", child.errors.c_str());
     ++failures;
   }
 }
@@ -529,15 +504,6 @@ int main() {
   });
 
   if (failures) return 1;
-  std::printf("PASS: records are ignored until a file is open, records are handled in (cycle, site) order with "
-              "event IDs 0 to 4, each object type numbers its objects from 0, payloads are copied, each cycle commits "
-              "once, open() and finish() are idempotent, the trace is byte-exact, large traces split into chunks at cycle "
-              "boundaries, the chunk size is settable, flush() writes the complete cycles, queued handlers run once their "
-              "cycle is complete, by order, between its payload records and its commit, open() creates the trace's folder "
-              "and writes the manifest there, finish() closes the file, cycles go up to 2^64 - 2, recording windows open "
-              "and close on cycles and on events' fields, bad triggers and chunk sizes stop the run, waits reported in "
-              "every cycle are written as their begins and ends, inside the window, which leaves out the objects created "
-              "before it and ends with its last cycle, a stopped run keeps exactly its complete cycles, and a write "
-              "error stops the run\n");
+  std::printf("PASS: the runtime's record order, trace bytes, chunks, waits, recording windows and errors\n");
   return 0;
 }
