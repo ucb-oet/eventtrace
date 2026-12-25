@@ -6,7 +6,9 @@ mod bundle;
 mod disasm;
 mod dump;
 mod output;
+mod parquet_file;
 mod perfetto;
+mod tables;
 mod view;
 mod waterfall;
 
@@ -38,6 +40,11 @@ enum Command {
     #[command(override_usage = "eventtrace waterfall <VIEW> <BUNDLE> <OUTPUT>\n       \
                                 eventtrace waterfall <VIEW> <MANIFEST> <TRACE> <OUTPUT>")]
     Waterfall(waterfall::Args),
+    /// Writes a trace as Parquet tables to query, into a new folder: one per object type, per field that changes, and
+    /// per event name, and the waits and the sites.
+    #[command(override_usage = "eventtrace tables <VIEW> <BUNDLE> <FOLDER>\n       \
+                                eventtrace tables <VIEW> <MANIFEST> <TRACE> <FOLDER>")]
+    Tables(tables::Args),
 }
 
 /// Runs the subcommand; on an error, prints it to standard error and exits with failure.
@@ -46,6 +53,7 @@ fn main() -> ExitCode {
         Command::Dump(args) => dump::run(args),
         Command::Perfetto(args) => perfetto::run(args),
         Command::Waterfall(args) => waterfall::run(args),
+        Command::Tables(args) => tables::run(args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

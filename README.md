@@ -66,7 +66,7 @@ write the trace format directly.
 | `software/python/` | The standalone Python producer package and its interoperability tests. |
 | `software/rust/` | The Rust producer crate, its macros in `macros/`, and its tests, which read recordings back with the reader's library. |
 | `proto/` | Copies of the formats the reader writes: Perfetto's and illilouette's waterfall. [docs/formats.md](docs/formats.md) gives the trace's own format. |
-| `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, and `waterfall`. |
+| `reader/` | The `eventtrace` command, in Rust: `dump`, `perfetto`, `waterfall`, and `tables`. |
 | `docs/` | The documentation. |
 
 ## Use in Chipyard
@@ -94,6 +94,7 @@ cargo build --release --manifest-path reader/Cargo.toml
 reader/target/release/eventtrace dump <bundle>
 reader/target/release/eventtrace waterfall <view> <bundle> run.waterfall
 reader/target/release/eventtrace perfetto <view> <bundle> run.perfetto-trace
+reader/target/release/eventtrace tables <view> <bundle> run.tables
 ```
 
 A [view file](docs/reader.md#view-files) tells the converters how to draw each object type. Chipyard keeps its

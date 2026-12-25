@@ -26,7 +26,8 @@ dhrystone/
 - The manifest is `<design>.eventtrace.json`, named after the design, so that a copy still says what it describes.
 - The trace is `<workload>.etbf`, with `.gz` or `.zst` added when it is compressed. `<workload>` says what ran,
   usually the program, since viewers title a recording by its file name.
-- A file converted from the trace keeps its name: `<workload>.waterfall` and `<workload>.perfetto-trace`.
+- A file converted from the trace keeps its name: `<workload>.waterfall` and `<workload>.perfetto-trace`, and
+  `<workload>.tables` for the folder of its tables.
 - A bundle holds one run, so that no two runs write one file, even when they run at the same time.
 
 A producer given the trace's path, as in `+eventtrace=dhrystone/dhrystone.etbf`, writes the bundle in the trace's
