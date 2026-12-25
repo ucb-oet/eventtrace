@@ -9,14 +9,15 @@ import chisel3.internal.eventtrace.WhenDepth
   *
   * `rising` and `falling` turn a condition that holds for several cycles into one event at its start or end:
   * {{{
-  * val stallBegins = Utils.rising(stall)
-  * when (stallBegins) {
-  *   waiting.event("stall") { "blocker" := blocker }
+  * val flushBegins = Utils.rising(flushing)
+  * when (flushBegins) {
+  *   EventTrace.event("flush_begins") { "cause" := cause }
   * }
   * }}}
-  * Each marks one run of the signal, so use them where one run is one thing worth reporting. Each creates a register,
-  * so compute it into a `val` outside any `when`, as any condition that builds state around an event must be: an
-  * event's enable evaluates the conditions around it again, which would build a second register inside the `when`.
+  * Use them where one run is one thing worth reporting. An event that calls `blocked` must fire in every cycle of the
+  * wait, so these helpers are not for it. Each creates a register, so compute it into a `val` outside any `when`, as
+  * any condition that builds state around an event must be: an event's enable evaluates the conditions around it again,
+  * which would build a second register inside the `when`.
   */
 object Utils {
 
