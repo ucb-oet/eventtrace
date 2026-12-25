@@ -136,7 +136,8 @@ class Fixed(TracedObject):
 
 @object_type(name="uop")
 class Uop(TracedObject):
-    """An object whose stage, `phase`, is a number rather than an enum, and whose create event blocks."""
+    """An object whose stage, `phase`, is a number rather than an enum, and which neither create event assigns: `make`,
+    which blocks, and `spawn`."""
 
     id: Identity[U64]
     slot: Field[U32]
@@ -149,6 +150,9 @@ class Uop(TracedObject):
     class et(Events):
         @event(lifecycle=Lifecycle.CREATE, blocks=True)
         def make(self, cycle: int, slot: U32, cause: U32): ...
+
+        @event(lifecycle=Lifecycle.CREATE)
+        def spawn(self, cycle: int, slot: U32): ...
 
         @event
         def move(self, cycle: int, phase: U32): ...
@@ -878,25 +882,17 @@ class SDKTests(unittest.TestCase):
         u.et.move(8, phase=7)
         u.et.done(10)
         writer.close()
-        # The waterfall: the uop starts in `created`, where its waits from cycle 1 to 3 show; reassigning phase 5
+        # The waterfall: the uop is in phase 2 when made, where its waits from cycle 1 to 3 show; reassigning phase 5
         # changes no segment; the row's fields are those make assigned, slot but not the captured cause.
-        decoded = self.convert("waterfall", {"object": "uop", "tracks": "phase", "label": "slot"}, writer)
+        view = {"object": "uop", "tracks": "phase", "label": "slot", "created_in": {"make": 2}}
+        decoded = self.convert("waterfall", view, writer)
         strings, stages = self.waterfall_texts(decoded)
-        self.assertEqual(stages, [["created", "0x00000005", "0x00000007"]])  # a 32-bit UInt is shown in hex
+        self.assertEqual(stages, [["0x00000002", "0x00000005", "0x00000007"]])  # a 32-bit UInt is shown in hex
         [(segments, fields)] = self.waterfall_rows(decoded)
         self.assertEqual(segments, [(1, 0, 3), (4, 1, 0), (9, 2, 0)])
         self.assertEqual([strings[f] for f in fields], ["slot"])
-        # created_in names the start stage by a number, for a field that is not an enum.
-        decoded = self.convert("waterfall", {"object": "uop", "tracks": "phase", "created_in": {"make": 2}}, writer)
-        self.assertEqual(self.waterfall_texts(decoded)[1], [["0x00000002", "0x00000005", "0x00000007"]])
-        self.assertEqual(self.waterfall_rows(decoded)[0][0], [(1, 0, 3), (4, 1, 0), (9, 2, 0)])
-        # Without tracks, the uop stays in `created` all its life.
-        decoded = self.convert("waterfall", {"object": "uop"}, writer)
-        self.assertEqual(self.waterfall_texts(decoded)[1], [["created"]])
-        self.assertEqual(self.waterfall_rows(decoded)[0][0], [(1, 0, 3)])
-        # Perfetto: a `created` track; the hidden wait event still draws its wait; the reassignment is a mark.
-        decoded = self.convert("perfetto", {"object": "uop", "tracks": "phase", "hide": ["wait"]}, writer)
-        self.assertIn('name: "created"', decoded)
+        # Perfetto: the hidden wait event still draws its wait; the reassignment is a mark.
+        decoded = self.convert("perfetto", {**view, "hide": ["wait"]}, writer)
         begins = re.findall(r'type: TYPE_SLICE_BEGIN\n.*?name: "(\w+)', decoded, re.DOTALL)
         self.assertIn("wait", begins)
         self.assertIn("make", begins)
@@ -905,6 +901,41 @@ class SDKTests(unittest.TestCase):
         # created_in needs tracks.
         with self.refused("names no tracks field"):
             self.convert("waterfall", {"object": "uop", "created_in": {"make": 2}}, writer)
+        # make can block, so the view must give the stage of its cycle.
+        for command in ("waterfall", "perfetto"):
+            with self.refused("the create event make of uop can block"):
+                self.convert(command, {"object": "uop", "tracks": "phase"}, writer)
+
+    @needs_protoc
+    def test_an_object_is_drawn_from_the_cycle_after_its_create_event(self):
+        with Writer(self.root / "uop.etbf", design="uops", sources=[(Uop, "core")]) as uops:
+            u = Uop(1, 3, uops)
+            u.et.spawn(1)
+            u.et.wait(3)  # blocked before its first stage, which holds from 5
+            u.et.move(4, phase=5)
+            u.et.done(6)
+        with self.writer() as instructions:
+            a = Instruction(1, 0x100, instructions)
+            a.et.fetch(1)
+            a.et.complete(4)
+        uop = {"object": "uop", "tracks": "phase", "created_in": {"make": 2}}  # says nothing of spawn
+        location = {"object": "instruction", "tracks": "location"}
+        for view, writer, stages, segments, slices in [
+            # Without a stage until its first assignment, then in it.
+            (uop, uops, ["no stage", "0x00000002", "0x00000005"], [(2, 0, 0), (3, 0, 1), (5, 2, 0)], [2, 3, 5]),
+            # In the stage its create event assigns.
+            (location, instructions, ["Fetch", "S1", "Execute"], [(2, 0, 0)], [2]),
+            # Without a stage all its life.
+            ({"object": "instruction"}, instructions, ["no stage"], [(2, 0, 0)], [2]),
+        ]:
+            with self.subTest(view=view):
+                decoded = self.convert("waterfall", view, writer)
+                self.assertEqual(self.waterfall_texts(decoded)[1], [stages])
+                self.assertEqual(self.waterfall_rows(decoded)[0][0], segments)
+                decoded = self.convert("perfetto", view, writer)
+                begins = [packet for packet in decoded.split("\npacket {") if "TYPE_SLICE_BEGIN" in packet]
+                self.assertEqual([int(re.search(r"timestamp: (\d+)", packet)[1]) for packet in begins], slices)
+                self.assertEqual('name: "no stage"' in decoded, "no stage" in stages)
 
     @needs_protoc
     def test_a_counter_with_an_optional_field_is_refused(self):
@@ -923,8 +954,8 @@ class SDKTests(unittest.TestCase):
             a.et.issue(2, location=3)  # fits Location's 2 bits, but no variant has it
             a.et.complete(4)
         decoded = self.convert("waterfall", {"object": "instruction", "tracks": "location"}, writer)
-        self.assertEqual(self.waterfall_texts(decoded)[1], [["created", "Fetch", "S1", "Execute", "Location(3)"]])
-        self.assertEqual(self.waterfall_rows(decoded)[0][0], [(1, 0, 0), (2, 1, 0), (3, 4, 0)])
+        self.assertEqual(self.waterfall_texts(decoded)[1], [["Fetch", "S1", "Execute", "Location(3)"]])
+        self.assertEqual(self.waterfall_rows(decoded)[0][0], [(2, 0, 0), (3, 3, 0)])
 
     @needs_reader
     def test_small_chunks_read_back_whole(self):

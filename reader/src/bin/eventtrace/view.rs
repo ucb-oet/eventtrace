@@ -8,8 +8,8 @@ use eventtrace_reader::manifest::{FieldSchema, FieldType, Lifecycle};
 use eventtrace_reader::{Error, Manifest, Result, Value};
 use serde::Deserialize;
 
-/// The name of the stage an object starts in when the view gives its create event none in `created_in`.
-pub const CREATED: &str = "created";
+/// The name drawn for an object that exists but has no stage: none is assigned yet, or the view names no tracks field.
+pub const NO_STAGE: &str = "no stage";
 
 /// How to draw one object type.
 pub struct View {
@@ -19,7 +19,8 @@ pub struct View {
     pub label: Labels,
     pub hide: Vec<String>,
     pub disassemble: Option<Disassemble>,
-    /// By create event's short name, the value of the tracks field its object is in during that event's cycle.
+    /// By create event's short name, the stage its object is already in during that event's cycle, as a value of the
+    /// tracks field. An object of any other create event is drawn from the next cycle.
     pub created_in: HashMap<String, Value>,
     /// Whether the type is in focus when a waterfall file opens.
     pub focus: bool,
@@ -206,6 +207,22 @@ impl Written {
             })?;
             created_in.insert(event, value);
         }
+        // A create event's wait holds from the event's own cycle, which is drawn only in a stage from `created_in`.
+        let undrawn = manifest.sites.iter().filter(|s| s.blocks).find_map(|s| {
+            manifest.events.iter().find(|e| {
+                e.name == s.event_name
+                    && e.subject.as_deref() == Some(object.as_str())
+                    && e.lifecycle == Some(Lifecycle::Create)
+                    && !created_in.contains_key(e.short_name())
+            })
+        });
+        if let Some(event) = undrawn {
+            let event = event.short_name();
+            return Err(Error(format!(
+                "the create event {event} of {object} can block, and its wait starts in the cycle of the event, but the \
+                 view does not give the stage {object} is in during that cycle: name it in `created_in`, under {event}"
+            )));
+        }
         Ok(View {
             object,
             tracks: self.tracks,
@@ -255,18 +272,9 @@ fn only_type(manifest: &Manifest) -> Result<&str> {
 }
 
 impl View {
-    /// The stage an object starts in at its create event `event`: the value the view gives it, or `None` for the
-    /// default stage, `created`.
+    /// The stage an object is already in during the cycle of its create event `event`, or `None` if the object is drawn
+    /// from the next cycle.
     pub fn start(&self, event: &str) -> Option<Value> {
         self.created_in.get(event).copied()
-    }
-
-    /// Whether some create event of the view's type starts its object in the default stage, `created`.
-    pub fn uses_created(&self, manifest: &Manifest) -> bool {
-        manifest.events.iter().any(|e| {
-            e.subject.as_deref() == Some(self.object.as_str())
-                && e.lifecycle == Some(Lifecycle::Create)
-                && !self.created_in.contains_key(e.short_name())
-        })
     }
 }

@@ -1,7 +1,7 @@
 //! `eventtrace perfetto`: converts a trace into the Perfetto trace that docs/reader.md#perfetto describes.
 //!
-//! An event's arrows end at its mark, or, for an event not marked, at the slice it or its wait begins. A create
-//! event's slice continues when the first stage the object enters is the one it starts in.
+//! An event's arrows end at its mark, or, for an event not marked, at the slice it or its wait begins. The
+//! slice of an object already in a stage at its create event continues when the event assigns that same stage.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -16,7 +16,7 @@ use prost::Message;
 
 use crate::disasm::Disassembler;
 use crate::{bundle, output};
-use crate::view::{self, CREATED, Counter, View};
+use crate::view::{self, Counter, NO_STAGE, View};
 
 /// Perfetto's messages, generated from proto/perfetto.proto.
 mod pb {
@@ -123,8 +123,8 @@ struct Resources {
 
 impl Resources {
     /// A free lane of `stage`'s track, adding one if every lane is taken: the lane and its track. A stage is a value
-    /// of the tracks field, or `None` for the default start stage, `created`, whose track comes first; an enum's
-    /// variants follow in their order, then other values as they appear.
+    /// of the tracks field, or `None` for an object without a stage, whose track comes first; an enum's variants
+    /// follow in their order, then other values as they appear.
     fn take<W: Write>(&mut self, writer: &mut Writer<W>, stage: Option<Value>, title: &str) -> Result<(usize, u64)> {
         let lanes = self.lanes.entry(stage).or_default();
         let lane = lanes.iter().position(|taken| !taken).unwrap_or(lanes.len());
@@ -145,7 +145,7 @@ impl Resources {
     }
 }
 
-/// An object while it is in a stage: a value of the track field, or `None` for `created`.
+/// An object while it is in a stage, a value of the track field, or while it has none.
 struct Slice {
     stage: Option<Value>,
     lane: usize,
@@ -202,7 +202,7 @@ fn begin<'a, W: Write>(
     let (object, id) = (key.object_type, key.id);
     let title = match (stage, d.track_field) {
         (Some(value), Some(field)) => text::value(manifest, field, value).to_string(),
-        _ => CREATED.to_string(),
+        _ => NO_STAGE.to_string(),
     };
     let (lane, track) = d.resources.take(writer, stage, &title)?;
     slices.insert(key, Slice { stage, lane, track });
@@ -258,12 +258,12 @@ fn undraw<W: Write>(writer: &mut Writer<W>, track: u64, at: u64, count: usize) -
 }
 
 /// An object's stage changes, which take effect at the cycle `at` after the events that made them: the objects whose
-/// slice ends, with the event that ended the object, if one did, and the objects that begin a slice, with its value and
-/// the arrows it ends.
+/// slice ends, with the event that ended the object, if one did, and the objects that begin a slice, with its stage, if
+/// any, and the arrows it ends.
 struct Changes<'a> {
     at: u64,
     ends: IndexMap<Key<'a>, Option<&'a str>>,
-    begins: IndexMap<Key<'a>, (Value, Vec<u64>)>,
+    begins: IndexMap<Key<'a>, (Option<Value>, Vec<u64>)>,
 }
 
 fn convert<W: Write>(
@@ -365,8 +365,9 @@ fn convert<W: Write>(
         }
         // Every event of a cycle sees the state before its clock edge; their changes start at the next cycle.
         let mut ends: IndexMap<Key, Option<&str>> = IndexMap::new();
-        let mut creates: Vec<(Key, Option<Value>, Vec<u64>)> = Vec::new();
-        let mut begins: IndexMap<Key, (Value, Vec<u64>)> = IndexMap::new();
+        // The objects drawn from this cycle, that of their create events, in the stage the view gives.
+        let mut creates: Vec<(Key, Value, Vec<u64>)> = Vec::new();
+        let mut begins: IndexMap<Key, (Option<Value>, Vec<u64>)> = IndexMap::new();
         let mut waits_begun: Vec<(Key, WaitSlice)> = Vec::new();
         for e in &cycle.events {
             if let Some(counter) = counter_schemas.get(&e.event) {
@@ -396,10 +397,10 @@ fn convert<W: Write>(
             let destroys = schema.lifecycle.is_some_and(Lifecycle::ends);
             let assigned = d.view.tracks.as_deref().and_then(|tracks| schema.assignment(tracks));
             let value = if destroys { None } else { assigned.and_then(|f| e.get(manifest, &f.name)) };
-            // A create event's object starts in the stage the view gives it, or `created`.
-            let created = (schema.lifecycle == Some(Lifecycle::Create)).then(|| d.view.start(schema.short_name()));
+            let creates_here = schema.lifecycle == Some(Lifecycle::Create);
             let waits_here = manifest.site_blocks(e.site_id);
-            let drawable = slices.contains_key(&key) || created.is_some();
+            // The view gives a create event that blocks a stage, so its wait has a slice to be drawn in.
+            let drawable = slices.contains_key(&key) || creates_here;
             // An event that assigns the stage the object is already in changes no slice, so it is marked instead.
             let unchanged = value.is_some() && slices.get(&key).is_some_and(|slice| slice.stage == value);
             let shown = arrows.contains_key(&e.event);
@@ -407,7 +408,7 @@ fn convert<W: Write>(
             let marks = (marked.contains(&e.event) || (shown && unchanged)) && !waits_here;
             let mark = slices.get(&key).filter(|_| marks).map(|slice| slice.track);
             let mut flows = Vec::new();
-            if mark.is_some() || value.is_some() || created.is_some() || (waits_here && drawable) {
+            if mark.is_some() || value.is_some() || creates_here || (waits_here && drawable) {
                 for &(id, object_type) in arrows.get(&e.event).into_iter().flatten() {
                     let Some(other) = e.get(manifest, id).and_then(Value::unsigned) else { continue };
                     if let Some(other) = slices.get(&Key { object_type, id: other }) {
@@ -430,14 +431,16 @@ fn convert<W: Write>(
             }
             if destroys {
                 ends.insert(key, Some(schema.short_name()));
-            } else if let Some(stage) = created {
-                // Its create cycle, whose slice the value it enters continues if the same.
+            } else if creates_here && let Some(stage) = d.view.start(schema.short_name()) {
+                // The value it enters continues the slice of its create cycle if the same.
                 creates.push((key, stage, flows));
-                if let Some(value) = value.filter(|&value| Some(value) != stage) {
+                if value.is_some_and(|value| value != stage) {
                     ends.entry(key).or_insert(None);
                     begins.insert(key, (value, vec![]));
                 }
-            } else if let Some(value) = value.filter(|_| !unchanged) {
+            } else if creates_here {
+                begins.insert(key, (value, flows));
+            } else if value.is_some() && !unchanged {
                 ends.entry(key).or_insert(None);
                 let entry = begins.entry(key).or_insert((value, vec![]));
                 entry.0 = value;
@@ -450,9 +453,9 @@ fn convert<W: Write>(
             if how.is_some() { begins.shift_remove(key); }
         }
         objects.commit(&cycle);
-        for (key, value, flows) in creates {
+        for (key, stage, flows) in creates {
             let d = drawn.get_mut(key.object_type).unwrap();
-            begin(&mut writer, manifest, d, &objects, &mut slices, key, value, cycle.cycle, flows)?;
+            begin(&mut writer, manifest, d, &objects, &mut slices, key, Some(stage), cycle.cycle, flows)?;
         }
         for (key, wait) in waits_begun {
             waiter.insert(wait.begin, key);
@@ -504,9 +507,9 @@ fn apply<'a, W: Write>(
             }
         }
     }
-    for (key, (value, flows)) in changes.begins {
+    for (key, (stage, flows)) in changes.begins {
         let d = drawn.get_mut(key.object_type).unwrap();
-        begin(writer, manifest, d, objects, slices, key, Some(value), at, flows)?;
+        begin(writer, manifest, d, objects, slices, key, stage, at, flows)?;
         if let Some(list) = waits.get_mut(&key) {
             draw(writer, slices[&key].track, at, list)?;
         }
