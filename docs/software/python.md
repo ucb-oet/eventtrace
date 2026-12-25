@@ -4,10 +4,8 @@
 # Recording from Python
 
 The Python producer, the `eventtrace-py` package in `software/python/`, imported as `eventtrace_py`, records a Python
-model's events. A software model already owns its time and its objects, so the producer only declares them and
-records what the model reports: it keeps no copy of the objects' state and has no collections or queries. It writes
-the same trace and manifest as the RTL implementations, so the reader and viewers read the recording as they read an
-RTL design's (see
+model's events, by the rules of [Software producers](producers.md). It writes the same trace and manifest as the RTL
+implementations, so the reader and viewers read the recording as they read an RTL design's (see
 [Overview](../overview.md)).
 
 ## Installing
@@ -171,27 +169,21 @@ the trace's header holds a hash of the manifest, so no declaration can be added 
   registration order, and within a class in the definition order of its nested `Events` class, base classes first.
 - The manifest goes beside the trace, as `<design>.eventtrace.json`, so that the trace's folder is the run's
   bundle; the writer creates the folder if it does not exist. Give each run a folder of its own. The trace is plain
-  ETBF, and a path ending in `.gz` or `.zst` is refused; see [Output](producers.md#output) for compressing it.
-- The trace is written in chunks, each once it reaches `chunk_bytes`, 1 MiB by default and at least 1, at the end of
-  a cycle. The writer holds only the chunk being built and the cycles it has not advanced past, so a run that ends
-  without `close()` loses at most those.
+  ETBF; see [Output](producers.md#output) for compressing it.
+- `chunk_bytes` sets the chunk size, 1 MiB by default. A run that ends without `close()` loses at most the chunk
+  being built and the cycles the writer has not advanced past.
 - `windowed=True` starts the writer with its [recording window](producers.md#recording-window) closed. The model
-  opens it with `writer.start_window(cycle)` and closes it with `writer.stop_window(cycle)`, both cycles written, as
-  in `if pc == roi_begin: writer.start_window(cycle)`. Without `windowed`, the window is open from the first cycle,
-  and `stop_window` still ends it. A call that misuses the window raises `ValueError`.
+  opens it with `writer.start_window(cycle)` and closes it with `writer.stop_window(cycle)`. A call that misuses the
+  window raises `ValueError`.
 
 Each instance records through `bind_trace(writer, scope=...)`, which returns the instance. Its class must be registered
 with that scope. Until it is bound, or while it is bound to `None`, its events record nothing and do not read its
 fields, so a run that does not trace binds its instances to `None`.
 
-`flush()` writes the cycles the writer has advanced past to the file, and keeps the others. `close()`, or the end of a
-`with` block, writes the last cycle and closes the trace. Both may be called again, and do nothing then. A `with` block
-that ends with an exception instead keeps only the cycles the writer has advanced past, and drops the ones it holds
-(see [Abnormal end](producers.md#timing)).
-
-The first error writing the trace raises `OSError` from the call that wrote, and ends the trace: the writer writes
-nothing more, and later recording, advancing, or flushing raises `ValueError`, while `close()` only closes the file. A
-cycle that would make a chunk's payload pass 4 GiB ends the trace in the same way, with `ValueError`.
+`flush()` and `close()` follow the [timing rules](producers.md#timing). The end of a `with` block calls `close()`; one
+that ends with an exception is the rules' abnormal end. The first write error raises `OSError` from the call that
+wrote, and a cycle too large for a chunk `ValueError`; later recording, advancing, or flushing then raises
+`ValueError`, while `close()` only closes the file.
 
 ## Timing
 
@@ -201,9 +193,6 @@ any number of events in one cycle. The writer follows the [timing rules](produce
 - The writer is ordered by default. A model that records events ahead of the cycle it simulates opens it with
   `ordered=False`, and calls `writer.advance(cycle)`.
 - A call the rules reject raises `ValueError`.
-
-The timing is the RTL implementations': an event's effects, such as assignments and its subject's creation or end,
-hold from the next cycle, while a blocked event describes its own cycle (see [Timing](../overview.md#timing)).
 
 ## What is checked
 
@@ -239,12 +228,7 @@ raises before recording anything, so the trace stays as it was.
 Under `python -O`, which clears `__debug__`, the writer skips the checks of values and identities, and a wrong one
 makes a trace the reader refuses. It still checks the rest.
 
-The producer keeps no state of the objects beyond the waits they report and the objects created inside the
-[recording window](producers.md#recording-window), whose events alone it writes. It checks none of the rules of
-[Objects' lives](../formats.md#objects-lives), so the model guarantees them: among others, that each create's ID is
-unique and higher than the earlier ones of its type, that an object is created before its other events and has none
-after it ends, that no event changes an object in the cycle it ends, that no field is assigned twice in one cycle,
-and that an `Id` field names an object that exists.
+The writer checks none of the rules of [Objects' lives](../formats.md#objects-lives), so the model guarantees them.
 
 ## Converting a recording
 

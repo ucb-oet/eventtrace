@@ -27,11 +27,9 @@ fn check_field_name(name: &syn::Ident) -> syn::Result<()> {
     Ok(())
 }
 
-/// Makes the model's struct an object type: `#[object(name = "uop")]`. Its ID is the field marked `#[id]`, or what
-/// `id = Self::method` returns. Its fields marked `#[field]` or `#[parent(Type)]` are the object's, which events read
-/// from it, and `#[width(n)]` narrows one; unmarked fields are the model's own. Trace-only fields, which the struct
-/// does not hold, are declared in the attribute, `extra_fields(stage: Stage)`, and events take them or set them by a
-/// constant. The struct is otherwise unchanged.
+/// Makes the model's struct an object type: `#[object(name = "uop")]`. The attribute may also give
+/// `id = Self::method` and `extra_fields(stage: Stage)`, and the struct's fields the markers `#[id]`, `#[field]`,
+/// `#[parent(Type)]`, and `#[width(n)]`. The struct is otherwise unchanged.
 #[proc_macro_attribute]
 pub fn object(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as ItemStruct);

@@ -4,11 +4,9 @@
 
 # Recording from Rust
 
-The Rust producer, the `eventtrace-rs` crate in `software/rust/`, records a Rust model's events. A software model
-already owns its time and its objects, so the producer only declares them and records what the model reports: it keeps
-no copy of the objects' state and has no collections or queries. It writes the same trace and manifest as the RTL
-implementations, so the reader and viewers read the recording as they read an RTL design's (see
-[Overview](../overview.md)).
+The Rust producer, the `eventtrace-rs` crate in `software/rust/`, records a Rust model's events, by the rules of
+[Software producers](producers.md). It writes the same trace and manifest as the RTL implementations, so the reader
+and viewers read the recording as they read an RTL design's (see [Overview](../overview.md)).
 
 ## Installing
 
@@ -181,9 +179,8 @@ as in `{"counter": "Registers.write", "value": "value", "keys": ["index"]}`.
 - `.unordered()` makes the writer unordered, as [Timing](#timing) describes.
 - `.chunk_bytes(n)` sets the chunk size, 1 MiB by default; a size of 0 counts as 1.
 - `.windowed()` starts the writer with its [recording window](producers.md#recording-window) closed. The model opens
-  it with `writer.start_window(cycle)` and closes it with `writer.stop_window(cycle)`, both cycles written, as in
-  `if pc == roi_begin { writer.start_window(cycle) }`. Without `.windowed()`, the window is open from the first cycle,
-  and `stop_window` still ends it. A call that misuses the window panics.
+  it with `writer.start_window(cycle)` and closes it with `writer.stop_window(cycle)`. A call that misuses the window
+  panics.
 - `.open()` writes the manifest and opens the trace. It returns an `OpenError`: `Declaration` for a declaration the
   manifest cannot hold or a trace path ending in `.gz` or `.zst`, and `Io` for a file that cannot be written.
 
@@ -200,16 +197,13 @@ not advanced past, so a run that ends without `close()` loses at most those.
 `writer.disable()`, `close()`, or the writer is dropped. Enabling a second writer on the thread panics. A writer
 records on the thread that opened it; it cannot be sent to another.
 
-`writer.flush()` writes the cycles the writer has advanced past to the file, and keeps the others. `writer.close()`
-writes the last cycle and closes the trace. Both may be called again, and do nothing then. Without `close()`, the
-trace closes when the writer and every plain handle taken from it are dropped, ignoring write errors; dropped while a
-panic unwinds, it instead keeps only the cycles the writer has advanced past, and drops the ones it holds (see
-[Abnormal end](producers.md#timing)). With `panic = "abort"`, nothing runs, and the trace keeps only the chunks
+`writer.flush()` and `writer.close()` follow the [timing rules](producers.md#timing). Without `close()`, the trace
+closes when the writer and every plain handle taken from it are dropped, ignoring write errors; dropped while a panic
+unwinds, it is the rules' abnormal end. With `panic = "abort"`, nothing runs, and the trace keeps only the chunks
 already written.
 
-The first error writing the trace ends it: the writer writes nothing more and retries nothing, and the next `flush()`
-or `close()` returns the error. Recording calls return nothing, so they keep accepting events, which are not written.
-A cycle that would make a chunk's payload pass 4 GiB ends the trace in the same way, with an `InvalidData` error.
+The next `flush()` or `close()` returns the first write error, which is `InvalidData` for a cycle too large for a
+chunk. Recording calls return nothing, so they keep accepting events, which are not written.
 
 ## Timing
 
@@ -219,9 +213,6 @@ number of events in one cycle. The writer follows the [timing rules](producers.m
 - The writer is ordered by default. A model that records events ahead of the cycle it simulates opens it with
   `.unordered()`, and calls `writer.advance(cycle)`.
 - A call the rules reject panics.
-
-The timing is the RTL implementations': an event's effects, such as assignments and its subject's creation or end,
-hold from the next cycle, while a blocked event describes its own cycle (see [Timing](../overview.md#timing)).
 
 ## What is checked
 
@@ -257,12 +248,7 @@ it was. `obj.et()` also panics if the enabled writer did not register the object
 Release builds, without `debug_assertions`, skip the checks of values and subject IDs, and a wrong one makes a trace
 the reader refuses. They still check the rest.
 
-The producer keeps no state of the objects beyond the waits they report and the objects created inside the
-[recording window](producers.md#recording-window), whose events alone it writes. It checks none of the rules of
-[Objects' lives](../formats.md#objects-lives), so the model guarantees them: among others, that each create's ID is
-unique and higher than the earlier ones of its type, that an object is created before its other events and has none
-after it ends, that no event changes an object in the cycle it ends, that no field is assigned twice in one cycle,
-and that an `Id` field names an object that exists.
+The writer checks none of the rules of [Objects' lives](../formats.md#objects-lives), so the model guarantees them.
 
 ## Converting a recording
 

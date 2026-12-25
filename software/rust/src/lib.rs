@@ -1,13 +1,8 @@
 //! The Rust producer, `eventtrace-rs`: records a Rust model's events as an EventTrace trace and manifest, the same
 //! formats as the RTL implementations and the Python producer write (see `docs/software/rust.md`).
 //!
-//! A model marks its own struct `#[object]` to make it an object type, with its ID and the fields it holds, and
-//! declares the type's events in a trait beside it marked `#[events(Type)]`; events without a subject go in a trait
-//! marked `#[events(name = "...")]`. The macro turns the trait into a handle of its name, whose methods record the
-//! events with every field passed, and gives the object `obj.et().<event>(cycle, ...)`, which reads the fields the
-//! object holds and records through the writer that `Writer::enable` turned on for the thread.
-//!
-//! The writer follows the timing rules every software producer shares, in `docs/software/producers.md`.
+//! A model marks its own struct `#[object]` and declares its events in a trait marked `#[events(Type)]`, then records
+//! them through `obj.et().<event>(cycle, ...)` or through the handle that replaces the trait.
 
 mod decl;
 mod manifest;
@@ -30,21 +25,18 @@ pub struct Id<T: ?Sized> {
 }
 
 impl<T: ?Sized> Id<T> {
-    /// Names the object with ID `id`.
     pub const fn new(id: u64) -> Self {
         Id { id, ty: PhantomData }
     }
 }
 
 impl<T: ?Sized> From<u64> for Id<T> {
-    /// Names the object with ID `id`.
     fn from(id: u64) -> Self {
         Id::new(id)
     }
 }
 
 impl<T: ?Sized> Clone for Id<T> {
-    /// Copies the ID.
     fn clone(&self) -> Self {
         *self
     }
@@ -53,7 +45,6 @@ impl<T: ?Sized> Clone for Id<T> {
 impl<T: ?Sized> Copy for Id<T> {}
 
 impl<T: ?Sized> PartialEq for Id<T> {
-    /// Whether both name the same object.
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
     }
@@ -62,7 +53,6 @@ impl<T: ?Sized> PartialEq for Id<T> {
 impl<T: ?Sized> Eq for Id<T> {}
 
 impl<T: ?Sized> fmt::Debug for Id<T> {
-    /// Writes the ID as `Id(42)`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Id({})", self.id)
     }
@@ -77,9 +67,7 @@ pub trait ObjectType {
 /// A traced enum: `#[derive(Enum)]` on a fieldless enum. The manifest names it by its Rust name, with its variants'
 /// names and values; its width is that of its largest value.
 pub trait Enum {
-    /// The enum's declaration.
     const DECL: &'static decl::EnumDecl;
-    /// This variant's value.
     fn value(&self) -> u64;
 }
 
@@ -95,18 +83,15 @@ pub trait Value {
 
 impl Value for bool {
     const TY: decl::Ty = decl::Ty::Bool;
-    /// 0 or 1.
     fn encode(&self, _: u32) -> Option<u64> {
         Some(u64::from(*self))
     }
 }
 
-/// Implements `Value` for unsigned integer types, each with its own width.
 macro_rules! unsigned {
     ($($t:ty),*) => {$(
         impl Value for $t {
             const TY: decl::Ty = decl::Ty::UInt(<$t>::BITS);
-            /// The value itself, if it fits `width` bits.
             fn encode(&self, width: u32) -> Option<u64> {
                 let v = u64::from(*self);
                 (width >= 64 || v >> width == 0).then_some(v)
@@ -117,12 +102,10 @@ macro_rules! unsigned {
 
 unsigned!(u8, u16, u32, u64);
 
-/// Implements `Value` for signed integer types, each with its own width.
 macro_rules! signed {
     ($($t:ty),*) => {$(
         impl Value for $t {
             const TY: decl::Ty = decl::Ty::SInt(<$t>::BITS);
-            /// The value ZigZag-encoded, if it fits `width` bits as two's complement.
             fn encode(&self, width: u32) -> Option<u64> {
                 let v = i64::from(*self);
                 let fits = width >= 64 || (-(1i64 << (width - 1))..(1i64 << (width - 1))).contains(&v);
@@ -136,7 +119,6 @@ signed!(i8, i16, i32, i64);
 
 impl<T: ObjectType + ?Sized> Value for Id<T> {
     const TY: decl::Ty = decl::Ty::Id(T::NAME);
-    /// The object's ID.
     fn encode(&self, _: u32) -> Option<u64> {
         Some(self.id)
     }

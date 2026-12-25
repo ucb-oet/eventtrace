@@ -4,13 +4,11 @@
 /// A field's type in the trace, with its width in bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ty {
-    /// One bit.
     Bool,
     /// An unsigned integer of this many bits, 1 to 64.
     UInt(u32),
     /// A signed integer of this many bits, 1 to 64, ZigZag-encoded in the trace.
     SInt(u32),
-    /// A traced enum.
     Enum(&'static EnumDecl),
     /// The ID of an object of the named type.
     Id(&'static str),
@@ -38,7 +36,6 @@ pub enum Role {
 /// What an event does to its subject's life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lifecycle {
-    /// Creates the subject.
     Create,
     /// Ends the subject, having done its work.
     Complete,
@@ -57,14 +54,13 @@ pub struct FieldDecl {
     pub optional: bool,
 }
 
-/// An event: its name without the subject's, what it does to its subject, its fields in the trace's order (by
-/// name), and where it is declared.
 #[derive(Debug, PartialEq, Eq)]
 pub struct EventDecl {
+    /// Without the subject's name.
     pub name: &'static str,
     pub lifecycle: Option<Lifecycle>,
-    /// Whether its site finds the subject blocked.
     pub blocks: bool,
+    /// In the trace's order, by name.
     pub fields: &'static [FieldDecl],
     /// The method's file and line.
     pub source: &'static str,
