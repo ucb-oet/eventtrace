@@ -85,11 +85,11 @@ the viewer offers them, and counters. Rocket's is:
 | Key | Meaning |
 |---|---|
 | `object` | The object type to draw. A single view may leave it out when the manifest has only one type. |
-| `tracks` | Optional. The object's field whose value is its stage, or in Perfetto its track: the events whose manifest entry marks a field of that name `assigns` change it. An enum field's stages follow the order of its variants, then come the values the trace assigns that no variant has; another field's stages are the values it takes, in numeric order. Without it, each object stays in the stage it starts in all its life. |
+| `tracks` | Optional. The object's field whose value is its stage, or in Perfetto its track: the events whose manifest entry marks a field of that name `assigns` change it. An enum field's stages follow the order of its variants, then come the values the trace assigns that no variant has; another field's stages are the values it takes, in numeric order. Without it, no object has a stage. An object without a stage, or before an event assigns its first one, is drawn under the name `no stage`. |
 | `label` | Optional. The field, or list of fields, that labels each object. By default, Perfetto labels an object by its ID. |
 | `hide` | Optional. In Perfetto, the object's events that are neither marked nor draw arrows. A wait that a hidden event begins is still drawn. |
 | `disassemble` | Optional. The fields that hold an instruction and its PC, and what decodes it: `isa`, a RISC-V core's ISA string, of which only XLEN and the C extension change decoding, or `command`, a program for another instruction set, as [Other instruction sets](#other-instruction-sets) describes. Each object's label is followed by the instruction. A RISC-V instruction is written as `objdump -M no-aliases` writes it, with a PC-relative target made absolute. |
-| `created_in` | Optional, and only with `tracks`. For each create event of the object, the stage it starts in: a variant name for an enum field, as in `{"decode": "Decode"}`, or a number for another field. An object starts at its create event's cycle, in this stage or, for a create event it does not name, in the stage `created`, and stays there until its first stage change takes effect, the cycle after the event that sets it. So every cycle of its life, and every wait, is drawn in some stage. |
+| `created_in` | Optional, and only with `tracks`. The create events whose object is already in a stage in the cycle of the event, each with that stage: a variant name for an enum field, as in `{"decode": "Decode"}`, or a number for another field. Such an object is drawn from the cycle of its create event, in that stage; any other is drawn from the next cycle, in the stage its create event assigns. The trace does not say which case holds, so the view does. A create event that can block must have an entry, since its wait starts in the cycle of the event; the reader refuses a view without one. |
 | `focus` | Optional. `true` for the object type in focus when a waterfall file opens, drawn in full; at most one view may set it. Without it, the first type is in focus. |
 
 A list may also hold counters: events without a subject whose values `perfetto` plots over time, as in
@@ -122,7 +122,7 @@ stops answering.
 ## Perfetto
 
 `perfetto` draws one track per stage of each object type, with a slice for each object while it is in that stage: the
-track `created` first, if some object starts there, then one per value of the `tracks` field. Every field that an
+track `no stage` first, if some object is drawn without a stage, then one per value of the `tracks` field. Every field that an
 object's create event sets, except the track field, becomes an argument of its slices.
 
 An event that changes the track field's value begins a new slice. The object's other events, except its create event
@@ -148,7 +148,7 @@ records' cycles. An unsigned value above the signed 64-bit range is plotted as f
 order: each object is followed by its children, the objects that name it as their parent. The file is illilouette's
 `waterfall.proto`, of which `proto/waterfall.proto` is a copy. Open it in illilouette.
 
-A row's stages are its type's: `created` first, if some object starts there, then those of the `tracks` field, as
+A row's stages are its type's: `no stage` first, if some object is drawn without a stage, then those of the `tracks` field, as
 [View files](#view-files) gives them; setting the stage an object is already in starts no new segment. A row's fields are the object's fields as its create event assigned them, the
 create event's fields marked `assigns` but the stage, for every producer.
 

@@ -85,8 +85,8 @@ struct Drawn<'a> {
     view: &'a View,
     /// Its index in the file's types.
     index: u32,
-    /// Each stage's index in its type's stages, by the tracks field's value; `None` is the default start stage,
-    /// `created`.
+    /// Each stage's index in its type's stages, by the tracks field's value; `None` is `no stage`, present only if some
+    /// object is drawn without one.
     stage_of: HashMap<Option<Value>, u32>,
     dasm: Option<Disassembler>,
 }
@@ -155,7 +155,15 @@ fn convert<W: Write>(
     for (index, view) in views.iter().enumerate() {
         let object = view.object.as_str();
         let mut stage_values: Vec<Option<Value>> = Vec::new();
-        if view.uses_created(manifest) {
+        let stageless = |e: &Event| {
+            let schema = &manifest.events[e.event];
+            let assigned = view.tracks.as_deref().and_then(|t| schema.assignment(t)).and_then(|f| e.get(manifest, &f.name));
+            schema.subject.as_deref() == Some(object)
+                && schema.lifecycle == Some(Lifecycle::Create)
+                && view.start(schema.short_name()).is_none()
+                && assigned.is_none()
+        };
+        if mine.iter().any(stageless) {
             stage_values.push(None);
         }
         let track_field = view.tracks.as_deref().and_then(|tracks| view::tracks_field(manifest, object, tracks));
@@ -187,7 +195,7 @@ fn convert<W: Write>(
             .iter()
             .map(|&v| match (v, track_field) {
                 (Some(v), Some(field)) => texts.get(&text::value(manifest, field, v).to_string()),
-                _ => texts.get(view::CREATED),
+                _ => texts.get(view::NO_STAGE),
             })
             .collect();
         file.types.push(pb::Type { name, stages });
@@ -216,11 +224,16 @@ fn convert<W: Write>(
         let origin = origins.entry(key).or_default();
         let lifecycle = schema.lifecycle;
         let mut event = pb::Event { cycle: e.cycle, site: e.site_id, ..Default::default() };
-        if lifecycle == Some(Lifecycle::Create) {
-            let stage = d.stage_of[&d.view.start(schema.short_name())];
-            row.segments.push(pb::Segment { from: e.cycle, stage, ..Default::default() });
-        }
         let assigned = track.and_then(|track| schema.assignment(track)).and_then(|f| e.get(manifest, &f.name));
+        if lifecycle == Some(Lifecycle::Create) {
+            // The create cycle is drawn only in a stage the view gives; else the object is drawn from the next cycle.
+            let start = d.view.start(schema.short_name());
+            if start.is_some() {
+                row.segments.push(pb::Segment { from: e.cycle, stage: d.stage_of[&start], ..Default::default() });
+            } else if assigned.is_none() {
+                row.segments.push(pb::Segment { from: e.cycle + 1, stage: d.stage_of[&None], ..Default::default() });
+            }
+        }
         if lifecycle.is_some_and(Lifecycle::ends) {
             event.effect = Some(Effect::Ends(true));
             row.end = Some(e.cycle + 1);
