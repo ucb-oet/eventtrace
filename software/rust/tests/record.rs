@@ -113,8 +113,8 @@ fn open(path: &Path) -> eventtrace_rs::Builder {
 }
 
 /// The fixture's events through the plain handles, every field passed.
-fn record_plain(path: &Path) -> Writer {
-    let writer = open(path).open().unwrap();
+fn record_plain(builder: eventtrace_rs::Builder) -> Writer {
+    let writer = builder.open().unwrap();
     let packets: PacketEvents = writer.events("core");
     let et: InstEvents = writer.events("core");
     let regs: RegisterEvents = writer.events("core");
@@ -293,7 +293,7 @@ fn dump(manifest: &Path, path: &Path) -> String {
 #[test]
 fn the_reader_reads_every_event_back() {
     let path = temp("round");
-    let writer = record_plain(&path);
+    let writer = record_plain(open(&path));
     let text = dump(writer.manifest_path(), &path);
     let lines: Vec<&str> = text.lines().collect();
     // The 13 events, and the ends of 900's two waits, in cycles 3 and 4.
@@ -328,30 +328,22 @@ fn the_reader_reads_every_event_back() {
 #[test]
 fn the_manifest_declares_objects_without_properties() {
     let path = temp("manifest");
-    let writer = record_plain(&path);
+    let writer = record_plain(open(&path));
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(writer.manifest_path()).unwrap()).unwrap();
     assert_eq!(
         writer.manifest_path(),
         path.parent().unwrap().join("core.eventtrace.json")
     );
-    let event = |name: &str| {
-        manifest["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["name"] == name)
-            .unwrap()
-            .clone()
+    // The entry of `table` whose `key` is `name`, and an entry's field names.
+    let find = |table: &str, key: &str, name: &str| {
+        manifest[table].as_array().unwrap().iter().find(|e| e[key] == name).unwrap()
     };
-    let fetch = event("instruction.fetch");
+    let field_names = |entry: &serde_json::Value| -> Vec<String> {
+        entry["fields"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap().into()).collect()
+    };
+    let fetch = find("events", "name", "instruction.fetch");
     assert_eq!(fetch["lifecycle"], "create");
-    let names: Vec<&str> = fetch["fields"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["bits", "packet", "pc", "stage"]); // the trace's order, by name
+    assert_eq!(field_names(fetch), ["bits", "packet", "pc", "stage"]); // the trace's order, by name
     // The parent role is the object's field's; the event's field assigns it, with no role of its own.
     assert!(fetch["fields"][1].get("role").is_none());
     assert_eq!(fetch["fields"][2]["width"], 40); // the held field's width
@@ -359,57 +351,21 @@ fn the_manifest_declares_objects_without_properties() {
     // The fields named after the instruction's fields assign them; bits is the event's own.
     let assigns: Vec<bool> = fetch["fields"].as_array().unwrap().iter().map(|f| f["assigns"] == true).collect();
     assert_eq!(assigns, [false, true, true, true]);
-    let stall = event("instruction.stall");
+    let stall = find("events", "name", "instruction.stall");
     assert_eq!(stall["fields"][0]["role"], "blocked_by");
     assert_eq!(stall["fields"][0]["optional"], true);
     assert!(stall["fields"][0].get("assigns").is_none());
-    let site = manifest["sites"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["event_name"] == "instruction.stall")
-        .unwrap();
+    let site = find("sites", "event_name", "instruction.stall");
     assert_eq!(site["blocks"], true);
     assert_eq!(site["instance"], "core");
     assert!(site["source"].as_str().unwrap().contains("tests/record.rs:"));
-    let object = manifest["objects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|o| o["name"] == "instruction")
-        .unwrap();
-    let fields: Vec<&str> = object["fields"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(fields, ["packet", "pc", "stage"]);
+    let object = find("objects", "name", "instruction");
+    assert_eq!(field_names(object), ["packet", "pc", "stage"]);
     assert_eq!(object["fields"][0]["role"], "parent");
-    assert!(
-        object["fields"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|f| f.get("property").is_none())
-    );
-    let stage = manifest["enums"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["name"] == "Stage")
-        .unwrap();
-    assert_eq!(
-        serde_json::to_string(&stage["values"]).unwrap(),
-        r#"{"Fetch":0,"Decode":1,"Execute":4}"#
-    );
-    assert!(
-        manifest["enums"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["name"] == "TrapCause")
-    );
+    assert!(object["fields"].as_array().unwrap().iter().all(|f| f.get("property").is_none()));
+    let stage = find("enums", "name", "Stage");
+    assert_eq!(stage["values"].to_string(), r#"{"Fetch":0,"Decode":1,"Execute":4}"#);
+    find("enums", "name", "TrapCause");
     assert!(manifest.get("counters").is_none());
     let header = std::fs::read(&path).unwrap();
     let digest = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(writer.manifest_path()).unwrap());
@@ -420,7 +376,7 @@ fn the_manifest_declares_objects_without_properties() {
 #[test]
 fn objects_record_what_the_plain_handles_record() {
     let plain = temp("plain");
-    record_plain(&plain);
+    record_plain(open(&plain));
     let traced = temp("traced");
     let writer = open(&traced).open().unwrap();
     let p = Packet { id: 7, pc: 0x100 };
@@ -624,30 +580,11 @@ fn close_leaves_a_wait_open_and_writes_the_last_cycle() {
 #[test]
 fn small_chunks_read_back_the_same() {
     let whole = temp("whole");
-    let writer = record_plain(&whole);
+    let writer = record_plain(open(&whole));
     let expected = dump(writer.manifest_path(), &whole);
-    {
-        let path = temp("small");
-        let writer = open(&path).chunk_bytes(1).open().unwrap();
-        let packets: PacketEvents = writer.events("core");
-        let et: InstEvents = writer.events("core");
-        let regs: RegisterEvents = writer.events("core");
-        packets.lookup(1, 7, 0x100);
-        et.fetch(1, 42, Id::new(7), 0x100, 0x13);
-        et.fetch(1, 900, Id::new(7), 0x104, 0x13);
-        packets.take(2, 7);
-        et.decode(2, 42);
-        et.stall(2, 900, Some(Id::new(42)));
-        et.sample(2, 42, i64::MIN, true);
-        et.sample(2, 900, i64::MAX, false);
-        et.stall(3, 900, None);
-        regs.write(3, 7, 123);
-        et.issue(3, 42, Stage::Execute);
-        et.retire(4, 42);
-        et.flush(4, 900, Id::new(42));
-        writer.close().unwrap();
-        assert_eq!(dump(writer.manifest_path(), &path), expected);
-    }
+    let small = temp("small");
+    let writer = record_plain(open(&small).chunk_bytes(1));
+    assert_eq!(dump(writer.manifest_path(), &small), expected);
 }
 
 #[test]

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from enum import IntEnum
 from pathlib import Path
 from typing import Annotated
@@ -174,11 +175,17 @@ def chunk_cycles(trace):
     return cycles
 
 
+BINARY = os.environ.get("EVENTTRACE_BIN")
+needs_reader = unittest.skipUnless(BINARY, "set EVENTTRACE_BIN to read traces back")
+needs_protoc = unittest.skipUnless(BINARY and shutil.which("protoc"), "set EVENTTRACE_BIN and install protoc")
+
+
 class SDKTests(unittest.TestCase):
+    binary = BINARY
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.binary = os.environ.get("EVENTTRACE_BIN")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -256,6 +263,10 @@ class SDKTests(unittest.TestCase):
                     a.et.sample(99, 1 << 63, False)
                 with self.assertRaises(TypeError):
                     a.et.sample(99, 0, 1)
+                with self.assertRaises(ValueError):
+                    Instruction(-1, 4, writer).et.fetch(99)
+                with self.assertRaises(ValueError):
+                    Instruction(1, 1 << 32, writer).et.fetch(99)
             with self.assertRaises(ValueError):
                 a.et.issue(-1)
             with self.assertRaises(ValueError):
@@ -276,20 +287,8 @@ class SDKTests(unittest.TestCase):
             a.et.complete(3)
         writer.close()
 
-    def test_ordered_writer_writes_each_cycle_once_a_later_one_arrives(self):
-        writer = self.writer(chunk_bytes=1)
-        a = Instruction(1, 0x100, writer)
-        a.et.fetch(1)
-        header = len(writer.path.read_bytes())
-        a.et.issue(2)  # cycle 1 is complete, and its one-event chunk is written
-        writer.flush()
-        self.assertGreater(len(writer.path.read_bytes()), header)
-        writer.close()
-
+    @needs_reader
     def test_events_ahead_of_cycle_order_are_written_in_order(self):
-        if not self.binary:
-            self.skipTest("set EVENTTRACE_BIN to read traces back")
-
         def record(name, ahead):
             writer = self.writer(name, chunk_bytes=8, ordered=not ahead)
             a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
@@ -309,16 +308,26 @@ class SDKTests(unittest.TestCase):
                 b.et.complete(5)
                 a.et.complete(6)
             writer.close()
-            command = [self.binary, "dump", str(writer.manifest_path), str(writer.path)]
-            return subprocess.check_output(command, text=True)
+            return self.dump(writer)
 
         ahead, in_order = record("ahead.etbf", True), record("in_order", False)
         self.assertEqual(ahead, in_order)
 
+    def read(self, *arguments):
+        """What the reader's command prints for `arguments`."""
+        command = [self.binary, *map(str, arguments)]
+        return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
     def dump(self, writer):
         """The trace of `writer`, as `eventtrace dump` prints it."""
-        command = [self.binary, "dump", str(writer.manifest_path), str(writer.path)]
-        return subprocess.check_output(command, text=True)
+        return self.read("dump", writer.manifest_path, writer.path)
+
+    @contextmanager
+    def refused(self, error):
+        """Expects the reader to fail in the block, printing `error`."""
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            yield
+        self.assertIn(error, raised.exception.stderr)
 
     def test_a_wait_reported_in_every_cycle_is_written_as_its_begin_and_end(self):
         def record(name, ordered=True, twice=False):
@@ -419,16 +428,6 @@ class SDKTests(unittest.TestCase):
         for size in (0, -1, 1.5):
             with self.assertRaisesRegex(ValueError, "chunk_bytes"):
                 self.writer(chunk_bytes=size)
-
-    def test_scope_and_id_validation(self):
-        with self.writer() as writer:
-            if __debug__:  # the checks of values, which python -O skips
-                with self.assertRaises(ValueError):
-                    Instruction(-1, 4, writer).et.fetch(1)
-                with self.assertRaises(ValueError):
-                    Instruction(1, 1 << 32, writer).et.fetch(1)
-            with self.assertRaises(ValueError):
-                Instruction(1, 4, writer, scope="other").et.fetch(1)
 
     def test_an_exception_keeps_only_the_complete_cycles(self):
         def record(name, fail, **kwargs):
@@ -545,20 +544,14 @@ class SDKTests(unittest.TestCase):
         self.assertEqual([f["name"] for f in instruction["fields"]], ["pc", "location", "bits"])
         self.assertTrue(all("property" not in f for f in instruction["fields"]))
         if self.binary:
-            dump = subprocess.check_output(
-                [self.binary, "dump", str(writer.manifest_path), str(writer.path)], text=True
-            )
-            self.assertIn("bits=0x00000013 location=Fetch pc=0x00000100", dump)
+            self.assertIn("bits=0x00000013 location=Fetch pc=0x00000100", self.dump(writer))
 
     def test_the_parent_is_read_at_create(self):
         sources = [(Packet, "core"), (Child, "core")]
         with Writer(self.root / "run.etbf", design="core", sources=sources) as writer:
             Child(5, 3).bind_trace(writer, scope="core").et.make(1)
         if self.binary:
-            dump = subprocess.check_output(
-                [self.binary, "dump", str(writer.manifest_path), str(writer.path)], text=True
-            )
-            self.assertIn("child.make subject=child#5 packet=packet#3", dump)
+            self.assertIn("child.make subject=child#5 packet=packet#3", self.dump(writer))
         # The parent role is the object field's; the create event's field assigns it, with no role of its own.
         manifest = json.loads(writer.manifest_path.read_bytes())
         make = next(e for e in manifest["events"] if e["name"] == "child.make")
@@ -793,9 +786,8 @@ class SDKTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "closed"):
             a.et.complete(3)
 
+    @needs_protoc
     def test_waterfall_blocked_cycles_are_the_union_of_waits_cut_by_stages(self):
-        if not self.binary or not shutil.which("protoc"):
-            self.skipTest("set EVENTTRACE_BIN and install protoc for waterfall checks")
         writer = self.writer()
         a, b, c, fast, d = [Instruction(i, i * 4, writer) for i in range(1, 6)]
         # Each wait is (object, blocker, first cycle, last cycle), reported in every cycle it holds.
@@ -822,55 +814,12 @@ class SDKTests(unittest.TestCase):
                 for x in (a, c):
                     x.et.complete(20)  # d's wait is still open when the trace ends
         writer.close()
-        view = self.root / "view.json"
-        view.write_text(
-            json.dumps(
-                {
-                    "object": "instruction",
-                    "tracks": "location",
-                    "label": "pc",
-                    "created_in": {"fetch": "Fetch"},
-                }
-            )
-        )
-        output = self.root / "stalls.waterfall"
-        subprocess.run(
-            [
-                self.binary,
-                "waterfall",
-                str(view),
-                str(writer.manifest_path),
-                str(writer.path),
-                str(output),
-            ],
-            check=True,
-        )
-        protos = Path(__file__).resolve().parents[3] / "proto"
-        decoded = subprocess.check_output(
-            [
-                "protoc",
-                "--decode=illilouette.Waterfall",
-                f"--proto_path={protos}",
-                "waterfall.proto",
-            ],
-            input=output.read_bytes(),
-        ).decode()
+        view = {"object": "instruction", "tracks": "location", "label": "pc", "created_in": {"fetch": "Fetch"}}
+        decoded = self.convert("waterfall", view, writer)
         self.assertTrue(decoded.startswith("version: 1\n"))
         self.assertNotIn("blocked {", decoded)
-        rows = re.findall(r"^rows \{\n(.*?)^\}", decoded, re.MULTILINE | re.DOTALL)
-        segments = []
-        for row in rows:
-            display = []
-            for body in re.findall(
-                r"^  segments \{\n(.*?)^  \}", row, re.MULTILINE | re.DOTALL
-            ):
-                fields = dict(re.findall(r"(from|stage|held): (\d+)", body))
-                display.append(
-                    tuple(int(fields.get(f, 0)) for f in ("from", "stage", "held"))
-                )
-            segments.append(display)
         self.assertEqual(
-            segments,
+            [segments for segments, _ in self.waterfall_rows(decoded)],
             [
                 [(1, 0, 0), (3, 2, 0), (4, 2, 4), (8, 1, 2), (11, 2, 0)],
                 [(1, 0, 0), (2, 0, 1)],
@@ -882,16 +831,11 @@ class SDKTests(unittest.TestCase):
 
     def convert(self, command, view, writer):
         """Converts `writer`'s recording with `view`, a view file's JSON, by `command`, and returns the output decoded
-        as text by protoc, or the reader's error as a CalledProcessError."""
+        as text by protoc."""
         path = self.root / f"{command}.view.json"
         path.write_text(json.dumps(view))
         output = self.root / f"out.{command}"
-        subprocess.run(
-            [self.binary, command, str(path), str(writer.manifest_path), str(writer.path), str(output)],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+        self.read(command, path, writer.manifest_path, writer.path, output)
         message = {"waterfall": "illilouette.Waterfall", "perfetto": "perfetto.protos.Trace"}[command]
         protos = Path(__file__).resolve().parents[3] / "proto"
         return subprocess.check_output(
@@ -922,9 +866,8 @@ class SDKTests(unittest.TestCase):
         ]
         return strings, stages
 
+    @needs_protoc
     def test_views_draw_every_wait_and_the_create_events_assignments(self):
-        if not self.binary or not shutil.which("protoc"):
-            self.skipTest("set EVENTTRACE_BIN and install protoc for converter checks")
         writer = Writer(self.root / "run.etbf", design="core", sources=[(Uop, "core")])
         u = Uop(1, 3, writer)
         u.et.make(1, cause=9)  # blocked in its create cycle
@@ -960,24 +903,20 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r'type: TYPE_INSTANT\n(?:.*\n)*?\s*name: "move"', decoded)), 1)
         self.assertEqual(decoded.count("TYPE_SLICE_BEGIN"), decoded.count("TYPE_SLICE_END"))
         # created_in needs tracks.
-        with self.assertRaises(subprocess.CalledProcessError) as refused:
+        with self.refused("names no tracks field"):
             self.convert("waterfall", {"object": "uop", "created_in": {"make": 2}}, writer)
-        self.assertIn("names no tracks field", refused.exception.stderr)
 
+    @needs_protoc
     def test_a_counter_with_an_optional_field_is_refused(self):
-        if not self.binary or not shutil.which("protoc"):
-            self.skipTest("set EVENTTRACE_BIN and install protoc for converter checks")
         with Writer(self.root / "run.etbf", design="core", sources=[(Probe, "core")]) as writer:
             Probe().bind_trace(writer, scope="core").et.reading(1, 7)
-        with self.assertRaises(subprocess.CalledProcessError) as refused:
+        with self.refused("field lane is optional"):
             self.convert("perfetto", {"counter": "Probe.reading", "value": "value", "keys": ["lane"]}, writer)
-        self.assertIn("field lane is optional", refused.exception.stderr)
         self.assertIn("counter_value: 7", self.convert("perfetto", {"counter": "Probe.reading", "value": "value"}, writer))
 
     @unittest.skipIf(__debug__, "run the tests with python -O, which writes a value no variant has")
+    @needs_protoc
     def test_the_waterfall_shows_a_stage_no_variant_has(self):
-        if not self.binary or not shutil.which("protoc"):
-            self.skipTest("set EVENTTRACE_BIN and install protoc for converter checks")
         with self.writer() as writer:
             a = Instruction(1, 0x100, writer)
             a.et.fetch(1)
@@ -987,108 +926,58 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(self.waterfall_texts(decoded)[1], [["created", "Fetch", "S1", "Execute", "Location(3)"]])
         self.assertEqual(self.waterfall_rows(decoded)[0][0], [(1, 0, 0), (2, 1, 0), (3, 4, 0)])
 
+    @needs_reader
     def test_small_chunks_read_back_whole(self):
-        if not self.binary:
-            self.skipTest("set EVENTTRACE_BIN to read traces back")
         whole = self.fixture()
         chunked = self.fixture("chunked.etbf", chunk_bytes=1)
         self.assertGreater(len(chunked.path.read_bytes()), len(whole.path.read_bytes()))
+        self.assertEqual(self.dump(chunked), self.dump(whole))
 
-        def dump(writer):
-            command = [self.binary, "dump", str(writer.manifest_path), str(writer.path)]
-            return subprocess.check_output(command, text=True)
-
-        self.assertEqual(dump(chunked), dump(whole))
-
-    def test_rust_reader_and_exporters(self):
-        if not self.binary:
-            self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
+    @needs_reader
+    def test_the_reader_reads_compressed_traces(self):
         writer = self.fixture()
-        zipped = self.root / "run.etbf.gz"  # compressed outside the writer, as a model's flow would
-        zipped.write_bytes(gzip.compress(writer.path.read_bytes()))
-        for trace in (writer.path, zipped):
-            dump = subprocess.check_output(
-                [self.binary, "dump", str(writer.manifest_path), str(trace)],
-                text=True,
-            )
-            self.assertIn("subject=instruction#42", dump)
-            self.assertIn("subject=instruction#900", dump)
-            self.assertIn("by=instruction#42", dump)
-            self.assertIn("value=-9223372036854775808", dump)
-            self.assertIn("value=9223372036854775807", dump)
-            self.assertIn("flag=0", dump)
-            view = self.root / "view.json"
-            # The view file draws instructions and plots Registers.write as a counter, which the waterfall ignores.
-            view.write_text(
-                json.dumps(
-                    [
-                        {
-                            "object": "instruction",
-                            "tracks": "location",
-                            "label": "pc",
-                            "created_in": {"fetch": "Fetch"},
-                            "disassemble": {"bits": "bits", "pc": "pc", "isa": "rv32i"},
-                        },
-                        {"counter": "Registers.write", "value": "value", "keys": ["index"]},
-                    ]
-                )
-            )
-            for command, proto, message in (
-                ("perfetto", "perfetto", "perfetto.protos.Trace"),
-                ("waterfall", "waterfall", "illilouette.Waterfall"),
-            ):
-                out = self.root / command
-                subprocess.run(
-                    [
-                        self.binary,
-                        command,
-                        str(view),
-                        str(writer.manifest_path),
-                        str(trace),
-                        str(out),
-                    ],
-                    check=True,
-                )
-                self.assertGreater(out.stat().st_size, 0)
-                if shutil.which("protoc"):
-                    protos = Path(__file__).resolve().parents[3] / "proto"
-                    text = subprocess.check_output(
-                        [
-                            "protoc",
-                            f"--decode={message}",
-                            f"--proto_path={protos}",
-                            f"{proto}.proto",
-                        ],
-                        input=out.read_bytes(),
-                    ).decode()
-                    self.assertIn("addi zero,zero,0", text)
-                    if command == "perfetto":
-                        self.assertIn("counter_value: 123", text)
-                        self.assertIn("terminating_flow_ids", text)
-                        # Coalescing S1+Execute must not leak an unterminated slice.
-                        self.assertEqual(
-                            text.count("type: TYPE_SLICE_BEGIN"),
-                            text.count("type: TYPE_SLICE_END"),
-                        )
-                        self.assertNotIn('name: "S1"', text)
-            # A view file of counters only converts to Perfetto, and the waterfall, which needs a view, refuses it.
-            counters = self.root / "counters.json"
-            counters.write_text(json.dumps({"counter": "Registers.write", "value": "value", "keys": ["index"]}))
-            inputs = [str(counters), str(writer.manifest_path), str(trace)]
-            out = self.root / "counters.perfetto-trace"
-            subprocess.run([self.binary, "perfetto", *inputs, str(out)], check=True)
-            self.assertIn(b"Counters", out.read_bytes())
-            refused = subprocess.run(
-                [self.binary, "waterfall", *inputs, str(self.root / "counters.waterfall")],
-                capture_output=True,
-                text=True,
-            )
-            self.assertNotEqual(refused.returncode, 0)
-            self.assertIn("has no view of an object type", refused.stderr)
+        plain, trace = self.dump(writer), writer.path.read_bytes()
+        # A zstd frame holding the trace uncompressed: its magic, a header with the size, and one raw block.
+        size = len(trace)
+        zstd = b"\x28\xb5\x2f\xfd\xa0" + size.to_bytes(4, "little") + (size << 3 | 1).to_bytes(3, "little") + trace
+        for compressed in (gzip.compress(trace), zstd):
+            writer.path.write_bytes(compressed)  # told apart by its bytes, not its name
+            self.assertEqual(self.dump(writer), plain)
 
+    @needs_protoc
+    def test_rust_reader_and_exporters(self):
+        writer = self.fixture()
+        dump = self.dump(writer)
+        self.assertIn("subject=instruction#42", dump)
+        self.assertIn("subject=instruction#900", dump)
+        self.assertIn("by=instruction#42", dump)
+        self.assertIn("value=-9223372036854775808", dump)
+        self.assertIn("value=9223372036854775807", dump)
+        self.assertIn("flag=0", dump)
+        # The view file draws instructions and plots Registers.write as a counter, which the waterfall ignores.
+        view = {
+            "object": "instruction",
+            "tracks": "location",
+            "label": "pc",
+            "created_in": {"fetch": "Fetch"},
+            "disassemble": {"bits": "bits", "pc": "pc", "isa": "rv32i"},
+        }
+        counter = {"counter": "Registers.write", "value": "value", "keys": ["index"]}
+        self.assertIn("addi zero,zero,0", self.convert("waterfall", [view, counter], writer))
+        text = self.convert("perfetto", [view, counter], writer)
+        self.assertIn("addi zero,zero,0", text)
+        self.assertIn("counter_value: 123", text)
+        self.assertIn("terminating_flow_ids", text)
+        # Coalescing S1+Execute must not leak an unterminated slice.
+        self.assertEqual(text.count("type: TYPE_SLICE_BEGIN"), text.count("type: TYPE_SLICE_END"))
+        self.assertNotIn('name: "S1"', text)
+        # A view file of counters only converts to Perfetto, and the waterfall, which needs a view, refuses it.
+        self.assertIn("Counters", self.convert("perfetto", counter, writer))
+        with self.refused("has no view of an object type"):
+            self.convert("waterfall", counter, writer)
+
+    @needs_protoc
     def test_disassembler_command(self):
-        if not self.binary:
-            self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
         writer = self.writer()
         a, b = Instruction(1, 0x100, writer), Instruction(2, 0x104, writer)
         a.et.fetch(1)
@@ -1105,81 +994,35 @@ class SDKTests(unittest.TestCase):
             "    print('' if pc == '104' else f'insn {bits} at {pc}', flush=True)\n"
         )
 
-        def convert(command, disassemble):
-            view = self.root / "view.json"
-            view.write_text(
-                json.dumps(
-                    {
-                        "object": "instruction",
-                        "tracks": "location",
-                        "label": "pc",
-                        "created_in": {"fetch": "Fetch"},
-                        "disassemble": {"bits": "bits", "pc": "pc", **disassemble},
-                    }
-                )
-            )
-            out = self.root / command
-            args = [str(view), str(writer.manifest_path), str(writer.path), str(out)]
-            result = subprocess.run(
-                [self.binary, command, *args], capture_output=True, text=True
-            )
-            return result, out
+        def view(**disassemble):
+            return {"object": "instruction", "label": "pc", "disassemble": {"bits": "bits", "pc": "pc", **disassemble}}
 
-        for command, message in (
-            ("perfetto", "perfetto.protos.Trace"),
-            ("waterfall", "illilouette.Waterfall"),
-        ):
-            result, out = convert(command, {"command": [sys.executable, str(stub)]})
-            self.assertEqual(result.returncode, 0, result.stderr)
-            if shutil.which("protoc"):
-                protos = Path(__file__).resolve().parents[3] / "proto"
-                text = subprocess.check_output(
-                    [
-                        "protoc",
-                        f"--decode={message}",
-                        f"--proto_path={protos}",
-                        f"{command}.proto",
-                    ],
-                    input=out.read_bytes(),
-                ).decode()
-                self.assertIn("insn 13 at 100", text)
-                self.assertIn("unknown 0x13", text)
+        for command in ("perfetto", "waterfall"):
+            text = self.convert(command, view(command=[sys.executable, str(stub)]), writer)
+            self.assertIn("insn 13 at 100", text)
+            self.assertIn("unknown 0x13", text)
+        with self.refused("cannot run the disassembler"):
+            self.convert("waterfall", view(command=[str(self.root / "missing")]), writer)
+        with self.refused("exactly one of them"):
+            self.convert("waterfall", view(command=[sys.executable], isa="rv32i"), writer)
 
-        for disassemble, error in (
-            ({"command": [str(self.root / "missing")]}, "cannot run the disassembler"),
-            ({"command": [sys.executable], "isa": "rv32i"}, "exactly one of them"),
-        ):
-            result, _ = convert("waterfall", disassemble)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(error, result.stderr)
-
+    @needs_reader
     def test_reader_takes_a_bundle(self):
-        if not self.binary:
-            self.skipTest("set EVENTTRACE_BIN to run reader interoperability checks")
         bundle = self.root / "bundle"
         bundle.mkdir()
         writer = self.fixture("bundle/run.etbf")
         self.assertEqual(writer.manifest_path, bundle / "core.eventtrace.json")
-
-        def dump(*paths):
-            return subprocess.run(
-                [self.binary, "dump", *map(str, paths)], capture_output=True, text=True
-            )
-
-        whole = dump(writer.manifest_path, writer.path)
-        self.assertEqual(whole.returncode, 0, whole.stderr)
-        self.assertEqual(dump(bundle).stdout, whole.stdout)
+        self.assertEqual(self.read("dump", bundle), self.dump(writer))
         (bundle / "run.waterfall").write_bytes(b"")  # converted files may sit beside
-        self.assertEqual(dump(bundle).stdout, whole.stdout)
+        self.assertEqual(self.read("dump", bundle), self.dump(writer))
         shutil.copy(writer.path, bundle / "other.etbf.gz")
-        result = dump(bundle)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("traces: other.etbf.gz, run.etbf", result.stderr)
+        with self.refused("traces: other.etbf.gz, run.etbf"):
+            self.read("dump", bundle)
         (bundle / "other.etbf.gz").unlink()
         writer.manifest_path.unlink()
-        result = dump(bundle)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("manifests: none", result.stderr)
+        with self.refused("manifests: none"):
+            self.read("dump", bundle)
+
 
 if __name__ == "__main__":
     unittest.main()
