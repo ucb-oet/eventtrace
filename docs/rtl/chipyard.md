@@ -24,7 +24,7 @@ These configs are traced so far:
 | Config | Defined in | Traces |
 |---|---|---|
 | `TracedRocketConfig` | Chipyard | Rocket's instructions and fetch packets |
-| `TracedMINV128D64RocketConfig` | Chipyard | The same, and the micro-ops of Saturn, the vector unit |
+| `TracedMINV128D64RocketConfig` | Chipyard | The same, and the micro-ops of Saturn, the vector unit, with the memory requests of its loads and stores |
 | `TracedSodor5StageConfig` | riscv-sodor | The five-stage Sodor core's instructions |
 
 ## Building
